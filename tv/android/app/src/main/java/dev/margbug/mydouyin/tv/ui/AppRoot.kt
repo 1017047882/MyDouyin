@@ -185,6 +185,7 @@ private fun ReadyRoot(vm: AppViewModel, onExit: () -> Unit) {
         }
     }
     WebLoginDialog(vm)
+    DiagnosticsDialog(vm)
     if (sleepExpired) {
         SleepExpiredOverlay(
             onContinue = vm::dismissSleepExpired,

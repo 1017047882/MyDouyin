@@ -83,8 +83,12 @@ import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -770,7 +774,7 @@ class AppViewModel internal constructor(
     private var liveFreshReconnectAttempted = false
     private var resolveJob: Job? = null
     private val prefetched = LinkedHashMap<String, PlaySession>()
-    private val prefetchInFlight = HashSet<String>()
+    private val prefetchInFlight = mutableMapOf<String, Deferred<PlaySession>>()
     var comments by mutableStateOf<CommentsState?>(null)
         private set
     private var commentsJob: Job? = null
@@ -786,6 +790,12 @@ class AppViewModel internal constructor(
         private set
     private var searchReturnPage: Page? = null
     private var searchReturnFocusKey: String? = null
+    internal var diagnosticsOpen by mutableStateOf(false)
+        private set
+
+    fun openDiagnostics() { diagnosticsOpen = true }
+    fun closeDiagnostics() { diagnosticsOpen = false }
+
     internal var settingsCategory by mutableStateOf(SettingsCategory.GENERAL)
     internal var pendingSettingsCategoryFocus by mutableStateOf<SettingsCategory?>(null)
     internal var focusedTarget by mutableStateOf<FocusedTarget>(FocusedTarget.Rail())
@@ -902,6 +912,13 @@ class AppViewModel internal constructor(
         if (sleepTimer.state.isExpired) {
             if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN) {
                 dismissSleepExpired()
+                return true
+            }
+            return false
+        }
+        if (diagnosticsOpen) {
+            if (input.key == RemoteKey.BACK && input.phase == KeyPhase.DOWN) {
+                closeDiagnostics()
                 return true
             }
             return false
@@ -1697,16 +1714,33 @@ class AppViewModel internal constructor(
         val c = client ?: return
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
-            val cached = prefetched.remove(prefetchKey(request))
-            val r = if (cached != null) Result.success(cached) else runCatching { c.play(request) }
-            ensureActive()
-            r.onSuccess { s ->
-                onSessionResolved(s, request, startAtSec)
-            }.onFailure { e ->
+            val key = prefetchKey(request)
+            var pending = prefetched.remove(key)
+            try {
+                if (pending == null) {
+                    // Removing a flight transfers its sole close/open responsibility to this job.
+                    val flight = prefetchInFlight.remove(key)
+                    if (flight != null) {
+                        pending = withContext(NonCancellable) { flight.await() }
+                    } else {
+                        // Capture the result before dispatching back to a possibly cancelled UI job.
+                        withContext(Dispatchers.IO) { pending = c.play(request) }
+                    }
+                }
+                ensureActive()
+            } catch (e: CancellationException) {
+                pending?.let { closeCorePlayAsync(it.sessionId) }
+                throw e
+            } catch (e: Exception) {
+                ensureActive()
+                val code = if (e is CoreException) "HTTP_${e.status}" else e.javaClass.simpleName
+                playback.diagnostics.record("play_resolve $code")
                 showError(e)
                 playback.failSwitch(errorOf(e).message)
                 if (playback.session == null) intent(UiIntent.ClosePlayer)
+                return@launch
             }
+            onSessionResolved(checkNotNull(pending), request, startAtSec)
         }
     }
 
@@ -1813,6 +1847,7 @@ class AppViewModel internal constructor(
     fun exitForSleep() {
         sleepTimer.clear()
         resolveJob?.cancel()
+        clearPrefetched()
         playback.close()
         _exit.tryEmit(Unit)
     }
@@ -1945,24 +1980,24 @@ class AppViewModel internal constructor(
     private fun prefetchNext() {
         val req = nextPrefetchRequest() ?: return
         val key = prefetchKey(req)
-        if (prefetched.containsKey(key) || !prefetchInFlight.add(key)) return
-        val c = client ?: run {
-            prefetchInFlight.remove(key)
-            return
-        }
-        viewModelScope.launch {
-            try {
-                runCatching { c.play(req) }.onSuccess { s ->
+        if (key in prefetched || key in prefetchInFlight) return
+        val c = client ?: return
+        val flight = viewModelScope.async(start = CoroutineStart.LAZY) {
+            val result = runCatching { c.play(req) }
+            if (prefetchInFlight[key] === coroutineContext[Job]) {
+                prefetchInFlight.remove(key)
+                result.onSuccess { s ->
                     if (remote is RemoteState.ShortFeed && nextPrefetchRequest()?.let(::prefetchKey) == key) {
                         storePrefetched(key, s)
                     } else {
                         closeCorePlayAsync(s.sessionId)
                     }
                 }
-            } finally {
-                prefetchInFlight.remove(key)
             }
+            result.getOrThrow()
         }
+        prefetchInFlight[key] = flight
+        flight.start()
     }
 
     private fun storePrefetched(key: String, session: PlaySession) {
@@ -1986,6 +2021,11 @@ class AppViewModel internal constructor(
     }
 
     private fun clearPrefetched() {
+        val flights = prefetchInFlight.values.toList()
+        prefetchInFlight.clear()
+        flights.forEach { flight ->
+            viewModelScope.launch { runCatching { flight.await() }.onSuccess { closeCorePlayAsync(it.sessionId) } }
+        }
         val unused = prefetched.values.map { it.sessionId }
         prefetched.clear()
         unused.forEach(::closeCorePlayAsync)

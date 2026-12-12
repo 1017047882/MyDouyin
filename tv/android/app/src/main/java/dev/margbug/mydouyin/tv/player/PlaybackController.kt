@@ -209,8 +209,7 @@ class PlaybackController(
     }
 
     /**
-     * Pauses on the current episode's last rendered frame while resolving another episode of the
-     * same series (#492), avoiding ExoPlayer surface teardown and poster cover flash.
+     * Stop loading and decoding while keeping the surface and last series frame (#492).
      */
     fun prepareEpisodeSwitch() {
         if (!canSeamlessEpisodeSwitch()) {
@@ -232,7 +231,11 @@ class PlaybackController(
         error = null
         endedFired = false
         resetLiveRecovery()
-        player?.playWhenReady = false
+        player?.let { p ->
+            p.playWhenReady = false
+            if (p.isCommandAvailable(Player.COMMAND_STOP)) p.stop()
+        }
+        closeCoreSession()
         isPlaying = false
     }
 
@@ -346,9 +349,42 @@ class PlaybackController(
         liveStallTracker.reset(clearCooldown = true)
     }
 
+    internal val diagnostics = PlaybackDiagnostics { session }
+    private var recoveredSessionId: String? = null
+
+    private fun onVodCodecOrFreezeError(s: PlaySession, reason: String): Boolean {
+        val p = player ?: return false
+        if (s.isLive || s.source == Mode.XIMALAYA || recoveredSessionId == s.sessionId) return false
+        recoveredSessionId = s.sessionId
+        buffering = true
+        error = null
+        // Finish dispatching Media3's error/idle callbacks before releasing the old player.
+        scope.launch(Dispatchers.Main) {
+            if (switching || player !== p || session?.sessionId != s.sessionId) return@launch
+            resumeAtMs = p.currentPosition.coerceAtLeast(0)
+            resumePlaying = p.playWhenReady
+            diagnostics.record("codec_recovery $reason @${resumeAtMs}ms")
+            p.removeListener(listener)
+            p.release()
+            player = null
+            resume()
+        }
+        return true
+    }
+
     internal fun handlePlayerError(e: PlaybackException) {
         if (switching) return
+        player?.let(diagnostics::sample)
+        diagnostics.record("${e.errorCodeName} (${e.errorCode})")
         val s = session
+        if (s != null && !s.isLive) {
+            when (e.errorCode) {
+                PlaybackException.ERROR_CODE_DECODING_FAILED,
+                PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+                PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED ->
+                    if (onVodCodecOrFreezeError(s, e.errorCodeName)) return
+            }
+        }
         if (s?.isLive == true) {
             if (e.errorCode == PlaybackException.ERROR_CODE_BEHIND_LIVE_WINDOW) {
                 val now = clockMs()
@@ -357,6 +393,7 @@ class PlaybackController(
                 }
                 if (behindLiveWindowRecoveries < MAX_BEHIND_LIVE_WINDOW_RECOVERIES) {
                     behindLiveWindowRecoveries++
+                    diagnostics.record("live_recovery ${e.errorCodeName}")
                     lastBehindLiveWindowAtMs = now
                     error = null
                     buffering = true
@@ -370,6 +407,7 @@ class PlaybackController(
                 }
             }
             if (onLiveError(e)) {
+                diagnostics.record("live_recovery ${e.errorCodeName}")
                 error = null
                 buffering = true
                 syncAudioService()
@@ -660,11 +698,10 @@ class PlaybackController(
         val renderers = buildRenderersFactory()
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val load = DefaultLoadControl.Builder()
-            // Cap allocator bytes at 32 MiB on normal devices (16 MiB on low-RAM boxes) so 60fps
-            // HEVC live bursts do not starve the buffer while preventing runaway 100+ MiB buffering.
-            .setBufferDurationsMs(12_000, 30_000, 1_500, 2_500)
+            // Interleaved audio can fill the byte target before the video track can resume.
+            .setBufferDurationsMs(15_000, 30_000, 1_000, 2_000)
             .setTargetBufferBytes(targetBufferBytes(am?.isLowRamDevice == true))
-            .setPrioritizeTimeOverSizeThresholds(false)
+            .setPrioritizeTimeOverSizeThresholds(true)
             .build()
         return ExoPlayer.Builder(context, renderers)
             .setLoadControl(load)
@@ -675,6 +712,7 @@ class PlaybackController(
             .build()
             .also {
                 it.addListener(listener)
+                it.addAnalyticsListener(diagnostics)
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
             }
@@ -803,12 +841,31 @@ class PlaybackController(
                 }
             }
             var ticks = 0
+            val freeze = VodFreezeTracker()
             while (isActive) {
                 delay(1_000)
                 val p = player ?: continue
                 val s = session ?: continue
                 if (s.danmaku.mode == DanmakuMode.VOD && s.danmaku.supported) loadSegmentFor(p.currentPosition)
-                if (s.isLive) checkLiveStall(p.playbackState, p.playWhenReady)
+                diagnostics.sample(p)
+                if (s.isLive) {
+                    if (checkLiveStall(p.playbackState, p.playWhenReady)) diagnostics.record("live_stall_recovery")
+                } else if (s.source != Mode.XIMALAYA && error == null) {
+                    val frames = if (p.isPlaying && p.audioFormat != null && p.videoFormat != null) {
+                        p.videoDecoderCounters?.run {
+                            ensureUpdated()
+                            renderedOutputBufferCount
+                        }
+                    } else null
+                    if (freeze.observe(clockMs(), p.currentPosition, frames)) {
+                        diagnostics.record("video_freeze")
+                        if (!onVodCodecOrFreezeError(s, "video_freeze")) {
+                            p.pause()
+                            error = "播放失败：视频画面冻结"
+                        }
+                        continue
+                    }
+                }
                 // Skip the outro: treat reaching it like the end.
                 val dur = durationMs()
                 if (!s.isLive && settings().skipIntroOutro && s.skipOutroSec > 0 && dur > 0 &&
