@@ -33,8 +33,17 @@ func (f *fakeYT) MediaClient() *http.Client                               { retu
 func (f *fakeYT) SetSigning(string, int)                                  {}
 func (f *fakeYT) Watch(context.Context, string) (*yt.WatchSession, error) { return f.ws, nil }
 func (f *fakeYT) FetchText(context.Context, string) (string, error) {
-	// A player in the shape ytFindPlayerSigner reads.
-	return "var _yt_player={};(function(g){var window=this;\nSg=function(a,b,c){a=new g.Q(a,!0);a.set(\"alr\",\"yes\");return a};})(_yt_player);", nil
+	// Like player_es6_tcl, this needs mutable intrinsics and ES2020 syntax.
+	return `var _yt_player={};(function(g){var window=this;
+Object.defineProperty(Symbol, "dispose", {value: Symbol.dispose ?? Symbol("dispose")});
+var slots = [];
+g.Q = function() {};
+g.Q.prototype.set = function(k,v) { this[k] = v; };
+g.Q.prototype.get = function(k) { return this[k]; };
+g.Q.prototype.sign = function() { this.n = this.n.split("").reverse().join("") + this.key; };
+Sg=function(a,b,c){c=c??document?.location.href;var key=slots[0]%10;a=new g.Q(a,!0);a.key=key;slots[0]=0;return a};
+function caller(){slots[0]=17;u=Sg("url");}
+})(_yt_player);`, nil
 }
 func (f *fakeYT) WaaGenerateIT(_ context.Context, bg, _ string) (string, int, error) {
 	if bg != "bg-snapshot" {
@@ -152,9 +161,20 @@ func TestYouTubePlayWithoutSignerAsksForCompanion(t *testing.T) {
 	}
 }
 
-// TestYouTubeSignsInTVWebView runs the signer against an app on the native
-// bridge that answers each script as the YouTube page would.
-func TestYouTubeSignsInTVWebView(t *testing.T) {
+func TestYTSolveNWithoutWebView(t *testing.T) {
+	e := &env{}
+	sign := newYTSigner(e, &fakeYT{})
+	jsURL := fakeWatch().PlayerJSURL
+	if n, err := sign.solveN(t.Context(), jsURL, "abc"); err != nil || n != "cba7" {
+		t.Fatalf("standalone solveN = %q, %v", n, err)
+	}
+	e.setOffload(&fakeCompanion{})
+	if n, err := sign.solveN(t.Context(), jsURL, "def"); err != nil || n != "fed7" {
+		t.Fatalf("after companion failure solveN = %q, %v", n, err)
+	}
+}
+
+func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 	c := startYTCore(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -185,13 +205,17 @@ func TestYouTubeSignsInTVWebView(t *testing.T) {
 				mark  string
 				value any
 			}{
-				{"yt-sign:load", map[string]any{"ok": true}},
 				{"yt-sign:snap", map[string]any{"ok": true, "bgResp": "bg-snapshot", "ua": "TV"}},
 				{"yt-sign:minter", map[string]any{"ok": true}},
-				{"yt-sign:mint", map[string]any{"ok": true, "n": "SOLVED", "tok": "AQID"}},
+				{"yt-sign:mint", map[string]any{"ok": true, "tok": "AQID"}},
 			} {
 				if strings.Contains(req.Params.JS, "// "+s.mark+"\n") {
 					step, value = s.mark, s.value
+				}
+			}
+			for _, unsupported := range []string{"?.", "??", "catch {}", "__ytSolveN"} {
+				if strings.Contains(req.Params.JS, unsupported) {
+					value = map[string]any{"ok": false, "err": "unsupported in TV WebView: " + unsupported}
 				}
 			}
 			// blank: the WebView does not fetch the page, which it would without
@@ -222,12 +246,12 @@ func TestYouTubeSignsInTVWebView(t *testing.T) {
 		t.Fatal(err)
 	}
 	q, _ := url.Parse(solved)
-	if q.Query().Get("n") != "SOLVED" || q.Query().Get("x") != "1" || !bytes.Equal(po, []byte{1, 2, 3}) {
+	if q.Query().Get("n") != "GIRO7" || q.Query().Get("x") != "1" || !bytes.Equal(po, []byte{1, 2, 3}) {
 		t.Fatalf("signed %q, poToken %v", solved, po)
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if got := strings.Join(steps, ","); got != "yt-sign:load,yt-sign:snap,yt-sign:minter,yt-sign:mint" {
+	if got := strings.Join(steps, ","); got != "yt-sign:snap,yt-sign:minter,yt-sign:mint" {
 		t.Fatalf("page ran %s", got)
 	}
 }
