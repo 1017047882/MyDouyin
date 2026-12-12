@@ -417,6 +417,11 @@ var enText = map[string]string{
 	"打不开浏览器：%s": "Couldn't open the browser: %s",
 	"搜索 · %s":   "Search · %s",
 	// bili_ui.go
+	"播放窗口 · %d": "Players · %d",
+	"已打开的窗口":    "Open windows",
+	"全部关闭":      "Close all",
+	"关闭窗口 %s":   "Close window %s",
+
 	"历史": "History",
 	"返回": "Back",
 	"搜索视频、番剧、UP主或粘贴 BV 号": "Search videos, anime, uploaders, or paste a BV ID",
