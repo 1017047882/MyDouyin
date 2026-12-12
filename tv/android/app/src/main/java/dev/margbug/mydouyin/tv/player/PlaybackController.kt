@@ -462,9 +462,8 @@ class PlaybackController(
     }
 
     internal fun onVideoSize(size: VideoSize) {
-        if (switching || session == null || size.width <= 0 || size.height <= 0) return
-        val aspect = size.width * size.pixelWidthHeightRatio / size.height
-        if (aspect.isFinite() && aspect > 0f) measuredAspect = aspect
+        if (switching || session == null) return
+        resolveMeasuredVideoAspect(size, session)?.let { measuredAspect = it }
     }
 
     internal fun onFirstFrameRendered() {

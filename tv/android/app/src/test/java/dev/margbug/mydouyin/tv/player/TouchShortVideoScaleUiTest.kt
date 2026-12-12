@@ -357,10 +357,10 @@ class TouchShortVideoScaleUiTest {
             composeRule.onNodeWithText(expected.label).assertExists()
         }
 
-        // Switch to TV: setting row must be hidden.
+        // Switch to TV: setting row remains available on TV too (#615).
         isTv = true
         composeRule.waitForIdle()
-        composeRule.onNodeWithText("短视频画面缩放").assertDoesNotExist()
+        composeRule.onNodeWithText("短视频画面缩放").assertExists()
         assertNotNull(savedSettings.lastOrNull())
     }
 }

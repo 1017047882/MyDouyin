@@ -2,8 +2,6 @@ package dev.margbug.mydouyin.tv.player
 
 import android.content.res.Configuration
 import android.os.SystemClock
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -38,6 +36,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -99,7 +98,6 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -120,7 +118,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Comment
@@ -182,6 +179,8 @@ internal fun shortOverscanV(maxHeight: Dp): Dp = minOf(TvDims.overscanV, maxHeig
 
 internal data class ShortStageLayout(
     val stageSize: DpSize,
+    val surfaceSize: DpSize,
+    val alignment: Alignment,
     val edgeH: Dp,
     val edgeV: Dp,
     val dockMaxWidth: Dp,
@@ -193,14 +192,19 @@ internal data class ShortStageLayout(
 /**
  * Unified stage & side-panel geometry for [ShortFeedScreen] across all TV/projector resolutions
  * (including 640x360dp, 853x480dp, 960x540dp) and video aspects (9:16, 3:4, 1:1, 16:9) (#267, #265).
- * The video always fits naturally in one centered slot, while the left dock and right panel sit in the
- * margins on wide portrait screens and float with a dark scrim when margins are narrow.
+ * The panels use the visible stage bounds, even when the video extends beyond them for center crop.
  */
-internal fun shortStageLayout(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): ShortStageLayout {
+internal fun shortStageLayout(
+    maxWidth: Dp,
+    maxHeight: Dp,
+    videoAspect: Float,
+    mode: VideoScaleMode = VideoScaleMode.FIT_CENTER,
+): ShortStageLayout {
     val safeW = maxWidth.coerceAtLeast(1.dp)
     val safeH = maxHeight.coerceAtLeast(1.dp)
-    val aspect = videoAspect.takeIf { it.isFinite() && it > 0f }?.coerceIn(0.4f, 2.4f) ?: (16f / 9f)
-    val stageSize = fittedVideoSize(safeW, safeH, aspect)
+    val aspect = videoAspect.takeIf { it.isFinite() && it > 0f } ?: (16f / 9f)
+    val surfaceSize = tvVideoSurfaceSize(safeW, safeH, aspect, mode)
+    val stageSize = DpSize(minOf(safeW, surfaceSize.width), minOf(safeH, surfaceSize.height))
     val edgeH = shortOverscanH(safeW)
     val edgeV = shortOverscanV(safeH)
     val sideWidth = ((safeW - stageSize.width) / 2f).coerceAtLeast(0.dp)
@@ -219,6 +223,8 @@ internal fun shortStageLayout(maxWidth: Dp, maxHeight: Dp, videoAspect: Float): 
 
     return ShortStageLayout(
         stageSize = stageSize,
+        surfaceSize = surfaceSize,
+        alignment = if (mode == VideoScaleMode.FIT_TOP) Alignment.TopCenter else Alignment.Center,
         edgeH = edgeH,
         edgeV = edgeV,
         dockMaxWidth = dockMaxWidth,
@@ -263,48 +269,6 @@ internal fun shortStageOverlay(
         seamless -> ShortStageOverlay.SEAMLESS_LOADING
         else -> ShortStageOverlay.LOADING
     }
-}
-
-/** Hardware-decoded video on a SurfaceView; Compose overlays draw above its hole. */
-@Composable
-fun PlayerSurface(pb: PlaybackController, modifier: Modifier = Modifier) {
-    val player = pb.player
-    val frameReady = pb.renderedFirstFrame
-    val sessionId = pb.session?.sessionId
-    AndroidView(
-        factory = { context ->
-            SurfaceView(context).apply {
-                holder.addCallback(object : SurfaceHolder.Callback {
-                    override fun surfaceCreated(holder: SurfaceHolder) {
-                        parent?.requestTransparentRegion(this@apply)
-                        invalidate()
-                    }
-                    override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                        parent?.requestTransparentRegion(this@apply)
-                        invalidate()
-                    }
-                    override fun surfaceDestroyed(holder: SurfaceHolder) = Unit
-                })
-            }
-        },
-        modifier = modifier,
-        // Clear only this view's surface so an older view releasing never strips a newer one (#265).
-        onRelease = { view ->
-            runCatching { pb.player?.clearVideoSurfaceView(view) }
-            view.tag = null
-        },
-        update = { view ->
-            if (view.tag !== player) {
-                player?.setVideoSurfaceView(view)
-                view.tag = player
-            }
-            // Refresh the punch-through hole once the new session's first frame arrives, even in clean-screen (#265).
-            if (frameReady && sessionId != null) {
-                view.parent?.requestTransparentRegion(view)
-                view.invalidate()
-            }
-        },
-    )
 }
 
 /** Canvas danmaku in the top [TvSettings.danmakuArea] of the video; only draw invalidates per frame. */
@@ -1352,13 +1316,16 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             // Keep ShortVideoStage in one fixed Box slot for the whole feed session so portrait/landscape
             // switches never tear down and recreate SurfaceView (#265), and ActionDock / PlaybackOptionsPanel
             // always composite above the video with guaranteed width on every TV/projector resolution (#267).
-            val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect)
+            val scale = vm.settings.shortVideoScale
+            val layout = shortStageLayout(maxWidth, maxHeight, pb.videoAspect, scale)
             val relatedCount = vm.relatedWorks?.valueOrNull?.size ?: 0
             val sleepState = vm.sleepTimer.state
             val canOpenCreator = canOpenCreatorPage(session, card)
             val canOpenDetail = canOpenPlayerDetail(session, card)
             val danmakuEnabled = vm.settings.danmakuEnabled
-            val buttons = remember(session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail, danmakuEnabled) {
+            val buttons = remember(
+                session, cleanScreen, pb.speed, relatedCount, sleepState, canOpenCreator, canOpenDetail, danmakuEnabled, scale,
+            ) {
                 shortFeedButtons(
                     session = session,
                     clean = cleanScreen,
@@ -1369,6 +1336,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     canOpenDetail = canOpenDetail,
                     danmakuEnabled = danmakuEnabled,
                     includeSwitchMode = true,
+                    videoScale = scale,
                 )
             }
             // The info panel shows on a key, an episode change or a pause, and leaves after 4s of play.
@@ -1389,7 +1357,9 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
             ShortVideoStage(
                 vm = vm,
                 coverUrl = coverUrl,
-                modifier = Modifier.align(Alignment.Center).size(layout.stageSize),
+                modifier = Modifier.align(layout.alignment).size(layout.stageSize).clipToBounds(),
+                // requiredSize centers an oversized video inside the clipped stage without moving the controls.
+                tvSurfaceModifier = Modifier.requiredSize(layout.surfaceSize),
                 tvProgress = if (hasProgress && !cleanScreen) {
                     TvStageProgress(
                         positionMs = displayPositionMs,
@@ -1661,6 +1631,7 @@ private fun ShortVideoStage(
     modifier: Modifier,
     raisedSubtitles: Boolean = false,
     touchLayout: TouchStageLayout? = null,
+    tvSurfaceModifier: Modifier = Modifier.fillMaxSize(),
     tvProgress: TvStageProgress? = null,
 ) {
     val isTv = LocalIsTv.current
@@ -1681,7 +1652,7 @@ private fun ShortVideoStage(
             if (l.stageSize != null) Modifier.align(l.alignment).padding(top = l.topPadding).size(l.stageSize)
             else Modifier.matchParentSize()
         if (layout == null) {
-            PlayerSurface(pb, Modifier.fillMaxSize())
+            PlayerSurface(pb, tvSurfaceModifier)
         } else {
             TouchPlayerSurface(pb, mediaModifier(layout), layout.mode, keepContentOnReset = true)
         }
@@ -1729,7 +1700,7 @@ private fun ShortVideoStage(
                 // video renders its first frame; removing it forces a redraw even in clean-screen mode (#265).
                 Box(Modifier.fillMaxSize().testTag(SHORT_STAGE_COVER_TAG).background(Color.Black)) {
                     val coverModifier = if (layout == null) Modifier.fillMaxSize() else mediaModifier(layout)
-                    val coverScale = layout?.coverScale ?: ContentScale.Crop
+                    val coverScale = layout?.coverScale ?: vm.settings.shortVideoScale.coverContentScale()
                     if (coverUrl.isNotEmpty()) Cover(coverUrl, coverModifier, contentScale = coverScale, alpha = 1f)
                     if (overlay == ShortStageOverlay.ERROR) {
                         Box(Modifier.fillMaxSize().background(Color(0x88000000)))
@@ -2253,7 +2224,7 @@ internal data class DockButton(
 
 private fun speedText(speed: Float) = "${speed}×"
 
-/** The picker button's text: active quality, picked speed, and (on touch) video scale, or null when nothing to pick. */
+/** The picker button's text: active quality, picked speed, and video scale, or null when nothing to pick. */
 internal fun playbackOptionsText(s: PlaySession, speed: Float, videoScale: VideoScaleMode? = null): String? {
     val base = listOfNotNull(
         if (s.qualities.isEmpty()) null else s.qualities.firstOrNull { it.active }?.let { "画质 ${it.label}" } ?: "画质",
@@ -2332,15 +2303,13 @@ private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) 
     DockAction.SwitchMode -> openModePickerFromContextMenu()
 }
 
-/** The vertical feed's quality, speed, and (on touch) video scale picker: a pick applies at once and closes it. */
+/** The vertical feed's quality, speed, and video scale picker: a pick applies at once and closes it. */
 @Composable
 private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Modifier) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
     val first = remember { FocusRequester() }
-    val panel = remember { FocusRequester() }
     fun picked() = vm.intent(UiIntent.PickedFromList)
-    val hasOptions = s.qualities.isNotEmpty() || !s.isLive || !isTv
     val qualityFocused = s.qualities.indexOfFirst { it.active }.coerceAtLeast(0)
     val speedFocused = PlaybackController.SPEEDS.indexOfFirst { it == pb.speed }.coerceAtLeast(0)
     fun focusFirst(on: Boolean) = if (isTv && on) Modifier.focusRequester(first) else Modifier
@@ -2348,8 +2317,7 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
         modifier
             .background(Color(0xE6101014), RoundedCornerShape(16.dp))
             .padding(16.dp)
-            .verticalScroll(rememberScrollState())
-            .then(if (isTv && !hasOptions) Modifier.focusRequester(panel).focusable() else Modifier),
+            .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         if (s.qualities.isNotEmpty()) {
@@ -2368,28 +2336,27 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
                 }
             }
         }
-        if (!isTv) {
-            Text("画面缩放", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                VideoScaleMode.entries.forEach { mode ->
-                    PillButton(
-                        mode.label,
-                        {
-                            vm.updateSettings { it.copy(shortVideoScale = mode) }
-                            picked()
-                        },
-                        selected = vm.settings.shortVideoScale == mode,
-                    )
-                }
+        Text("画面缩放", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            VideoScaleMode.entries.forEach { mode ->
+                val selected = vm.settings.shortVideoScale == mode
+                PillButton(
+                    mode.label,
+                    {
+                        vm.updateSettings { it.copy(shortVideoScale = mode) }
+                        picked()
+                    },
+                    focusFirst(s.qualities.isEmpty() && s.isLive && selected),
+                    selected = selected,
+                )
             }
         }
     }
-    if (isTv) LaunchedEffect(s.sessionId, hasOptions) {
+    if (isTv) LaunchedEffect(s.sessionId) {
         repeat(3) {
             withFrameNanos { }
             if (runCatching { first.requestFocus() }.getOrDefault(false)) return@LaunchedEffect
         }
-        if (!hasOptions) runCatching { panel.requestFocus() }
     }
 }
 
