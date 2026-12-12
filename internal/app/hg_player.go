@@ -658,6 +658,7 @@ func (a *app) hgOpenPlayer(series hg.Series, episodes []hg.Episode, epIndex int)
 	h := a.ensureHG()
 	a.hgCheckAuth()
 	a.hgReleasePlayer()
+	h.seenTrackUpdate(series.ID, series.EpisodeCount)
 
 	var seasons []hg.Season
 	var (
@@ -858,6 +859,7 @@ func (a *app) hgFetchPlayerEpisodes(hp *hgPlayer) {
 			hp.listLoaded = true
 			hp.listErr = hg.ErrorInfo{}
 			hp.episodes = eps
+			h.seenTrackUpdate(id, len(eps))
 			if len(eps) > 0 {
 				if hp.series.EpisodeCount == 0 {
 					hp.series.EpisodeCount = len(eps)
@@ -1063,6 +1065,7 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool) {
 		a.hgCheckpoint(true)
 	}
 	hp.releasePlayer()
+	h.seenTrackUpdate(sn.SeriesID, sn.EpisodeCount)
 	hp.series = hg.Series{
 		ID:            sn.SeriesID,
 		Title:         hgFirstNonEmpty(sn.Title, hp.series.Title),
@@ -1134,6 +1137,7 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 	}
 	hp.releasePlayer()
 	hp.series = target
+	h.seenTrackUpdate(target.ID, target.EpisodeCount)
 	if hp.feed && h.feedIdx >= 0 && h.feedIdx < len(h.feed) {
 		h.feed[h.feedIdx] = target
 		if h.feedSeen != nil {
