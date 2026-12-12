@@ -10,6 +10,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"douyin/internal/dy"
 	"douyin/internal/hg"
 	"douyin/internal/hub"
 	"douyin/internal/media"
@@ -213,9 +214,11 @@ type hgApp struct {
 	err  string
 	img  *images
 
-	root  hgRootKind
-	stack []*hgPage
-	orbit hgOrbitState
+	root       hgRootKind
+	stack      []*hgPage
+	orbit      hgOrbitState
+	share      *hgShare
+	shareChats func() ([]dy.Chat, error)
 
 	// Discover
 	discChannel string
