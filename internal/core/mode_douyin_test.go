@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -20,6 +21,7 @@ import (
 
 	"douyin/internal/dy"
 	"douyin/internal/hub"
+	"douyin/internal/media"
 )
 
 // A failed page keeps its cursor: the retry gets the page, not 列表已过期 (#267).
@@ -127,6 +129,34 @@ func TestDouyinPlayAfterTrimAndDetailRefusal(t *testing.T) {
 	_, err = play("44")
 	if details.Load() != 3 || err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "重新扫码") || strings.Contains(err.Error(), "/aweme/") {
 		t.Fatalf("signed in: detail requests=%d, err=%v", details.Load(), err)
+	}
+}
+
+func TestDouyinVODGainEvenWhenNormalizationDisabled(t *testing.T) {
+	cdn := fakeCDN(t)
+	dir := t.TempDir()
+	settings := openSettings(filepath.Join(dir, "settings.json"))
+	if _, _, err := settings.Patch([]byte(`{"loudnessNorm":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	m := &dyMode{e: &env{profileDir: dir, settings: settings}, videos: newVideoCache()}
+	for _, tc := range []struct {
+		id   string
+		meta media.LoudnessMeta
+		want float64
+	}{
+		{"loud", media.NewLoudnessMeta(-7, 1), 0.446683592},
+		{"quiet", media.NewLoudnessMeta(-22, 0.2), 2.511886432},
+		{"peak", media.NewLoudnessMeta(-22, 0.8), 0.89125 / 0.8},
+		{"unknown", media.LoudnessMeta{}, 0},
+	} {
+		m.videos.put(tc.id, dy.Video{ID: tc.id, PlayURL: cdn.URL + "/ok/video.mp4", Loudness: tc.meta})
+		scope := newScope(m.e)
+		t.Cleanup(scope.release)
+		s, err := m.Play(t.Context(), scope, PlayRequest{Source: ModeDouyin, ID: tc.id})
+		if err != nil || math.Abs(s.VolumeGain-tc.want) > 1e-8 {
+			t.Errorf("%s: gain = %v, want %v, err = %v", tc.id, s.VolumeGain, tc.want, err)
+		}
 	}
 }
 

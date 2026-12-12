@@ -352,6 +352,7 @@ data class PlaySession(
     val streamType: String = "",
     val headers: Map<String, String> = emptyMap(),
     val audioUrl: String = "",
+    val volumeGain: Float = 1f,
     val durationSec: Int = 0,
     val resumePositionSec: Int = 0,
     val skipIntroSec: Int = 0,
@@ -660,6 +661,7 @@ data class TvSettings(
     @SerialName("subtitleBilingual") val subtitlesBilingual: Boolean = true,
     @SerialName("subtitleSize") val subtitleFontScale: Float = 1.0f,
     val skipIntroOutro: Boolean = true,
+    val loudnessNorm: Boolean = true,
     val tiktokRegion: String = "US",
     val defaultMode: Mode = Mode.TVBOX,
     /** The definition Douyin and TikTok videos play in unless picked in the player; "" is 智能. */

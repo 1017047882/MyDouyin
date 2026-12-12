@@ -8,6 +8,26 @@ import (
 	"testing"
 )
 
+func TestLoudnessNormDefaultsOnAndPersistsOptOut(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tv-settings.json")
+	if !openSettings(path).Get().LoudnessNorm {
+		t.Fatal("new installs should normalize loudness")
+	}
+	if err := os.WriteFile(path, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	store := openSettings(path)
+	if !store.Get().LoudnessNorm {
+		t.Fatal("upgrades should normalize loudness")
+	}
+	if _, _, err := store.Patch([]byte(`{"loudnessNorm":false}`)); err != nil {
+		t.Fatal(err)
+	}
+	if openSettings(path).Get().LoudnessNorm {
+		t.Fatal("explicit opt-out lost on restart")
+	}
+}
+
 func TestOpenSettingsLegacyAndFreshPopulateKnownModesWithoutHiding(t *testing.T) {
 	// Fresh install (no file on disk).
 	fresh := openSettings(filepath.Join(t.TempDir(), "tv-settings.json")).Get()

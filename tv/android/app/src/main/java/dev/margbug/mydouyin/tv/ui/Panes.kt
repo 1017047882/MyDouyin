@@ -883,12 +883,16 @@ private fun LazyListScope.generalSettingsItems(
     val effectiveDefault = if (s.defaultMode in hidden) ModeGroup.visibleModes(hidden, vm.modes).firstOrNull() ?: s.defaultMode else s.defaultMode
     item { SettingsHeader("启动与播放") }
     item {
-        SettingRow("默认启动平台", vm.modeInfo(effectiveDefault).label) {
-            set { it.copy(defaultMode = nextDefaultMode(it.defaultMode, hidden, vm.modes)) }
+        // Keep the playback controls composed together as TV focus scrolls to the timer.
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SettingRow("默认启动平台", vm.modeInfo(effectiveDefault).label) {
+                set { it.copy(defaultMode = nextDefaultMode(it.defaultMode, hidden, vm.modes)) }
+            }
+            SettingRow("自动连播下一集", onOff(s.autoplayNext)) { set { it.copy(autoplayNext = !it.autoplayNext) } }
+            SettingRow("跳过片头片尾", onOff(s.skipIntroOutro)) { set { it.copy(skipIntroOutro = !it.skipIntroOutro) } }
+            SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }
         }
     }
-    item { SettingRow("自动连播下一集", onOff(s.autoplayNext)) { set { it.copy(autoplayNext = !it.autoplayNext) } } }
-    item { SettingRow("跳过片头片尾", onOff(s.skipIntroOutro)) { set { it.copy(skipIntroOutro = !it.skipIntroOutro) } } }
     item {
         SettingRow(
             label = "定时关闭",

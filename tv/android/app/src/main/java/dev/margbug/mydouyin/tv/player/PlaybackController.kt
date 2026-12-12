@@ -9,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -21,6 +22,7 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
 import androidx.media3.exoplayer.source.MediaSource
@@ -636,8 +638,21 @@ class PlaybackController(
         }
     }
 
+    private val loudnessProcessor = LoudnessAudioProcessor()
+
+    private fun buildRenderersFactory() = object : DefaultRenderersFactory(context) {
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean) =
+            DefaultAudioSink.Builder(context)
+                .setAudioProcessors(arrayOf(loudnessProcessor))
+                .build()
+    }.setEnableDecoderFallback(true)
+
+    private fun syncAudioGain(s: PlaySession, prefs: TvSettings) {
+        loudnessProcessor.targetGain = if (prefs.loudnessNorm && !s.isLive && s.volumeGain > 0f) s.volumeGain else 1f
+    }
+
     private fun build(): ExoPlayer {
-        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val renderers = buildRenderersFactory()
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val load = DefaultLoadControl.Builder()
             // Cap allocator bytes at 32 MiB on normal devices (16 MiB on low-RAM boxes) so 60fps
@@ -661,6 +676,7 @@ class PlaybackController(
     }
 
     private fun prepare(p: ExoPlayer, s: PlaySession) {
+        syncAudioGain(s, settings())
         p.setWakeMode(if (s.source == Mode.XIMALAYA) C.WAKE_MODE_NETWORK else C.WAKE_MODE_NONE)
         if (s.isLive) p.setMediaSource(mediaSource(s)) else p.setMediaSource(mediaSource(s), resumeAtMs)
         p.setPlaybackSpeed(rate)
@@ -773,6 +789,9 @@ class PlaybackController(
     private fun startProgressLoop() {
         progressJob?.cancel()
         progressJob = scope.launch(Dispatchers.Main.immediate) {
+            launch {
+                snapshotFlow { settings() }.collect { prefs -> session?.let { syncAudioGain(it, prefs) } }
+            }
             var ticks = 0
             while (isActive) {
                 delay(1_000)

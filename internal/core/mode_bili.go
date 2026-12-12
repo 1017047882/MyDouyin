@@ -1071,6 +1071,7 @@ func (b *biliMode) playPGC(ctx context.Context, scope *PlayScope, t biliTarget, 
 // then the plain URL and its backups.
 func (b *biliMode) openPlayback(ctx context.Context, scope *PlayScope, svc bili.Service, pb bili.Playback) (PlaySession, error) {
 	s := PlaySession{AspectRatio: 16.0 / 9, DurationSec: int(pb.Duration.Seconds())}
+	s.setVolumeGain(pb.Loudness)
 	active := pb.Quality
 	var (
 		streamURL string

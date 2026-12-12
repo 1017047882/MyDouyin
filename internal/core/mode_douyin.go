@@ -2144,6 +2144,7 @@ func playVOD(ctx context.Context, scope *PlayScope, s *PlaySession, v dy.Video, 
 		return ErrUnsupported("这个作品没有可播放的视频")
 	}
 	opts.Loudness = v.Loudness
+	s.setVolumeGain(v.Loudness)
 	if len(backups) > 0 {
 		opts.FallbackSources = backups
 	}

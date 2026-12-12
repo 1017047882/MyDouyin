@@ -46,6 +46,7 @@ type Settings struct {
 	OLEDBlack         bool     `json:"oledBlack"`       // pure black instead of the blurred ambience beside 9:16
 	ShortVideoScale   string   `json:"shortVideoScale"` // fit_center | fit_top | crop_zoom | stretch_fill
 	SkipIntroOutro    bool     `json:"skipIntroOutro"`
+	LoudnessNorm      bool     `json:"loudnessNorm"`
 	TikTokRegion      string   `json:"tiktokRegion"`
 	DefaultMode       Mode     `json:"defaultMode"`
 	// PreferredQuality is the definition (a qualityRank name) a Douyin or
@@ -65,7 +66,7 @@ type Settings struct {
 var defaultSettings = Settings{
 	Theme: "dark", AutoNext: true, Danmaku: true, DanmakuDensity: 1, DanmakuSize: 1,
 	DanmakuOpacity: 0.85, DanmakuArea: 0.35, Subtitles: true, SubtitleBilingual: true,
-	SubtitleSize: 1, ShortVideoScale: VideoScaleFitCenter, SkipIntroOutro: true,
+	SubtitleSize: 1, ShortVideoScale: VideoScaleFitCenter, SkipIntroOutro: true, LoudnessNorm: true,
 	DefaultMode: ModeTVBox, TikTokRegion: "US",
 }
 
