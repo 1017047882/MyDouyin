@@ -3181,7 +3181,7 @@ func (a *app) pipView(c *ui.Context) {
 				ui.Text(c, tl(waiting)).FontSize(13).TextColor(white).PassThrough()
 			})
 		}
-		if fly != nil && (hp != nil || !a.clear) {
+		if fly != nil && (hp != nil || lcell != nil || !a.clear) {
 			a.danmakuLayer(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
 				return fly(w, h, late)
 			})

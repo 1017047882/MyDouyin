@@ -2032,7 +2032,7 @@ func (a *app) liveCellPane(c *ui.Context, l *liveApp, slotIdx int) {
 			}
 
 			// Flying colored danmaku overlay
-			if l.danmakuOn && cell.danmakuOn && !a.clear && cell.state != livepkg.StateOffline && !cell.paused {
+			if l.danmakuOn && cell.danmakuOn && cell.state != livepkg.StateOffline && !cell.paused {
 				ui.Box(c.Key(paneKey + "-dm-wrap")).Absolute().Top(0).Left(0).Right(0).Bottom(0).PassThrough().Children(func() {
 					a.danmakuLayer(c, fmt.Sprintf("mylive-dm-%d", slotIdx), true, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
 						return a.liveCellFly(cell, w, h, late, pt)

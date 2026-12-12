@@ -512,6 +512,33 @@ func TestMyLivePasteToWatchAutoGroupAndShelfActions(t *testing.T) {
 	}
 }
 
+func TestLiveHubDanmakuIgnoresVideoClear(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	a := env.a
+	a.now = nil
+	a.clear = true
+	a.switchMode(modeLive)
+	env.settle()
+	cell := &a.ml.cells[0]
+	cell.platform, cell.roomID, cell.state = livepkg.PlatformBili, "6", livepkg.StateLive
+	a.liveHandleCellDanmaku(0, livepkg.DanmakuMsg{Text: "直播弹幕", Color: 0xff00ff, Mode: 5})
+	env.tt.Advance(time.Second)
+	for _, on := range []bool{true, false} {
+		cell.danmakuOn = on
+		env.tt.Frame()
+		img := env.tt.Image()
+		pixels := 0
+		for i := 0; i < len(img.Pix); i += 4 {
+			if img.Pix[i] > 180 && img.Pix[i+1] < 90 && img.Pix[i+2] > 180 {
+				pixels++
+			}
+		}
+		if !a.clear || (pixels > 20) != on {
+			t.Fatalf("clear=%v danmaku=%v magenta pixels=%d", a.clear, on, pixels)
+		}
+	}
+}
+
 func TestMyLiveQuadGridSoloAudioFocusMaximizeAndChat(t *testing.T) {
 	env := newMyLiveTestEnv(t)
 	env.backend.canSendBili = true
