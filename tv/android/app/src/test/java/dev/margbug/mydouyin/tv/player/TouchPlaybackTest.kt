@@ -149,6 +149,14 @@ class TouchPlaybackTest {
     }
 
     @Test
+    fun stageSwipesSpanOneMinuteOrTheWholeClipAndClampAtEitherEnd() {
+        assertEquals(60_000L, stageSeekTarget(45_000L, 180_000L, 800, 200f))
+        assertEquals(5_000L, stageSeekTarget(10_000L, 20_000L, 800, -200f))
+        assertEquals(0L, stageSeekTarget(2_000L, 180_000L, 800, -200f))
+        assertEquals(180_000L, stageSeekTarget(175_000L, 180_000L, 800, 200f))
+    }
+
+    @Test
     fun shortSeekTargetStepsAndClampsToDuration() {
         assertEquals(70_000L, shortSeekTarget(60_000L, 180_000L, 10))
         assertEquals(50_000L, shortSeekTarget(60_000L, 180_000L, -10))

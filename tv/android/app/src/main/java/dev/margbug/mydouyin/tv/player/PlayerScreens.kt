@@ -542,13 +542,11 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 .padding(bottom = if (showPanel) 180.dp else if (chrome) 132.dp else 16.dp, start = 16.dp, end = 16.dp),
         )
         if (!showPanel && vm.remote is RemoteState.LongPlayer && !lock.locked) {
-            // On live, a swipe up or down changes channel as ↑↓ do (#352).
-            val swipe = if (state.live) Modifier.verticalSwipeSteps(session?.sessionId) { step ->
-                vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP))
-            } else Modifier
-            Box(Modifier.matchParentSize().then(swipe).pointerInput(pb) {
-                detectTapGestures(onTap = { chrome = !chrome }, onDoubleTap = { pb.togglePlayPause() })
-            })
+            TouchStageGestures(
+                pb, shortFeed = false, live = state.live,
+                onTap = { chrome = !chrome },
+                onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
+            )
         }
         if (session == null) {
             if (audio == null) StatusMessage("正在解析播放地址…", Modifier.align(Alignment.Center))
@@ -1489,11 +1487,12 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
         }
         ShortVideoStage(vm, coverUrl, Modifier.matchParentSize(), raisedSubtitles = showControls, touchLayout = touchLayout)
         if (state.phase == ShortPhase.FEED_PLAYING && vm.remote is RemoteState.ShortFeed && !lock.locked) {
-            Box(Modifier.matchParentSize().shortFeedTouchGestures(
-                pb, session?.sessionId,
+            TouchStageGestures(
+                pb, shortFeed = true, live = session?.isLive == true,
                 onTap = { chrome = !chrome },
                 onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
-            ))
+                onSeek = ::seekToPosition,
+            )
         }
         if (drawer) {
             Box(Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(start = 12.dp, end = 12.dp, top = 64.dp, bottom = 12.dp).widthIn(max = 360.dp)) {
