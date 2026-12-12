@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,6 +41,8 @@ type dyAPI interface {
 	Following(secUID string) dy.Pager[dy.User]
 	Liked(secUID string) dy.Pager[dy.Video]
 	Collected() dy.Pager[dy.Video]
+	CollectedMixes() dy.Pager[dy.CollectedMix]
+	MixVideos(string) dy.Pager[dy.Video]
 	WatchLater() dy.Pager[dy.Video]
 	MyPosts(secUID string) dy.Pager[dy.Video]
 	LiveRoom(ctx context.Context, webRID string) (dy.Video, error)
@@ -92,6 +95,8 @@ type dyMode struct {
 	qrEval    func(ctx context.Context, pageURL, js string) (WebResult, error)
 	pages     *cursorPages[dy.Video]
 	userPages *cursorPages[dy.User]
+	mixPages  *cursorPages[dy.CollectedMix]
+	mixes     *adaptCache[Detail]
 	notes     *cursorPages[dy.Comment]
 	videos    *videoCache
 	users     *userCache
@@ -120,6 +125,8 @@ func newDYMode(e *env) (adapter, error) {
 		c:         c,
 		pages:     newCursorPages[dy.Video](),
 		userPages: newCursorPages[dy.User](),
+		mixPages:  newCursorPages[dy.CollectedMix](),
+		mixes:     newAdaptCache[Detail](8),
 		notes:     newCursorPages[dy.Comment](),
 		videos:    newVideoCache(),
 		users:     newUserCache(),
@@ -347,6 +354,7 @@ func dyMineFilter() FilterGroup {
 			{Value: "", Label: "关注的人"},
 			{Value: "likes", Label: "喜欢"},
 			{Value: "collect", Label: "收藏"},
+			{Value: "mix", Label: "合集"},
 			{Value: "watch_later", Label: "稍后再看"},
 			{Value: "public_posts", Label: "公开作品"},
 			{Value: "posts", Label: "我的作品"},
@@ -423,6 +431,16 @@ func (m *dyMode) mineFeed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 			us[i].FollowStatus = max(us[i].FollowStatus, 1)
 		}
 		items := dyUserCards(m.e, m.videos, m.users, us, true)
+		return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
+	case "mix":
+		ms, next, err := m.mixPages.page(ctx, "mine:mix", q.Cursor, m.api().CollectedMixes)
+		if err != nil {
+			return FeedPage{}, dyErr(err)
+		}
+		items := make([]MediaCard, 0, len(ms))
+		for _, mix := range ms {
+			items = append(items, m.mixCard(mix))
+		}
 		return FeedPage{Items: items, Filters: filters, NextCursor: next, HasMore: next != ""}, nil
 	case "likes", "collect", "watch_later", "posts", "public_posts":
 		var start func() dy.Pager[dy.Video]
@@ -955,10 +973,90 @@ func (m *dyMode) refreshLiveRoom(ctx context.Context, prev dy.Video, rid, reqID 
 	return fresh, nil
 }
 
+func (m *dyMode) mixCard(mix dy.CollectedMix) MediaCard {
+	badge := "合集"
+	if mix.Updated > 0 && mix.Updated != mix.Total {
+		badge += fmt.Sprintf(" · 更新至%d集", mix.Updated)
+	} else if mix.Total > 0 {
+		badge += fmt.Sprintf(" · 共%d集", mix.Total)
+	}
+	return MediaCard{Source: ModeDouyin, ID: "mix:" + mix.ID, Title: mix.Name, Author: mix.Author, AuthorID: mix.AuthorID,
+		Cover: m.e.ImageURL(ModeDouyin, mix.Cover), CoverFormat: "auto", Aspect: Aspect9x16, Badge: badge,
+		TotalEpisodes: max(mix.Total, mix.Updated), Extra: map[string]any{}}
+}
+
+func (m *dyMode) mixDetail(ctx context.Context, id string) (Detail, error) {
+	if id == "" {
+		return Detail{}, errBadRequest("缺少合集 ID")
+	}
+	if d, ok := m.mixes.get(id); ok {
+		return d, nil
+	}
+	next := m.api().MixVideos(id)
+	var card MediaCard
+	var eps []Episode
+	seen := map[string]bool{}
+	for {
+		if err := ctx.Err(); err != nil {
+			return Detail{}, err
+		}
+		vs, err := next()
+		if err != nil {
+			return Detail{}, dyErr(err)
+		}
+		if len(vs) == 0 {
+			break
+		}
+		for _, v := range vs {
+			if v.ID == "" || seen[v.ID] {
+				continue
+			}
+			seen[v.ID] = true
+			if len(eps) == 0 {
+				card = m.mixCard(dy.CollectedMix{
+					Mix:    dy.Mix{ID: id, Name: adaptFirst(v.Mix.Name, v.Desc), Updated: v.Mix.Updated},
+					Author: v.Author, AuthorID: v.AuthorID, Cover: v.Cover,
+				})
+			}
+			m.videos.put(v.ID, v)
+			ref, _ := strconv.ParseInt(v.ID, 10, 64)
+			number := cmp.Or(v.Mix.Episode, len(eps)+1)
+			eps = append(eps, Episode{
+				Index: number, ID: v.ID, Ref: ref, Title: fmt.Sprintf("第%d集", number),
+				DurationSec: int(v.Duration.Seconds()), Extra: map[string]any{},
+			})
+		}
+	}
+	if len(eps) == 0 {
+		return Detail{}, errNotFound("合集内没有可播放的视频")
+	}
+	// The player indexes the available episodes from zero, even when a number is missing.
+	slices.SortStableFunc(eps, func(a, b Episode) int { return cmp.Compare(a.Index, b.Index) })
+	for i := range eps {
+		eps[i].Index = i
+	}
+	d := collectionDetail(card, eps)
+	m.mixes.put(id, d)
+	return d, nil
+}
+
 func (m *dyMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
+	if id, ok := strings.CutPrefix(q.ID, "mix:"); ok {
+		return m.mixDetail(ctx, id)
+	}
 	v, err := m.video(ctx, q.ID)
 	if err != nil {
 		return Detail{}, dyErr(err)
+	}
+	if v.Mix.ID != "" {
+		if d, err := m.mixDetail(ctx, v.Mix.ID); err == nil {
+			for _, ep := range d.Routes[0].Episodes {
+				if ep.ID == v.ID {
+					d.ResumeEpisodeIndex = ep.Index
+					return d, nil
+				}
+			}
+		}
 	}
 	return shortDetail(m.e, ModeDouyin, v, m.signedIn()), nil
 }
@@ -972,7 +1070,26 @@ func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 }
 
 func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (PlaySession, error) {
-	v, refreshed, err := m.lookupVideo(ctx, req.ID)
+	videoID := req.ID
+	var collection Detail
+	var ep Episode
+	mixID, mix := strings.CutPrefix(req.ID, "mix:")
+	if !mix {
+		mixID, mix = strings.CutPrefix(req.RouteID, "mix:")
+		if mix && req.EpisodeID == "" {
+			req.EpisodeID = req.ID
+		}
+	}
+	if mix {
+		var err error
+		collection, err = m.mixDetail(ctx, mixID)
+		if err != nil {
+			return PlaySession{}, err
+		}
+		ep = collectionEpisode(collection, req)
+		videoID = ep.ID
+	}
+	v, refreshed, err := m.lookupVideo(ctx, videoID)
 	if err != nil {
 		return PlaySession{}, dyErr(err)
 	}
@@ -1035,6 +1152,12 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	s := shortSession(m.e, ModeDouyin, v, m.signedIn())
 	if err := playVOD(ctx, scope, &s, v, req.Quality, m.e.settings.Get().PreferredQuality, media.StreamOptions{Headers: dyVideoHeaders}); err != nil {
 		return PlaySession{}, dyErr(err)
+	}
+	if mix {
+		setCollection(&s, collection, ep)
+	} else if v.Mix.ID != "" {
+		// Let short-feed viewers opt in without fetching an entire series on every swipe.
+		s.Routes = []RouteRef{{ID: "mix:" + v.Mix.ID, Name: adaptFirst(v.Mix.Name, "合集")}}
 	}
 	s.Danmaku = DanmakuInfo{Supported: true, Mode: "vod", Endpoint: "/api/v1/danmaku?source=douyin&id=" + v.ID}
 	return s, nil
@@ -1176,7 +1299,11 @@ func (m *dyMode) Report(_ context.Context, r ProgressReport) error {
 	if !m.signedIn() || strings.HasPrefix(r.ID, "live:") {
 		return nil
 	}
-	v, ok := m.videos.get(r.ID)
+	id := r.ID
+	if strings.HasPrefix(id, "mix:") {
+		id = adaptID(r.Ref)
+	}
+	v, ok := m.videos.get(id)
 	if !ok {
 		return nil
 	}
@@ -1551,6 +1678,10 @@ func (m *dyMode) Recent(context.Context) ([]hub.Item, error) {
 
 func (m *dyMode) Trim() {
 	m.pages.clear()
+	if m.mixPages != nil {
+		m.mixPages.clear()
+		m.mixes.clear()
+	}
 	if m.userPages != nil {
 		m.userPages.clear()
 	}
@@ -1562,6 +1693,9 @@ func (m *dyMode) Trim() {
 
 func (m *dyMode) Close() {
 	m.pages.pending.Wait()
+	if m.mixPages != nil {
+		m.mixPages.pending.Wait()
+	}
 	if m.userPages != nil {
 		m.userPages.pending.Wait()
 	}

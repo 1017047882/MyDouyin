@@ -132,10 +132,11 @@ data class CommentsState(
     val loadMoreError: String? = null,
 )
 
-/** Picks the comment target ID for [session]: current Bili episode `ep...`/`BV...` when present, else [PlaySession.id]. */
+/** Collection history uses the series ID, but comments and actions target the playing video. */
 internal fun commentTargetId(session: PlaySession): String {
-    if (session.source == Mode.BILI) {
+    if (session.source == Mode.BILI || session.source == Mode.DOUYIN) {
         val epId = session.episodes.firstOrNull { it.index == session.currentEpisodeIndex }?.id.orEmpty()
+        if (session.source == Mode.DOUYIN && epId.isNotEmpty()) return epId
         if (epId.startsWith("ep") || epId.startsWith("BV", ignoreCase = true)) {
             return epId
         }
@@ -457,7 +458,7 @@ internal fun nextPlaybackAfterEnd(
         }
         return if (session.episodes.size > 1) EndOfPlaybackAction.ShowLastEpisodeToast else EndOfPlaybackAction.ShortQueueNext
     }
-    if (!autoplayNext) return EndOfPlaybackAction.None
+    if (!autoplayNext && session.routes.none { it.id == "collection" && it.active }) return EndOfPlaybackAction.None
     if (nextEp != null) return EndOfPlaybackAction.Episode(nextEp.index)
     if (playableNextCard != null) {
         return EndOfPlaybackAction.NextCard(
@@ -2115,7 +2116,8 @@ class AppViewModel internal constructor(
             else -> true
         }
         viewModelScope.launch {
-            runCatching { c.interact(InteractRequest(s.source, s.id, action, target, authorIdOf(s))) }
+            val videoId = if (s.routes.any { it.id == "collection" && it.active }) commentTargetId(s) else s.id
+            runCatching { c.interact(InteractRequest(s.source, videoId, action, target, authorIdOf(s))) }
                 .onSuccess { a ->
                     if (playback.session?.sessionId == s.sessionId) playback.updateActions(a)
                     detail?.load?.valueOrNull?.let { det ->

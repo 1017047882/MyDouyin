@@ -181,7 +181,11 @@ data class MediaCard(
     /** RFC 3339 or absent: the core reads it as Go `*time.Time`, which rejects "". */
     val watchedAt: String? = null,
     val extra: JsonObject = EmptyExtra,
-)
+) {
+    val isCollection: Boolean get() =
+        (source == Mode.DOUYIN && id.startsWith("mix:")) ||
+            (source == Mode.BILI && (id.startsWith("ugc_season:") || id.startsWith("fav_folder:")))
+}
 
 @Serializable
 enum class ChannelKind {

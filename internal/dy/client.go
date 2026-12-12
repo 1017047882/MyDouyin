@@ -2818,6 +2818,58 @@ func (c *Client) Related(videoID string) Pager[Video] {
 	})
 }
 
+type CollectedMix struct {
+	Mix
+	Cover, Author, AuthorID string
+	Total                   int
+}
+
+// CollectedMixes pages through the signed-in account's saved series.
+func (c *Client) CollectedMixes() Pager[CollectedMix] {
+	var cursor int64
+	seen := make(map[flexID]bool)
+	return pager(func() ([]CollectedMix, bool, error) {
+		var r struct {
+			status
+			Cursor  int64  `json:"cursor"`
+			HasMore flexID `json:"has_more"`
+			List    []struct {
+				ID     flexID `json:"mix_id"`
+				Name   string `json:"mix_name"`
+				Cover  addr   `json:"cover_url"`
+				Author struct {
+					Nickname string `json:"nickname"`
+					SecUID   string `json:"sec_uid"`
+				} `json:"author"`
+				Statis struct {
+					Updated int `json:"updated_to_episode"`
+					Total   int `json:"total_episode"`
+				} `json:"statis"`
+				Total int `json:"total_episode"`
+			} `json:"mix_infos"`
+		}
+		q := fmt.Sprintf("cursor=%d&count=20", cursor)
+		if err := c.getJSONOrPage("/aweme/v1/web/mix/listcollection/", q, &r); err != nil {
+			return nil, false, err
+		}
+		var out []CollectedMix
+		for _, m := range r.List {
+			if m.ID == "" || seen[m.ID] {
+				continue
+			}
+			seen[m.ID] = true
+			out = append(out, CollectedMix{
+				Mix:   Mix{ID: string(m.ID), Name: m.Name, Updated: m.Statis.Updated},
+				Cover: m.Cover.first(), Author: m.Author.Nickname, AuthorID: m.Author.SecUID,
+				Total: max(m.Total, m.Statis.Total),
+			})
+		}
+		more := (r.HasMore == "1" || r.HasMore == "true") && r.Cursor != cursor && r.Cursor != 0
+		cursor = r.Cursor
+		return out, more, nil
+	})
+}
+
 // MixVideos pages through a series' videos, from its first episode.
 func (c *Client) MixVideos(mixID string) Pager[Video] { return c.MixVideosFrom(mixID, 0) }
 
@@ -2831,10 +2883,11 @@ func (c *Client) MixVideosFrom(mixID string, cursor int64) Pager[Video] {
 			Cursor  int64 `json:"cursor"`
 			HasMore int   `json:"has_more"`
 		}
-		if err := c.getJSON("/aweme/v1/web/mix/aweme/", fmt.Sprintf("mix_id=%s&cursor=%d&count=20", mixID, cursor), &r); err != nil {
+		q := fmt.Sprintf("mix_id=%s&cursor=%d&count=20", url.QueryEscape(mixID), cursor)
+		if err := c.getJSONOrPage("/aweme/v1/web/mix/aweme/", q, &r); err != nil {
 			return nil, false, err
 		}
-		more := r.HasMore != 0 && r.Cursor != cursor
+		more := r.HasMore != 0 && r.Cursor > cursor
 		cursor = r.Cursor
 		return videos(r.List), more, nil
 	})

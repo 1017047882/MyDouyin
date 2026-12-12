@@ -1234,6 +1234,37 @@ func TestSelf(t *testing.T) {
 	}
 }
 
+func TestCollectedMixes(t *testing.T) {
+	c, _ := fakeDouyin(func(r *http.Request) string {
+		q := r.URL.Query()
+		if r.Method != "GET" || r.URL.Path != "/aweme/v1/web/mix/listcollection/" || q.Get("count") != "20" {
+			t.Fatal("unexpected mix request")
+		}
+		switch q.Get("cursor") {
+		case "0":
+			return `{"cursor":76,"has_more":1,"mix_infos":[{}, {"mix_id":"42","mix_name":"短剧","cover_url":{"url_list":["cover"]},"author":{"nickname":"作者","sec_uid":"sec"},"statis":{"updated_to_episode":7,"total_episode":10}}]}`
+		case "76":
+			return `{"cursor":76,"has_more":true,"mix_infos":[{"mix_id":43,"total_episode":8}]}`
+		default:
+			t.Fatal("wrong cursor")
+			return ""
+		}
+	})
+	next := c.CollectedMixes()
+	first, err := next()
+	want := CollectedMix{Mix: Mix{ID: "42", Name: "短剧", Updated: 7}, Cover: "cover", Author: "作者", AuthorID: "sec", Total: 10}
+	if err != nil || len(first) != 1 || first[0] != want {
+		t.Fatalf("first: %+v %v", first, err)
+	}
+	second, err := next()
+	if err != nil || len(second) != 1 || second[0].ID != "43" || second[0].Total != 8 {
+		t.Fatalf("second: %+v %v", second, err)
+	}
+	if more, err := next(); err != nil || len(more) > 0 {
+		t.Fatalf("end: %+v %v", more, err)
+	}
+}
+
 func TestMixVideosFrom(t *testing.T) {
 	c, reqs := fakeDouyin(func(r *http.Request) string {
 		cur := r.URL.Query().Get("cursor")

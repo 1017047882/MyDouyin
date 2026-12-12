@@ -1531,6 +1531,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                         item {
                             val label = when {
                                 session.episodes.size > 1 -> "选集"
+                                session.douyinMix() != null -> "合集 / 评论"
                                 session.source == Mode.TIKTOK && pb.cues != null -> "双语文案"
                                 else -> "评论"
                             }
@@ -1825,6 +1826,7 @@ private fun InfoPanel(
                 s?.source == Mode.HONGGUO && s.episodes.size > 1 -> "选集 / 相关作品"
                 s?.source == Mode.HONGGUO -> "相关作品 / 评论"
                 s != null && s.episodes.size > 1 -> "选集"
+                s?.douyinMix() != null -> "合集 / 评论"
                 s?.source == Mode.TIKTOK -> "双语文案"
                 else -> "评论"
             }) { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }
@@ -1896,7 +1898,10 @@ private fun ShortInfo(
     }
 }
 
+private fun PlaySession.douyinMix() = routes.firstOrNull { source == Mode.DOUYIN && it.id.startsWith("mix:") }
+
 internal fun shortDrawerTabs(session: PlaySession, hasCues: Boolean, hasRelated: Boolean): List<ShortDrawerTab> = when {
+    session.source == Mode.DOUYIN && session.episodes.size > 1 -> listOf(ShortDrawerTab.EPISODES, ShortDrawerTab.COMMENTS)
     session.source == Mode.HONGGUO -> buildList {
         if (session.episodes.size > 1) add(ShortDrawerTab.EPISODES)
         add(ShortDrawerTab.RELATED)
@@ -1944,6 +1949,13 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
         Modifier
     }
     Column(Modifier.fillMaxSize().background(Color(0xE6101014), RoundedCornerShape(16.dp)).padding(16.dp).then(leftEdgeCloses)) {
+        val mix = s.douyinMix()
+        if (mix != null) {
+            PillButton("从本集连播 · ${mix.name}", {
+                vm.switchRoute(mix.id)
+                vm.intent(UiIntent.PickedFromList)
+            }, if (isTv) Modifier.focusRequester(first) else Modifier)
+        }
         if (tabs.size > 1) {
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -2023,7 +2035,7 @@ private fun SideDrawer(vm: AppViewModel, s: PlaySession) {
                     session = s,
                     isTv = isTv,
                     modifier = Modifier.weight(1f).fillMaxWidth(),
-                    firstFocus = if (isTv) first else null,
+                    firstFocus = if (isTv && mix == null) first else null,
                 )
             }
         }

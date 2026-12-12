@@ -295,6 +295,9 @@ func (f *fakeDYAPI) Liked(secUID string) dy.Pager[dy.Video] {
 	return slicePager(f.likedPages[secUID], f.likedErr)
 }
 
+func (f *fakeDYAPI) CollectedMixes() dy.Pager[dy.CollectedMix] { return nil }
+func (f *fakeDYAPI) MixVideos(string) dy.Pager[dy.Video]       { return slicePager(nil, nil) }
+
 func (f *fakeDYAPI) Collected() dy.Pager[dy.Video] {
 	return slicePager(f.collectedPages, f.collectedErr)
 }
@@ -371,12 +374,14 @@ func newTestDYMode(t *testing.T, api dyAPI, signedIn bool) *dyMode {
 	}
 	settings := openSettings(filepath.Join(dir, "settings.json"))
 	return &dyMode{
-		e:       &env{profileDir: dir, apiBase: "http://127.0.0.1:43210", token: "tok", settings: settings},
-		testAPI: api,
-		pages:   newCursorPages[dy.Video](),
-		notes:   newCursorPages[dy.Comment](),
-		videos:  newVideoCache(),
-		users:   newUserCache(),
+		e:        &env{profileDir: dir, apiBase: "http://127.0.0.1:43210", token: "tok", settings: settings},
+		mixPages: newCursorPages[dy.CollectedMix](),
+		mixes:    newAdaptCache[Detail](8),
+		testAPI:  api,
+		pages:    newCursorPages[dy.Video](),
+		notes:    newCursorPages[dy.Comment](),
+		videos:   newVideoCache(),
+		users:    newUserCache(),
 	}
 }
 
@@ -667,16 +672,18 @@ func (f *tracingDYAPI) SearchLive(q string) dy.Pager[dy.Video] {
 	}
 }
 
-func (f *tracingDYAPI) Picks(int) dy.Pager[dy.Video]       { return slicePager(nil, nil) }
-func (f *tracingDYAPI) FollowFeed() dy.Pager[dy.Video]     { return slicePager(nil, nil) }
-func (f *tracingDYAPI) FollowLive() ([]dy.Video, error)    { return nil, nil }
-func (f *tracingDYAPI) History() dy.Pager[dy.Video]        { return slicePager(nil, nil) }
-func (f *tracingDYAPI) Self() (dy.User, error)             { return dy.User{}, errors.New("unused") }
-func (f *tracingDYAPI) Following(string) dy.Pager[dy.User] { return sliceUserPager(nil, nil) }
-func (f *tracingDYAPI) Liked(string) dy.Pager[dy.Video]    { return slicePager(nil, nil) }
-func (f *tracingDYAPI) Collected() dy.Pager[dy.Video]      { return slicePager(nil, nil) }
-func (f *tracingDYAPI) WatchLater() dy.Pager[dy.Video]     { return slicePager(nil, nil) }
-func (f *tracingDYAPI) MyPosts(string) dy.Pager[dy.Video]  { return slicePager(nil, nil) }
+func (f *tracingDYAPI) Picks(int) dy.Pager[dy.Video]              { return slicePager(nil, nil) }
+func (f *tracingDYAPI) FollowFeed() dy.Pager[dy.Video]            { return slicePager(nil, nil) }
+func (f *tracingDYAPI) FollowLive() ([]dy.Video, error)           { return nil, nil }
+func (f *tracingDYAPI) History() dy.Pager[dy.Video]               { return slicePager(nil, nil) }
+func (f *tracingDYAPI) Self() (dy.User, error)                    { return dy.User{}, errors.New("unused") }
+func (f *tracingDYAPI) Following(string) dy.Pager[dy.User]        { return sliceUserPager(nil, nil) }
+func (f *tracingDYAPI) Liked(string) dy.Pager[dy.Video]           { return slicePager(nil, nil) }
+func (f *tracingDYAPI) CollectedMixes() dy.Pager[dy.CollectedMix] { return nil }
+func (f *tracingDYAPI) MixVideos(string) dy.Pager[dy.Video]       { return slicePager(nil, nil) }
+func (f *tracingDYAPI) Collected() dy.Pager[dy.Video]             { return slicePager(nil, nil) }
+func (f *tracingDYAPI) WatchLater() dy.Pager[dy.Video]            { return slicePager(nil, nil) }
+func (f *tracingDYAPI) MyPosts(string) dy.Pager[dy.Video]         { return slicePager(nil, nil) }
 func (f *tracingDYAPI) LiveRoom(context.Context, string) (dy.Video, error) {
 	return dy.Video{}, errors.New("unused")
 }
@@ -937,7 +944,7 @@ func TestDouyinMinePersonalCenterTabsAndPagination(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mine default: %v", err)
 	}
-	if len(p1.Filters) != 1 || p1.Filters[0].Key != "tab" || len(p1.Filters[0].Options) != 6 {
+	if len(p1.Filters) != 1 || p1.Filters[0].Key != "tab" || len(p1.Filters[0].Options) != 7 {
 		t.Fatalf("unexpected mine filters: %+v", p1.Filters)
 	}
 	if len(p1.Items) != 2 || p1.Items[0].ID != "user:sec-c1" || p1.Items[0].AuthorID != "sec-c1" || !p1.HasMore {

@@ -370,6 +370,7 @@ internal fun gridEmptyState(
                 "", "following" -> "还没有关注的创作者"
                 "likes" -> "还没有喜欢的视频"
                 "collect" -> "还没有收藏的视频"
+                "mix" -> "还没有收藏的合集"
                 "watch_later" -> "稍后再看还是空的"
                 "public_posts" -> "没有标记为公开的作品"
                 "posts" -> "还没有发布作品"
