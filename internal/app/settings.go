@@ -2777,7 +2777,7 @@ func (a *app) tiktokAccountRow(c *ui.Context, row func(string, string, func())) 
 			a.settingsOpen = false
 			if a.tt != nil {
 				_ = a.tt.Logout()
-				clearTikTokWebCookies()
+				go clearOverseasCookies(a.overseas.session, "tiktok.com")
 				a.signedIn = false
 				a.me = dy.User{}
 				a.mine = nil

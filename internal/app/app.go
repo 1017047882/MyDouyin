@@ -720,6 +720,7 @@ type app struct {
 	// MyTikTok's state (platform.go, tt_web.go).
 	tt                   *tiktok.Client
 	ttWeb                ttWeb
+	overseas             overseasWeb
 	proxyURL             string
 	proxyDraft           string
 	ttRegion             string
@@ -5806,6 +5807,9 @@ func Run() error {
 			a.web.destroy()
 			a.ttWeb.closed = true
 			a.ttWeb.destroy()
+			if a.overseas.bridge != nil {
+				a.overseas.bridge.close()
+			}
 			a.ytWeb.closed = true
 			a.ytWeb.destroy()
 			a.guestSigner.closed = true
