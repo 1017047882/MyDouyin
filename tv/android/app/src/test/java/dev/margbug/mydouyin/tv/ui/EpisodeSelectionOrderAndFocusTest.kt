@@ -56,6 +56,7 @@ class EpisodeSelectionOrderAndFocusTest {
 
     private lateinit var server: MockWebServer
     private val recordedPlayRequests = CopyOnWriteArrayList<PlayRequest>()
+    private val createdVms = mutableListOf<AppViewModel>()
     private lateinit var detailPayload: Detail
 
     @Before
@@ -104,6 +105,11 @@ class EpisodeSelectionOrderAndFocusTest {
 
     @After
     fun tearDown() {
+        createdVms.forEach { vm ->
+            runCatching { vm.playback.close() }
+            runCatching { vm.client?.http?.connectionPool?.evictAll() }
+        }
+        createdVms.clear()
         server.shutdown()
     }
 
@@ -113,6 +119,7 @@ class EpisodeSelectionOrderAndFocusTest {
             app.applicationInfo.nativeLibraryDir = app.cacheDir.absolutePath
         }
         val vm = AppViewModel(app)
+        createdVms.add(vm)
         val deadline = System.currentTimeMillis() + 5_000
         while (vm.core == CoreUi.Starting && System.currentTimeMillis() < deadline) {
             Thread.sleep(10)

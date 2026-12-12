@@ -287,7 +287,7 @@ type Interaction struct {
 	Source   Mode   `json:"source"`
 	ID       string `json:"id"`
 	AuthorID string `json:"authorId"`
-	Action   string `json:"action"` // like collect follow coin triple
+	Action   string `json:"action"` // like collect follow coin triple dislike
 	On       bool   `json:"on"`
 }
 

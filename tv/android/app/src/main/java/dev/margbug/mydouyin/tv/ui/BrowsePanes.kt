@@ -318,6 +318,10 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
                             mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "recent" -> ({
                                 vm.openCardMenu(card, focusKey, items, key)
                             })
+                            mode == Mode.DOUYIN && (tab.id == "recommend" || tab.id == "picks") &&
+                                !card.isLive && !card.isCollection -> ({
+                                vm.openCardMenu(card, focusKey, items, key)
+                            })
                             else -> null
                         }
                         MediaCardView(

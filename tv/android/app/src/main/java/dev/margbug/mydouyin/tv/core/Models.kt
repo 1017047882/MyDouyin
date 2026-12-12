@@ -400,9 +400,13 @@ data class ProgressReport(
     val card: MediaCard,
 )
 
+internal val PlaySession.isDouyinShortVideo: Boolean
+    get() = source == Mode.DOUYIN && !isLive && episodes.size <= 1 && !id.startsWith("mix:")
+
 @Serializable
 enum class InteractAction {
     @SerialName("like") LIKE,
+    @SerialName("dislike") DISLIKE,
     @SerialName("collect") COLLECT,
     @SerialName("follow") FOLLOW,
     @SerialName("coin") COIN,

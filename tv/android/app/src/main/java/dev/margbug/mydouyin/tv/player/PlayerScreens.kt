@@ -15,7 +15,10 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -95,6 +98,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -130,9 +134,11 @@ import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
+import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.LongPhase
+import dev.margbug.mydouyin.tv.remote.ModalKind
 import dev.margbug.mydouyin.tv.remote.RemoteKey
 import dev.margbug.mydouyin.tv.remote.RemoteState
 import dev.margbug.mydouyin.tv.remote.ShortPhase
@@ -370,7 +376,13 @@ private fun Modifier.playerPointerInput(vm: AppViewModel): Modifier = pointerInp
         vm.showPlayerChrome()
         vm.intent(UiIntent.PlayerSurfaceClick)
     },
-    onLongClick = { vm.onKey(KeyInput(RemoteKey.MENU)) },
+    onLongClick = {
+        if ((vm.remote as? RemoteState.ShortFeed)?.phase == ShortPhase.FEED_PLAYING && vm.playback.session?.isDouyinShortVideo == true) {
+            vm.intent(UiIntent.OpenModal(ModalKind.CONTEXT_MENU))
+        } else {
+            vm.onKey(KeyInput(RemoteKey.MENU))
+        }
+    },
 )
 
 // ------------------------------------------------------------------ long video
@@ -1457,12 +1469,25 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
         }
         ShortVideoStage(vm, coverUrl, Modifier.matchParentSize(), raisedSubtitles = showControls, touchLayout = touchLayout)
         if (state.phase == ShortPhase.FEED_PLAYING && vm.remote is RemoteState.ShortFeed && !lock.locked) {
-            TouchStageGestures(
-                pb, shortFeed = true, live = session?.isLive == true,
-                onTap = { chrome = !chrome },
-                onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
-                onSeek = ::seekToPosition,
-            )
+            // Keep hold-to-boost. Releasing a hold in the middle opens the menu, the edges only boost.
+            val menu = if (session?.isDouyinShortVideo == true) Modifier.pointerInput(session.sessionId) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(pass = PointerEventPass.Initial)
+                    if (down.position.x !in size.width / 3f..size.width * 2f / 3f) return@awaitEachGesture
+                    val up = waitForUpOrCancellation(PointerEventPass.Initial) ?: return@awaitEachGesture
+                    if (pb.boosted && (up.position - down.position).getDistance() <= viewConfiguration.touchSlop) {
+                        vm.intent(UiIntent.OpenModal(ModalKind.CONTEXT_MENU))
+                    }
+                }
+            } else Modifier
+            Box(Modifier.matchParentSize().then(menu)) {
+                TouchStageGestures(
+                    pb, shortFeed = true, live = session?.isLive == true,
+                    onTap = { chrome = !chrome },
+                    onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
+                    onSeek = ::seekToPosition,
+                )
+            }
         }
         if (drawer) {
             Box(Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(start = 12.dp, end = 12.dp, top = 64.dp, bottom = 12.dp).widthIn(max = 360.dp)) {
@@ -1801,9 +1826,15 @@ private fun InfoPanel(
                 s?.source == Mode.TIKTOK -> "双语文案"
                 else -> "评论"
             }) { vm.onKey(KeyInput(RemoteKey.RIGHT, KeyPhase.UP)) }
+            val (shortcuts, otherButtons) = buttons.partition {
+                it.action == DockAction.RefreshDouyin || it.action == DockAction.DislikeDouyin
+            }
+            shortcuts.forEach { button ->
+                KeyHint(button.icon.orEmpty(), button.label) { vm.pressDock(button.action) {} }
+            }
             val dockLabels = buildList {
                 if (hasProgress) add("进度")
-                addAll(buttons.map { it.label })
+                addAll(otherButtons.map { it.label })
             }.joinToString(" ")
             KeyHint("← / 菜单", dockLabels) { vm.onKey(KeyInput(RemoteKey.MENU)) }
         }
@@ -2204,6 +2235,8 @@ private fun CommentRow(c: Comment, modifier: Modifier, onFocus: ((Boolean) -> Un
 
 internal sealed interface DockAction {
     data class Interact(val action: InteractAction) : DockAction
+    data object RefreshDouyin : DockAction
+    data object DislikeDouyin : DockAction
     data object OpenCreator : DockAction
     data object OpenDetail : DockAction
     data object RelatedWorks : DockAction
@@ -2269,6 +2302,10 @@ internal fun shortFeedButtons(
         }
         add(DockButton("关注", DockAction.Interact(InteractAction.FOLLOW), "+", actions.followed, text))
     }
+    if (session?.isDouyinShortVideo == true) {
+        add(DockButton("刷新推荐", DockAction.RefreshDouyin, "↻"))
+        add(DockButton("不感兴趣", DockAction.DislikeDouyin, "✕"))
+    }
     if (canOpenCreator) add(DockButton("主页", DockAction.OpenCreator, "👤", text = "作者主页"))
     if (canOpenDetail) add(DockButton("剧集详情", DockAction.OpenDetail, text = "查看剧集详情"))
     if (session?.source == Mode.HONGGUO || relatedCount > 0) {
@@ -2293,6 +2330,10 @@ internal fun shortFeedButtons(
 
 private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
     is DockAction.Interact -> interact(action.action)
+    DockAction.RefreshDouyin, DockAction.DislikeDouyin -> {
+        if ((remote as? RemoteState.ShortFeed)?.phase == ShortPhase.ACTION_DOCK) intent(UiIntent.PickedFromList)
+        if (action == DockAction.RefreshDouyin) refreshDouyinRecommend() else dislikeDouyinVideo()
+    }
     DockAction.OpenCreator -> openCurrentPlayerCreator()
     DockAction.OpenDetail -> openCurrentPlayerDetail()
     DockAction.RelatedWorks -> openRelatedWorksDrawer()

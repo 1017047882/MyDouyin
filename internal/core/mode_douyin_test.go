@@ -219,6 +219,7 @@ func TestPreferredQualityPlaysDouyinVideosOnly(t *testing.T) {
 }
 
 type fakeDYAPI struct {
+	recommend       []dy.Video
 	picksPages      map[int][][]dy.Video
 	picksErr        error
 	picksCalls      []int
@@ -291,6 +292,8 @@ func sliceUserPager(pages [][]dy.User, err error) dy.Pager[dy.User] {
 		return p, nil
 	}
 }
+
+func (f *fakeDYAPI) Feed() ([]dy.Video, error) { return f.recommend, nil }
 
 func (f *fakeDYAPI) Picks(tab int) dy.Pager[dy.Video] {
 	f.picksCalls = append(f.picksCalls, tab)
@@ -393,14 +396,19 @@ func (f *fakeDYAPI) SetFollowed(uid, secUID string, on bool) (int, error) {
 	return 0, nil
 }
 
+func signInTestDY(t *testing.T, dir string) {
+	t.Helper()
+	raw, _ := json.Marshal([]dy.Cookie{{Name: "sessionid", Value: "test-session"}})
+	if err := writeFileAtomic(filepath.Join(dir, "cookies.json"), raw); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func newTestDYMode(t *testing.T, api dyAPI, signedIn bool) *dyMode {
 	t.Helper()
 	dir := t.TempDir()
 	if signedIn {
-		raw, _ := json.Marshal([]dy.Cookie{{Name: "sessionid", Value: "test-session"}})
-		if err := os.WriteFile(filepath.Join(dir, "cookies.json"), raw, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		signInTestDY(t, dir)
 	}
 	settings := openSettings(filepath.Join(dir, "settings.json"))
 	return &dyMode{
@@ -587,6 +595,89 @@ func TestDouyinAuthorFeedAndFollowInteract(t *testing.T) {
 	}
 }
 
+func TestDouyinDislikeHTTP(t *testing.T) {
+	for _, signedIn := range []bool{false, true} {
+		t.Run(fmt.Sprintf("signedIn=%t", signedIn), func(t *testing.T) {
+			c := startCore(t, Config{})
+			videos := makeDYVideos("v", 1, 2)
+			api := &fakeDYAPI{
+				recommend:      videos,
+				picksPages:     map[int][][]dy.Video{0: {videos}},
+				selfUser:       dy.User{ID: "me"},
+				likedPages:     map[string][][]dy.Video{"me": {videos}},
+				collectedPages: [][]dy.Video{videos},
+				historyPages:   [][]dy.Video{videos},
+			}
+			if signedIn {
+				signInTestDY(t, c.env.profileDir)
+			}
+			open := func() {
+				a, err := c.modeLocked(ModeDouyin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.(*dyMode).testAPI = api
+			}
+			open()
+			check := func(channel string, want ...string) {
+				t.Helper()
+				var page FeedPage
+				code := call(t, c, "GET", "/api/v1/modes/douyin/feed?channel="+channel, nil, &page)
+				var ids []string
+				for _, card := range page.Items {
+					ids = append(ids, card.ID)
+				}
+				if code != http.StatusOK || !slices.Equal(ids, want) {
+					t.Fatalf("%s: HTTP %d, ids=%v want %v", channel, code, ids, want)
+				}
+			}
+			check("recommend", "v1", "v2")
+			in := Interaction{Source: ModeDouyin, ID: "v1", Action: "dislike", On: true}
+			var actions PlayActions
+			if code := call(t, c, "POST", "/api/v1/play/interact", in, &actions); code != http.StatusOK || actions.CanLike != signedIn {
+				t.Fatalf("dislike HTTP %d, actions=%+v", code, actions)
+			}
+			check("recommend", "v2")
+			c.modes[ModeDouyin].reset()
+			open()
+			check("recommend", "v2")
+			check("picks", "v2")
+			if signedIn {
+				check("mine&filter=tab%3Dlikes", "v1", "v2")
+				check("mine&filter=tab%3Dcollect", "v1", "v2")
+				check("history", "v1", "v2")
+			}
+		})
+	}
+}
+
+func TestDouyinDislikesKeepLatest500DistinctVideos(t *testing.T) {
+	c := startCore(t, Config{})
+	path := filepath.Join(c.env.dataDir, "douyin-disliked.json")
+	ids := make([]string, 500)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("v%d", i)
+	}
+	raw, _ := json.Marshal(ids)
+	if err := os.WriteFile(path, raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"v499", "new"} {
+		in := Interaction{Source: ModeDouyin, ID: id, Action: "dislike", On: true}
+		if code := call(t, c, "POST", "/api/v1/play/interact", in, nil); code != http.StatusOK {
+			t.Fatalf("dislike HTTP %d", code)
+		}
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved []string
+	if err := json.Unmarshal(raw, &saved); err != nil || !slices.Equal(saved, append([]string{"new", "v499"}, ids[:498]...)) {
+		t.Fatalf("expected the 500 most recent distinct IDs, got %d entries, err=%v", len(saved), err)
+	}
+}
+
 func TestDouyinSearchAndAuthorFeedHTTP(t *testing.T) {
 	api := &fakeDYAPI{
 		videoPages: [][]dy.Video{makeDYVideos("v", 1, 8), makeDYVideos("v", 9, 6), makeDYVideos("v", 15, 3)},
@@ -702,6 +793,7 @@ func (f *tracingDYAPI) SearchLive(q string) dy.Pager[dy.Video] {
 	}
 }
 
+func (f *tracingDYAPI) Feed() ([]dy.Video, error)                 { return nil, nil }
 func (f *tracingDYAPI) Picks(int) dy.Pager[dy.Video]              { return slicePager(nil, nil) }
 func (f *tracingDYAPI) FollowFeed() dy.Pager[dy.Video]            { return slicePager(nil, nil) }
 func (f *tracingDYAPI) FollowLive() ([]dy.Video, error)           { return nil, nil }

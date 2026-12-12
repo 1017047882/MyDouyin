@@ -33,6 +33,7 @@ var (
 
 // dyAPI is the subset of *dy.Client used by feeds, personal center, search, live rooms, and follow writes.
 type dyAPI interface {
+	Feed() ([]dy.Video, error)
 	Picks(tab int) dy.Pager[dy.Video]
 	FollowFeed() dy.Pager[dy.Video]
 	FollowLive() ([]dy.Video, error)
@@ -83,6 +84,8 @@ const (
 	dyQREmptyTimeout         = 20 * time.Second
 	dyFollowLiveTimeout      = 4 * time.Second
 	dyLiveFreshTTL           = 2 * time.Minute
+	dyDislikesFile           = "douyin-disliked.json"
+	maxDouyinDislikes        = 500
 )
 
 // dyMode is MyDouyin: dy's client, its writes through the broker's page
@@ -107,6 +110,7 @@ type dyMode struct {
 	cookieFileInfo os.FileInfo
 	cookieSignedIn bool
 	qr             dyQRSession
+	disliked       []string // newest first, replaced only after a successful write
 
 	usersVerifyUntil atomic.Int64
 	liveVerifyUntil  atomic.Int64
@@ -120,7 +124,12 @@ func newDYMode(e *env) (adapter, error) {
 		return nil, ErrUpstream(fmt.Errorf("抖音初始化失败：%w", err))
 	}
 	c.SetWeb(e.Web("douyin"))
+	var disliked []string
+	if raw, err := os.ReadFile(filepath.Join(e.dataDir, dyDislikesFile)); err == nil && json.Unmarshal(raw, &disliked) != nil {
+		disliked = nil
+	}
 	return &dyMode{
+		disliked:  disliked[:min(len(disliked), maxDouyinDislikes)],
 		e:         e,
 		c:         c,
 		pages:     newCursorPages[dy.Video](),
@@ -287,7 +296,7 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	)
 	switch q.Channel {
 	case "", "recommend":
-		start = func() dy.Pager[dy.Video] { return m.c.Feed }
+		start = func() dy.Pager[dy.Video] { return m.api().Feed }
 	case "picks":
 		tabID := dyPicksTab(q.Filter.Get("tab"))
 		pageKey = fmt.Sprintf("picks:%d", tabID)
@@ -319,8 +328,14 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 			vs[i].AuthorFollow = max(vs[i].AuthorFollow, 1)
 		}
 	}
-	skipLive := q.Channel != "live" && q.Channel != "follow" && q.Channel != "history" && m.e.settings.Get().SkipLive
-	items := shortCards(m.e, ModeDouyin, m.videos, vs, skipLive)
+	recommended := q.Channel == "" || q.Channel == "recommend" || q.Channel == "picks"
+	items := shortCards(m.e, ModeDouyin, m.videos, vs, recommended && m.e.settings.Get().SkipLive)
+	if recommended {
+		m.mu.Lock()
+		disliked := m.disliked
+		m.mu.Unlock()
+		items = slices.DeleteFunc(items, func(card MediaCard) bool { return slices.Contains(disliked, card.ID) })
+	}
 	if q.Channel == "picks" {
 		for i := range items {
 			items[i].Aspect = Aspect16x9
@@ -1245,7 +1260,36 @@ func (m *dyMode) LiveDanmaku(ctx context.Context, roomID string, connected func(
 	return nil
 }
 
+func (m *dyMode) dislike(id string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	ids := append([]string{id}, m.disliked...)
+	if i := slices.Index(m.disliked, id); i >= 0 {
+		ids = slices.Delete(ids, i+1, i+2)
+	}
+	ids = ids[:min(len(ids), maxDouyinDislikes)]
+	raw, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	if err := writeFileAtomic(filepath.Join(m.e.dataDir, dyDislikesFile), raw); err != nil {
+		return err
+	}
+	m.disliked = ids
+	return nil
+}
+
 func (m *dyMode) Interact(_ context.Context, in Interaction) (PlayActions, error) {
+	if in.Action == "dislike" {
+		if in.ID == "" {
+			return PlayActions{}, errBadRequest("缺少视频 ID")
+		}
+		if err := m.dislike(in.ID); err != nil {
+			return PlayActions{}, ErrUpstream(fmt.Errorf("保存不感兴趣失败：%w", err))
+		}
+		v, _ := m.videos.get(in.ID)
+		return shortActions(v, m.signedIn()), nil
+	}
 	if !m.signedIn() {
 		return PlayActions{}, ErrNeedLogin("登录抖音后才能点赞、收藏、关注")
 	}
