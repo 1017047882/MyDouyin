@@ -69,6 +69,67 @@ func TestVodQualityPicksTheNamedElseTheFinestBelowElseSmart(t *testing.T) {
 	}
 }
 
+func TestDouyinPlayAfterTrimAndDetailRefusal(t *testing.T) {
+	cdn := fakeCDN(t)
+	dir := t.TempDir()
+	var details atomic.Int32
+	tr := &http.Transport{}
+	tr.RegisterProtocol("https", roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		h := make(http.Header)
+		status, body := http.StatusOK, ""
+		switch r.URL.Path {
+		case "/ttwid/union/register/":
+			h.Set("Set-Cookie", "ttwid=guest; Path=/")
+		case "/aweme/v1/web/tab/feed/":
+			body = fmt.Sprintf(`{"aweme_list":[{"aweme_id":"42","video":{"play_addr":{"url_list":["%s/ok/aweme/v1/play/42"]}}}]}`, cdn.URL)
+		case "/aweme/v1/web/aweme/detail/":
+			details.Add(1)
+			status = http.StatusForbidden
+		default:
+			return nil, fmt.Errorf("unexpected path %s", r.URL.Path)
+		}
+		return &http.Response{StatusCode: status, Status: fmt.Sprintf("%d %s", status, http.StatusText(status)), Header: h, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}))
+	c, err := dy.NewAt(dir, tr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &dyMode{e: &env{profileDir: dir, settings: openSettings(filepath.Join(dir, "settings.json"))}, c: c,
+		pages: newCursorPages[dy.Video](), notes: newCursorPages[dy.Comment](), videos: newVideoCache(), users: newUserCache()}
+	t.Cleanup(m.Close)
+	// Load the visible card just before the cache rolls over.
+	for i := range keepVideos - 1 {
+		id := fmt.Sprintf("old-%d", i)
+		m.videos.put(id, dy.Video{ID: id})
+	}
+	page, err := m.Feed(t.Context(), FeedQuery{Channel: "recommend"})
+	if err != nil || len(page.Items) != 1 {
+		t.Fatalf("feed items=%d err=%v", len(page.Items), err)
+	}
+	scope := newScope(m.e)
+	t.Cleanup(scope.release)
+	play := func(id string) (PlaySession, error) {
+		return m.Play(t.Context(), scope, PlayRequest{Source: ModeDouyin, ID: id})
+	}
+	m.videos.put("next", dy.Video{ID: "next"})
+	m.Trim()
+	s, err := play(page.Items[0].ID)
+	if err != nil || details.Load() != 0 || httpGet(t, s.StreamURL) != "FAKE-VIDEO:/ok/aweme/v1/play/42" {
+		t.Fatalf("play after trim: detail requests=%d, err=%v", details.Load(), err)
+	}
+	_, err = play("43")
+	if details.Load() != 2 || err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "刷新") || strings.Contains(err.Error(), "/aweme/") {
+		t.Fatalf("guest: detail requests=%d, err=%v", details.Load(), err)
+	}
+	if err := c.SaveCookies([]dy.Cookie{{Name: "sessionid", Value: "test"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = play("44")
+	if details.Load() != 3 || err == nil || !strings.Contains(err.Error(), "403") || !strings.Contains(err.Error(), "重新扫码") || strings.Contains(err.Error(), "/aweme/") {
+		t.Fatalf("signed in: detail requests=%d, err=%v", details.Load(), err)
+	}
+}
+
 // Settings.PreferredQuality picks a Douyin video's definition unless the
 // player names one (#267); a live room keeps its own.
 func TestPreferredQualityPlaysDouyinVideosOnly(t *testing.T) {

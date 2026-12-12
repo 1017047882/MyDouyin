@@ -187,9 +187,15 @@ func (m *dyMode) Info(context.Context) ModeInfo {
 
 func dyErr(err error) error {
 	var ce *Error
+	var forbidden *dy.VideoForbiddenError
 	switch {
 	case err == nil || errors.As(err, &ce):
 		return err
+	case errors.As(err, &forbidden):
+		if forbidden.SignedIn {
+			return ErrNeedLogin("抖音拒绝了视频详情请求（403），登录可能已失效。请在设置中重新扫码登录或连接客厅伴侣")
+		}
+		return ErrUpstream(errors.New("抖音拒绝了视频详情请求（403）。请返回刷新推荐列表重试，或在设置中扫码登录抖音"))
 	case errors.Is(err, dy.ErrNeedLogin):
 		return ErrNeedLogin("抖音说没登录：请重新导入 Cookie，或用电脑端「客厅伴侣」同步登录")
 	case errors.Is(err, dy.ErrVerify):
@@ -1549,7 +1555,8 @@ func (m *dyMode) Trim() {
 		m.userPages.clear()
 	}
 	m.notes.clear()
-	m.videos.clear()
+	// Visible cards still need their stream URLs after the TV drops idle pages.
+	m.videos.trim(128)
 	m.users.clear()
 }
 
@@ -1653,8 +1660,9 @@ func (p *cursorPages[T]) clear() {
 // videoCache keeps the videos lists brought, by card id, so playing one
 // needs no second read.
 type videoCache struct {
-	mu sync.Mutex
-	m  map[string]dy.Video
+	mu     sync.Mutex
+	m      map[string]dy.Video
+	recent []string // oldest first
 }
 
 const keepVideos = 400
@@ -1665,23 +1673,43 @@ func (c *videoCache) get(id string) (dy.Video, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	v, ok := c.m[id]
+	if ok {
+		c.touch(id)
+	}
 	return v, ok
+}
+
+func (c *videoCache) touch(id string) {
+	if i := slices.Index(c.recent, id); i >= 0 {
+		c.recent = slices.Delete(c.recent, i, i+1)
+	}
+	c.recent = append(c.recent, id)
 }
 
 func (c *videoCache) put(id string, v dy.Video) {
 	c.mu.Lock()
-	if len(c.m) >= keepVideos {
-		clear(c.m)
-	}
+	defer c.mu.Unlock()
 	c.m[id] = v
+	c.touch(id)
+	c.trimLocked(keepVideos)
+}
+
+func (c *videoCache) trimLocked(keep int) {
+	if n := len(c.recent) - keep; n > 0 {
+		for _, id := range c.recent[:n] {
+			delete(c.m, id)
+		}
+		c.recent = slices.Delete(c.recent, 0, n)
+	}
+}
+
+func (c *videoCache) trim(keep int) {
+	c.mu.Lock()
+	c.trimLocked(keep)
 	c.mu.Unlock()
 }
 
-func (c *videoCache) clear() {
-	c.mu.Lock()
-	clear(c.m)
-	c.mu.Unlock()
-}
+func (c *videoCache) clear() { c.trim(0) }
 
 type userCache struct {
 	mu sync.Mutex

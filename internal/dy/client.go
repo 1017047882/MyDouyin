@@ -854,7 +854,7 @@ func (c *Client) loadCachedDevice() bool {
 	}
 	var d device
 	if b, err := os.ReadFile(file); err == nil && json.Unmarshal(b, &d) == nil && d.TTWID != "" && time.Until(d.Expires) > 24*time.Hour {
-		c.login.Store(&login{cookie: "ttwid=" + d.TTWID})
+		c.login.CompareAndSwap(nil, &login{cookie: "ttwid=" + d.TTWID})
 		c.needAnon.Store(false)
 		return true
 	}
@@ -876,30 +876,43 @@ func (c *Client) ensureAnonymous() {
 	if c.loadCachedDevice() {
 		return
 	}
-	if err := c.registerAnonymous(); err == nil {
-		c.needAnon.Store(false)
-	}
+	c.registerAnonymous(nil)
 }
 
-func (c *Client) registerAnonymous() error {
+// refreshAnonymous shares a single registration across requests refused on the same device.
+func (c *Client) refreshAnonymous(stale login) {
+	c.anonMu.Lock()
+	defer c.anonMu.Unlock()
+	previous := c.login.Load()
+	if previous != nil && previous.cookie != stale.cookie {
+		return
+	}
+	c.registerAnonymous(previous)
+}
+
+func (c *Client) registerAnonymous(previous *login) {
 	ctx, cancel := context.WithTimeout(context.Background(), anonRegisterTimeout)
 	defer cancel()
 	body := `{"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ttwidRegister, strings.NewReader(body))
 	if err != nil {
-		return err
+		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return err
+		return
 	}
 	resp.Body.Close()
 	for _, ck := range resp.Cookies() {
-		if ck.Name != "ttwid" {
+		if ck.Name != "ttwid" || ck.Value == "" {
 			continue
 		}
-		c.login.Store(&login{cookie: "ttwid=" + ck.Value})
+		// A QR login can finish while the registration request is in flight.
+		if !c.login.CompareAndSwap(previous, &login{cookie: "ttwid=" + ck.Value}) {
+			return
+		}
+		c.needAnon.Store(false)
 		expires := ck.Expires
 		if ck.MaxAge > 0 {
 			expires = time.Now().Add(time.Duration(ck.MaxAge) * time.Second)
@@ -908,9 +921,8 @@ func (c *Client) registerAnonymous() error {
 			b, _ := json.Marshal(device{TTWID: ck.Value, Expires: expires})
 			writePrivate(file, b) // not kept, the next run registers anew
 		}
-		return nil
+		return
 	}
-	return errors.New("dy: no ttwid in response")
 }
 
 func randString(n int, set string) string {
@@ -998,6 +1010,8 @@ func (c *Client) callWithLogin(l login, method, path, extra, body string, more .
 	b, err := io.ReadAll(resp.Body)
 	switch {
 	case err != nil:
+	case resp.StatusCode == http.StatusForbidden && path == videoDetailPath:
+		err = &VideoForbiddenError{SignedIn: hasLoggedInOrTicketGuardCookie(l.cookie)}
 	case resp.StatusCode != 200:
 		err = fmt.Errorf("dy: %s %s", path, resp.Status)
 	case resp.Header.Get("X-Vc-Bdturing-Parameters") != "":
@@ -1504,29 +1518,34 @@ func (c *Client) getJSON(path, extra string, v interface{ code() int }) error {
 // is answered empty, or held back for Douyin's verification while reads go
 // through the page (onPage).
 func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error {
-	b, err := c.call("GET", path, q, "")
-	if (errors.Is(err, ErrVerify) && c.onPage() || (err == nil && len(b) == 0)) && c.web != nil {
+	l := c.requestCookies()
+	b, err := c.callWithLogin(l, "GET", path, q, "")
+	_, forbidden := errors.AsType[*VideoForbiddenError](err)
+	empty := err == nil && len(b) == 0
+	blocked := forbidden || errors.Is(err, ErrVerify)
+	verified := c.web != nil && c.onPage()
+	switch {
+	case verified && (blocked || empty):
+		b, err = c.pageGet(path, q, c.web.Eval)
+	case path == videoDetailPath && (blocked || empty) && !hasLoggedInOrTicketGuardCookie(l.cookie):
+		c.refreshAnonymous(l)
+		b, err = c.callWithLogin(c.cookies(), "GET", path, q, "")
+	case empty && c.web != nil:
 		b, err = c.pageGet(path, q, c.web.Eval)
 	}
-	if err != nil {
-		return err
+	if err == nil && path == videoDetailPath && len(b) == 0 {
+		return ErrVerify
 	}
-	if len(b) == 0 {
-		return fmt.Errorf("dy: %s: empty reply (signature or login refused)", path)
-	}
-	if err := json.Unmarshal(b, v); err != nil {
-		return fmt.Errorf("dy: %s: %w", path, err)
-	}
-	if s := v.code(); s != 0 {
-		return fmt.Errorf("dy: %s: status %d", path, s)
-	}
-	return nil
+	return decodeReply(path, b, err, v)
 }
 
-// callJSON is getJSON with another method, an empty body.
 // callJSON calls an endpoint with a form body, if any, and decodes the reply into v.
 func (c *Client) callJSON(method, path, extra, body string, v interface{ code() int }) error {
 	b, err := c.call(method, path, extra, body)
+	return decodeReply(path, b, err, v)
+}
+
+func decodeReply(path string, b []byte, err error, v interface{ code() int }) error {
 	if err != nil {
 		return err
 	}
@@ -2859,13 +2878,20 @@ func IsShortLink(raw string) bool {
 	return err == nil && strings.EqualFold(u.Host, "v.douyin.com")
 }
 
+const videoDetailPath = "/aweme/v1/web/aweme/detail/"
+
+// VideoForbiddenError records which session the detail request used.
+type VideoForbiddenError struct{ SignedIn bool }
+
+func (*VideoForbiddenError) Error() string { return "抖音拒绝了视频详情请求（403）" }
+
 // Video reads one video as it is now, the user's like and save of it included.
 func (c *Client) Video(id string) (Video, error) {
 	var r struct {
 		status
 		Aweme *aweme `json:"aweme_detail"`
 	}
-	if err := c.getJSON("/aweme/v1/web/aweme/detail/", "aweme_id="+id, &r); err != nil {
+	if err := c.getJSONOrPage(videoDetailPath, "aweme_id="+id, &r); err != nil {
 		return Video{}, err
 	}
 	if r.Aweme == nil {
