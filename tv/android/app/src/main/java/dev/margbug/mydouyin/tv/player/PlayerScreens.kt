@@ -588,7 +588,7 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 }
             }
         }
-        TouchPlayerHeader((session?.title ?: audio?.albumTitle).orEmpty(), (chrome || showPanel || session == null) && !lock.locked,
+        TouchPlayerHeader(pb, (session?.title ?: audio?.albumTitle).orEmpty(), (chrome || showPanel || session == null) && !lock.locked,
             Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = chrome && !showPanel && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked
@@ -1575,7 +1575,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
             )
         }
-        TouchPlayerHeader("", (showControls || drawer || options || session == null) && !lock.locked,
+        TouchPlayerHeader(pb, "", (showControls || drawer || options || session == null) && !lock.locked,
             Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = showControls && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked

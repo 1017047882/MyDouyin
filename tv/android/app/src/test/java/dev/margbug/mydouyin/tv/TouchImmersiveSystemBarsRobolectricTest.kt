@@ -22,7 +22,10 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.TvSettings
+import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.TOUCH_STATUS_BAR_SCRIM_TAG
 import dev.margbug.mydouyin.tv.player.TouchPlayerHeader
 import dev.margbug.mydouyin.tv.remote.RemoteState
@@ -235,6 +238,8 @@ class TouchImmersiveSystemBarsRobolectricTest {
     fun touchPlayerHeaderOmitsHiddenStatusBarScrimInLandscapeAndKeepsItInPortrait() {
         var orientation by mutableStateOf(Configuration.ORIENTATION_PORTRAIT)
         var visible by mutableStateOf(false)
+        val activity = composeRule.activity
+        val pb = PlaybackController(activity, activity.lifecycleScope, { null }, { TvSettings() }, {})
 
         composeRule.setContent {
             val config = Configuration(LocalConfiguration.current).apply {
@@ -244,6 +249,7 @@ class TouchImmersiveSystemBarsRobolectricTest {
                 MyDouyinTvTheme(accentOf(Mode.BILI, null), darkTheme = true) {
                     Box(Modifier.fillMaxSize()) {
                         TouchPlayerHeader(
+                            pb = pb,
                             title = "哔哩哔哩测试视频",
                             visible = visible,
                             modifier = Modifier.align(Alignment.TopCenter),

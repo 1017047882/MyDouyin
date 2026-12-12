@@ -185,18 +185,41 @@ internal const val TOUCH_STATUS_BAR_SCRIM_TAG = "touch_status_bar_scrim"
  */
 internal fun shouldShowTouchStatusBarScrim(landscape: Boolean): Boolean = !landscape
 
+internal fun touchPlayerOrientation(
+    smallestWidthDp: Int,
+    measuredAspect: Float?,
+    manualLandscape: Boolean?,
+    original: Int,
+): Int? = when {
+    manualLandscape == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    manualLandscape == false -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
+    smallestWidthDp !in 1..599 -> original
+    measuredAspect == null -> null // Keep the current orientation while resolving the next item.
+    measuredAspect > 1f -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+    else -> original
+}
+
 @Composable
-internal fun TouchPlayerHeader(title: String, visible: Boolean, modifier: Modifier, onBack: () -> Unit) {
+internal fun TouchPlayerHeader(pb: PlaybackController, title: String, visible: Boolean, modifier: Modifier, onBack: () -> Unit) {
     val activity = LocalActivity.current
+    val config = LocalConfiguration.current
+    var original by remember(activity) { mutableStateOf<Int?>(null) }
     DisposableEffect(activity) {
         val previous = activity?.requestedOrientation
+        original = previous
         onDispose {
             if (activity != null && previous != null && activity.requestedOrientation != previous) {
                 activity.requestedOrientation = previous
             }
         }
     }
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val target = original?.let { touchPlayerOrientation(config.smallestScreenWidthDp, pb.measuredAspect, pb.manualLandscape, it) }
+    LaunchedEffect(activity, target) {
+        if (activity != null && target != null && activity.requestedOrientation != target) {
+            activity.requestedOrientation = target
+        }
+    }
+    val landscape = config.orientation == Configuration.ORIENTATION_LANDSCAPE
     if (!visible) {
         if (shouldShowTouchStatusBarScrim(landscape)) {
             Box(
@@ -225,8 +248,7 @@ internal fun TouchPlayerHeader(title: String, visible: Boolean, modifier: Modifi
         }
         if (activity != null) {
             PillButton(if (landscape) "竖屏" else "横屏", {
-                activity.requestedOrientation = if (landscape) ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-                else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+                pb.manualLandscape = !landscape
             })
         }
     }

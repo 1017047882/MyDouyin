@@ -99,8 +99,11 @@ class PlaybackController(
     var boosted by mutableStateOf(false)
         private set
     internal val rate: Float get() = if (boosted) BOOST_SPEED else speed
-    var videoAspect by mutableFloatStateOf(16f / 9f)
+    private var placeholderAspect by mutableFloatStateOf(16f / 9f)
+    internal var measuredAspect by mutableStateOf<Float?>(null)
         private set
+    val videoAspect: Float get() = measuredAspect ?: placeholderAspect
+    internal var manualLandscape by mutableStateOf<Boolean?>(null)
     var cues: CueTrack? by mutableStateOf(null)
         private set
     var subtitleId: String? by mutableStateOf(null)
@@ -156,11 +159,7 @@ class PlaybackController(
         override fun onPlayerError(e: PlaybackException) {
             handlePlayerError(e)
         }
-        override fun onVideoSizeChanged(size: VideoSize) {
-            if (!switching && size.width > 0 && size.height > 0) {
-                videoAspect = size.width * size.pixelWidthHeightRatio / size.height
-            }
-        }
+        override fun onVideoSizeChanged(size: VideoSize) = onVideoSize(size)
     }
 
     /** The card the user opened; its author id and badge go into progress reports. */
@@ -187,7 +186,8 @@ class PlaybackController(
         error = null
         endedFired = false
         resetLiveRecovery()
-        targetCard?.let { videoAspect = expectedAspectFor(it) }
+        placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
+        measuredAspect = null
         player?.let { p ->
             p.playWhenReady = false
             p.stop()
@@ -276,6 +276,8 @@ class PlaybackController(
             session.source != Mode.XIMALAYA &&
             !keepRendered &&
             (renderedFirstFrame || preserveSeriesFrame)
+        if (!sameEpisode) manualLandscape = null
+        measuredAspect = null
         this.session = session
         this.request = request
         if (origin != null && origin.source == session.source && origin.id == session.id) this.origin = origin
@@ -289,7 +291,7 @@ class PlaybackController(
         behindLiveWindowRecoveries = 0
         lastBehindLiveWindowAtMs = Long.MIN_VALUE
         liveStallTracker.reset(clearCooldown = !sameItem)
-        videoAspect = session.aspectRatio.takeIf { it > 0f }
+        placeholderAspect = session.aspectRatio.takeIf { it > 0f }
             ?: this.origin?.let { expectedAspectFor(it) }
             ?: if (session.isVertical) Aspect.VERTICAL.ratio else Aspect.LANDSCAPE.ratio
         var start = if (session.isLive) 0 else (startAtSec ?: session.resumePositionSec)
@@ -311,6 +313,8 @@ class PlaybackController(
         player?.release()
         player = null
         session = null
+        measuredAspect = null
+        manualLandscape = null
         request = null
         origin = null
         switching = false
@@ -450,8 +454,16 @@ class PlaybackController(
         syncAudioService()
     }
 
+    internal fun onVideoSize(size: VideoSize) {
+        if (switching || session == null || size.width <= 0 || size.height <= 0) return
+        val aspect = size.width * size.pixelWidthHeightRatio / size.height
+        if (aspect.isFinite() && aspect > 0f) measuredAspect = aspect
+    }
+
     internal fun onFirstFrameRendered() {
         if (switching || session == null) return
+        // Two consecutive items can have identical dimensions and no size-change callback.
+        if (measuredAspect == null) player?.videoSize?.let(::onVideoSize)
         renderedFirstFrame = true
         preserveSeriesFrame = false
         firstFrameJob?.cancel()
