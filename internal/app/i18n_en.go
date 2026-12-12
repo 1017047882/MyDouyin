@@ -1515,6 +1515,12 @@ var enText = map[string]string{
 	"改为左右分屏":  "Switch to side-by-side",
 	"改为上下分屏":  "Switch to top and bottom",
 	"关闭分屏":    "Close split view",
+
+	"关闭主栏":            "Close main pane",
+	"关闭主栏，保留副栏":       "Close the main pane and keep the side pane",
+	"关闭副栏，保留主栏":       "Close the side pane and keep the main pane",
+	"关闭主栏，将副屏内容移回主窗口": "Close the main pane and move this content to the main window",
+
 	"副栏画面":    "Side pane video",
 	"播放出错：%s": "Playback error: %s",
 	"副栏播放":    "Play side pane",
