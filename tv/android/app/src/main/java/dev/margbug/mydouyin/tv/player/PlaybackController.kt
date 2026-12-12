@@ -94,9 +94,10 @@ class PlaybackController(
         private set
     var error: String? by mutableStateOf(null)
         private set
-    /** The rate the user picked; it lasts until the player closes. */
-    var speed by mutableFloatStateOf(1f)
-        private set
+    /** A manual pick lasts for this title, including episode and quality changes. */
+    private var speedOverride by mutableStateOf<Float?>(null)
+    val speed: Float
+        get() = if (session?.isLive == true) 1f else speedOverride ?: normalizeDefaultSpeed(settings().defaultSpeed)
     /** A held 2× (long press, held →) plays over [speed] and hands back to it on release. */
     var boosted by mutableStateOf(false)
         private set
@@ -278,6 +279,10 @@ class PlaybackController(
             session.source != Mode.XIMALAYA &&
             !keepRendered &&
             (renderedFirstFrame || preserveSeriesFrame)
+        if (!sameItem || session.isLive) {
+            speedOverride = null
+            boosted = false
+        }
         if (!sameEpisode) manualLandscape = null
         measuredAspect = null
         this.session = session
@@ -330,7 +335,7 @@ class PlaybackController(
         error = null
         cues = null
         danmaku.clear()
-        speed = 1f
+        speedOverride = null
         boosted = false
         resetLiveRecovery()
     }
@@ -616,12 +621,13 @@ class PlaybackController(
     }
 
     fun setPlaybackSpeed(value: Float) {
-        speed = value
+        if (session?.isLive == true) return
+        speedOverride = value
         player?.setPlaybackSpeed(rate)
     }
 
     fun boost(on: Boolean) {
-        boosted = on
+        boosted = on && session?.isLive != true
         player?.setPlaybackSpeed(rate)
     }
 
@@ -790,7 +796,12 @@ class PlaybackController(
         progressJob?.cancel()
         progressJob = scope.launch(Dispatchers.Main.immediate) {
             launch {
-                snapshotFlow { settings() }.collect { prefs -> session?.let { syncAudioGain(it, prefs) } }
+                snapshotFlow { settings() }.collect { prefs ->
+                    val s = session ?: return@collect
+                    syncAudioGain(s, prefs)
+                    val p = player ?: return@collect
+                    if (p.playbackParameters.speed != rate) p.setPlaybackSpeed(rate)
+                }
             }
             var ticks = 0
             while (isActive) {
@@ -869,6 +880,8 @@ class PlaybackController(
 
         /** The rates the speed pickers offer. */
         val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+
+        internal fun normalizeDefaultSpeed(value: Float): Float = if (value in SPEEDS) value else 1f
 
         /** Best-guess stage aspect while a card is resolving, before the stream reports its dimensions. */
         internal fun expectedAspectFor(card: MediaCard): Float =

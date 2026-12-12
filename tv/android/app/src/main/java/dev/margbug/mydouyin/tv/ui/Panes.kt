@@ -890,7 +890,23 @@ private fun LazyListScope.generalSettingsItems(
             }
             SettingRow("自动连播下一集", onOff(s.autoplayNext)) { set { it.copy(autoplayNext = !it.autoplayNext) } }
             SettingRow("跳过片头片尾", onOff(s.skipIntroOutro)) { set { it.copy(skipIntroOutro = !it.skipIntroOutro) } }
-            SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                androidx.compose.foundation.layout.FlowRow(
+                    maxItemsInEachRow = if (maxWidth >= 560.dp) 2 else 1,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Box(Modifier.weight(1f)) {
+                        SettingRow("音量均衡", onOff(s.loudnessNorm)) { set { it.copy(loudnessNorm = !it.loudnessNorm) } }
+                    }
+                    Box(Modifier.weight(1f)) {
+                        val rates = dev.margbug.mydouyin.tv.player.PlaybackController
+                        SettingRow("默认播放倍速", "${rates.normalizeDefaultSpeed(s.defaultSpeed)}x") {
+                            set { it.copy(defaultSpeed = cycle(rates.SPEEDS, rates.normalizeDefaultSpeed(it.defaultSpeed))) }
+                        }
+                    }
+                }
+            }
         }
     }
     item {

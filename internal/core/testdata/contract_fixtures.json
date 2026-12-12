@@ -588,6 +588,7 @@
     "shortVideoScale": "fit_center",
     "skipIntroOutro": true,
     "loudnessNorm": true,
+    "defaultSpeed": 1,
     "tiktokRegion": "US",
     "defaultMode": "tvbox",
     "preferredQuality": "1080P",
