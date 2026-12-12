@@ -745,7 +745,8 @@ type app struct {
 	hgSignerURL          string
 	hgSignerToken        string
 	hgFeedScope          string // what 红果刷剧 plays, one of hgFeedScopes' values (#62)
-	hgFeedEpisodes       bool   // 刷剧's wheel and ↑/↓ go to another episode before another drama (#62)
+	hgFeedEpisodes       bool   // 刷剧's navigation goes to another episode before another drama (#62)
+	hgWheelVolume        bool   // Alt reverses the picture's wheel action
 	hgNextSeasonOff      bool   // a season's last episode ends there, not on the next season's first (#189)
 	hgSourceReader       bool   // Media Engine here rejected 红果's HEVC: open episodes with Source Reader (#52)
 	hgDenseGrid          bool   // 红果's series grids show smaller cards, more to a screen (#199)

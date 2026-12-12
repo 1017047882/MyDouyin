@@ -2158,31 +2158,29 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	if nativePlayer(hp.displayVP()) && !a.pipOn {
 		box.Background(ui.Color{})
 	}
-	box.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind != ui.InputScroll || ev.Momentum || ev.DY == 0 {
-			return false
-		}
-		if ev.Precise {
-			same := ev.Time.Sub(hp.swipeAt) < 200*time.Millisecond
-			hp.swipeAt = ev.Time
-			if same {
-				return true
-			}
-		}
-		if ev.DY > 0 {
-			a.hgSwipe(1)
-		} else {
-			a.hgSwipe(-1)
-		}
-		return true
-	})
 
 	box.Children(func() {
 		picture := ui.Box(c.Key("hg-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0)
 		if !a.pipOn {
 			input := a.videoInput(a.hgTogglePlay)
 			picture.HandleInput(func(ev ui.InputEvent) bool {
-				return ev.Kind != ui.InputScroll && input(ev)
+				// Only the picture owns wheel navigation. The drawer and the
+				// danmaku field have their own input targets outside it.
+				if ev.Kind != ui.InputScroll || a.hgWheelVolume != (ev.Mods&ui.Alt != 0) {
+					return input(ev)
+				}
+				if ev.Momentum || ev.DY == 0 {
+					return false
+				}
+				if ev.Precise {
+					same := ev.Time.Sub(hp.swipeAt) < 200*time.Millisecond
+					hp.swipeAt = ev.Time
+					if same {
+						return true
+					}
+				}
+				a.hgSwipe(onOff(ev.DY > 0, 1, -1))
+				return true
 			})
 		}
 
