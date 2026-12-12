@@ -412,6 +412,7 @@ type app struct {
 
 	// The dock's other roots, each a grid; nil where there is no client.
 	follow, friends, live, drama *page
+	liveNav                      dyLiveNav
 	mine                         map[string]*page // 我的's tabs, by name, once the account is known
 	mineTab                      string
 

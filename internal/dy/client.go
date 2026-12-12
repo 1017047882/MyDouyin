@@ -3144,20 +3144,15 @@ func (c *Client) liveEnterCookie(ctx context.Context, forceRefresh bool) string 
 	return liveACNonce
 }
 
-// LiveRoom fetches fresh live room details and H.264 HLS streams for webRID
-// from live.douyin.com/webcast/room/web/enter/.
-func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
-	if webRID == "" {
-		return Video{}, errors.New("dy: empty live web_rid")
-	}
-	encoded := "aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=130.0.0.0&web_rid=" + url.QueryEscape(webRID)
+const liveWebQuery = "aid=6383&app_name=douyin_web&live_id=1&device_platform=web&language=zh-CN"
 
-	doEnter := func(forceRefresh bool) ([]byte, error) {
+func (c *Client) liveWebGet(ctx context.Context, path, encoded, referer string) ([]byte, error) {
+	get := func(forceRefresh bool) ([]byte, error) {
 		sig := ""
 		if c.signer != nil {
 			sig = c.signer.Sign(encoded, "")
 		}
-		address := "https://live.douyin.com/webcast/room/web/enter/?" + encoded
+		address := "https://live.douyin.com" + path + "?" + encoded
 		if sig != "" {
 			address += "&a_bogus=" + url.QueryEscape(sig)
 		}
@@ -3166,7 +3161,7 @@ func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 			return nil, err
 		}
 		req.Header.Set("User-Agent", ua)
-		req.Header.Set("Referer", "https://live.douyin.com/"+webRID)
+		req.Header.Set("Referer", "https://live.douyin.com/"+referer)
 		req.Header.Set("Cookie", c.liveEnterCookie(ctx, forceRefresh))
 		resp, err := c.http.Do(req)
 		if err != nil {
@@ -3178,23 +3173,31 @@ func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 			return nil, err
 		}
 		if resp.StatusCode != http.StatusOK {
-			return nil, fmt.Errorf("dy: /webcast/room/web/enter/ %s", resp.Status)
+			return nil, fmt.Errorf("dy: %s %s", path, resp.Status)
 		}
 		return bytes.TrimSpace(b), nil
 	}
 
-	b, err := doEnter(false)
+	b, err := get(false)
+	if err == nil && len(b) == 0 {
+		b, err = get(true)
+	}
+	if err == nil && len(b) == 0 {
+		err = fmt.Errorf("dy: %s: empty reply", path)
+	}
+	return b, err
+}
+
+// LiveRoom fetches fresh live room details and H.264 HLS streams for webRID
+// from live.douyin.com/webcast/room/web/enter/.
+func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
+	if webRID == "" {
+		return Video{}, errors.New("dy: empty live web_rid")
+	}
+	encoded := liveWebQuery + "&enter_from=web_live&cookie_enabled=true&screen_width=1920&screen_height=1080&browser_language=zh-CN&browser_platform=Win32&browser_name=Chrome&browser_version=130.0.0.0&web_rid=" + url.QueryEscape(webRID)
+	b, err := c.liveWebGet(ctx, "/webcast/room/web/enter/", encoded, webRID)
 	if err != nil {
 		return Video{}, err
-	}
-	if len(b) == 0 {
-		b, err = doEnter(true)
-		if err != nil {
-			return Video{}, err
-		}
-	}
-	if len(b) == 0 {
-		return Video{}, errors.New("dy: /webcast/room/web/enter/: empty reply")
 	}
 	var r struct {
 		StatusCode int `json:"status_code"`
