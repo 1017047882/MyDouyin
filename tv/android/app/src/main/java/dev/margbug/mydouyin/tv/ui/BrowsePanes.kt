@@ -62,7 +62,7 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
     val info = vm.modeInfo()
     val searchable = modeSupportsSearch(vm.mode, info)
     Column(Modifier.fillMaxSize()) {
-        if (searchable) {
+        if (searchable && !LocalCompactTouch.current) {
             ModeSearchBar(vm, info, tab)
         }
         Box(Modifier.weight(1f).fillMaxSize()) {
@@ -230,7 +230,13 @@ internal fun gridFeedAspect(
     else -> Aspect.LANDSCAPE
 }
 
-/** Filterable, paging grid: 4 landscape or 6 portrait cards per row. */
+internal fun touchGridColumns(availableWidth: Dp, aspect: Aspect, spacing: Dp): Int = when {
+    availableWidth < 240.dp -> 1
+    availableWidth < CompactTouchWidth -> 2
+    else -> tabletColumns(availableWidth - 12.dp, cardWidth(aspect), spacing)
+}
+
+/** Filterable, paging grid: 4 landscape or 6 portrait cards per row on TV. */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedPage, state: FeedState) {
@@ -283,7 +289,8 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val columns = if (isTv) {
                 if (aspect == Aspect.LANDSCAPE) 4 else 6
-            } else tabletColumns(maxWidth - 12.dp, cardWidth(aspect), 16.dp)
+            } else touchGridColumns(maxWidth, aspect, 16.dp)
+            val inset = if (LocalCompactTouch.current) 0.dp else 6.dp
             val grid = rememberLazyGridState()
             if (!isTv && page.hasMore) {
                 LaunchedEffect(grid, key, page.nextCursor, columns, items.size) {
@@ -300,7 +307,7 @@ private fun GridFeed(vm: AppViewModel, key: String, tab: ChannelTab, page: FeedP
                     columns = GridCells.Fixed(columns),
                     modifier = Modifier.fillMaxSize().focusRestorer(),
                     state = grid,
-                    contentPadding = PaddingValues(top = 10.dp, bottom = if (isTv) 120.dp else 20.dp, start = 6.dp, end = 6.dp),
+                    contentPadding = PaddingValues(top = 10.dp, bottom = if (isTv) 120.dp else 20.dp, start = inset, end = inset),
                     horizontalArrangement = Arrangement.spacedBy(16.dp),
                     verticalArrangement = Arrangement.spacedBy(18.dp),
                 ) {

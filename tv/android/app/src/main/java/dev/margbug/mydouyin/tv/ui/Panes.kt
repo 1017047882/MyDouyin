@@ -221,19 +221,21 @@ private fun SearchScopeButton(query: String, submission: SearchSubmission?, subm
     PillButton(if (all) "仅搜索当前模式" else "在所有来源中搜索", { submit(query, !all) })
 }
 
+internal fun sectionGridAspect(section: SearchSection): Aspect {
+    val counts = section.items.groupingBy {
+        if (it.source.vertical || it.isVertical) Aspect.VERTICAL else it.aspect
+    }.eachCount()
+    val landscape = counts[Aspect.LANDSCAPE] ?: 0
+    if (landscape * 2 >= section.items.size) return Aspect.LANDSCAPE
+    return counts.filterKeys { it != Aspect.LANDSCAPE }.maxBy { it.value }.key
+}
+
 internal fun searchGridColumns(availableWidth: Dp, isTv: Boolean, aspect: Aspect): Int {
     val spacing = 12.dp
-    val targetWidth = if (isTv) {
-        if (aspect == Aspect.LANDSCAPE) 160.dp else 104.dp
-    } else {
-        cardWidth(aspect)
-    }
+    if (!isTv) return touchGridColumns(availableWidth, aspect, spacing)
+    val targetWidth = if (aspect == Aspect.LANDSCAPE) 160.dp else 104.dp
     val cols = tabletColumns((availableWidth - 12.dp).coerceAtLeast(targetWidth), targetWidth, spacing)
-    return if (isTv) {
-        cols.coerceIn(2, if (aspect == Aspect.LANDSCAPE) 4 else 5)
-    } else {
-        cols.coerceAtLeast(if (aspect == Aspect.LANDSCAPE) 2 else 3)
-    }
+    return cols.coerceIn(2, if (aspect == Aspect.LANDSCAPE) 4 else 5)
 }
 
 internal fun nearRowEnd(lastVisible: Int?, total: Int): Boolean =
@@ -285,23 +287,21 @@ private fun LazyListScope.searchResultItems(
                 }
             }
         } else if (section.renderAsGrid(singleMode)) {
-            val first = section.items.first()
-            val aspect = if (first.source.vertical || first.isVertical) Aspect.VERTICAL else first.aspect
-            val columns = searchGridColumns(availableWidth, isTv, aspect)
+            val sectionAspect = sectionGridAspect(section)
+            val columns = searchGridColumns(availableWidth, isTv, sectionAspect)
             val rows = section.items.chunked(columns)
             val qKey = searchQueueFeedKey(submission.query, secKey)
             itemsIndexed(rows, key = { rowIndex, row -> "sec-grid:$secKey:$rowIndex:${row.first().id}" }) { rowIndex, row ->
                 Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    Modifier.fillMaxWidth().padding(horizontal = if (LocalCompactTouch.current) 0.dp else 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                 ) {
                     row.forEachIndexed { colIndex, card ->
-                        val cardAspect = if (card.source.vertical || card.isVertical) Aspect.VERTICAL else card.aspect
                         val flatIndex = rowIndex * columns + colIndex
                         val focusKey = "search/$secKey/grid/${card.id}/$flatIndex"
                         MediaCardView(
                             card = card,
-                            aspect = cardAspect,
+                            aspect = sectionAspect,
                             width = null,
                             modifier = Modifier.weight(1f),
                             onClick = { vm.openCard(card, section.items, qKey) },
@@ -603,7 +603,7 @@ private fun TouchSearchPane(vm: AppViewModel) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            if (lockedInfo != null) {
+            if (lockedInfo != null && !LocalCompactTouch.current) {
                 PillButton("返回", { vm.exitModeSearch() }, leading = "‹")
             }
             BasicTextField(
