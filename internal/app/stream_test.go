@@ -3,6 +3,7 @@ package app
 import (
 	"image"
 	"image/color"
+	"io"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -123,6 +124,36 @@ func TestStreamPlayerDrawsAndLoops(t *testing.T) {
 	pl.play(false)
 	if !p.Playing() {
 		t.Fatal("player did not resume")
+	}
+}
+
+type liveEndEngine struct {
+	*ui.VideoPlayer
+	ended bool
+}
+
+func (e *liveEndEngine) Ended() bool { return e.ended }
+
+func TestStreamLiveEnded(t *testing.T) {
+	for _, muted := range []bool{false, true} {
+		vp, err := ui.NewVideoPlayer(still{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer vp.Close()
+		vp.SetMuted(muted)
+		e := &liveEndEngine{VideoPlayer: vp}
+		p := &streamPlayer{room: true, engine: e}
+		tt := ui.NewTester(p.watch, 4, 4)
+		tt.Frame()
+		if err := p.Err(); err != nil {
+			t.Fatal(err)
+		}
+		e.ended = true
+		tt.Frame()
+		if err := p.Err(); err != io.ErrUnexpectedEOF {
+			t.Errorf("muted=%v: ended live error = %v, want unexpected EOF", muted, err)
+		}
 	}
 }
 

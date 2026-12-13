@@ -8,6 +8,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -884,6 +885,41 @@ func TestMyLiveQuadGridSoloAudioFocusMaximizeAndChat(t *testing.T) {
 	env.settle()
 	if len(env.backend.sentDanmaku) != 1 || env.backend.sentDanmaku[0] != "6:干杯 MyLive!" {
 		t.Fatalf("sentDanmaku = %v, want [6:干杯 MyLive!]", env.backend.sentDanmaku)
+	}
+}
+
+func TestMyLiveReconnectAfterHealthyPlayback(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	env.a.switchMode(modeLive)
+	const platform, room = livepkg.PlatformDouyin, "656"
+	env.a.liveOpenRoomInSlot(0, platform, room, "", "", "", "")
+	env.settle()
+	cell := env.a.ml.cells[0]
+	env.advance(21 * time.Second)
+	old := env.lastPlayer()
+	old.setErr(io.ErrUnexpectedEOF)
+	env.settle()
+	if !old.isClosed() || !strings.HasSuffix(cell.activeURL, "main-2.flv") || cell.errMsg != "" {
+		t.Fatalf("expired URL: playing %q, error %q", cell.activeURL, cell.errMsg)
+	}
+
+	// Stable playback restores all three attempts. Each new plan fails to open.
+	env.advance(15 * time.Second)
+	env.a.openLiveStream = func(context.Context, string, media.StreamOptions, bool) (players, error) {
+		return players{}, errors.New("CDN unavailable")
+	}
+	env.lastPlayer().setErr(errLivePictureStalled)
+	env.settle()
+	for attempt := 1; attempt <= 3; attempt++ {
+		env.advance(2 * time.Second)
+		if got := env.backend.resolveCount(platform, room); got != 2+attempt {
+			t.Fatalf("attempt %d: got %d resolutions, want %d", attempt, got, 2+attempt)
+		}
+		env.advance(time.Second)
+	}
+	env.advance(time.Minute)
+	if got := env.backend.resolveCount(platform, room); got != 5 || cell.errMsg != "CDN unavailable" {
+		t.Fatalf("after retry limit: %d resolutions, error %q", got, cell.errMsg)
 	}
 }
 

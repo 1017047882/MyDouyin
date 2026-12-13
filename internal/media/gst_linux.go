@@ -382,6 +382,7 @@ func openVideoFile(path string) (*ui.VideoPlayer, error) {
 
 func (l *Live) SourcePlayer() *SourcePlayer { return nil }
 func (l *Live) UsedSourceReader() bool      { return false }
+func (l *Live) IsLiveStream() bool          { return !l.vod }
 
 func (l *Live) Player() *ui.VideoPlayer {
 	l.mu.Lock()
@@ -546,7 +547,10 @@ func (l *Live) Frame() (ui.VideoFrame, error) {
 	if err := l.vp.Err(); err != nil {
 		return ui.VideoFrame{}, err
 	}
-	if l.vod && l.vp.Ended() {
+	if l.vp.Ended() {
+		if !l.vod {
+			return ui.VideoFrame{}, io.ErrUnexpectedEOF
+		}
 		return ui.VideoFrame{}, io.EOF
 	}
 	return ui.VideoFrame{Duration: time.Second / 30}, nil

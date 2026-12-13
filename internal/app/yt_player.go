@@ -298,6 +298,7 @@ type ytPlayer struct {
 	cancel   context.CancelFunc
 	loadGen  int
 	errMsg   string
+	errHint  string
 	signIn   bool // the error is YouTube wanting a sign-in
 	paused   bool
 	resume   time.Duration
@@ -822,7 +823,7 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 		yp.status = "当前显示输出不支持此视频轨，正在切换到 SDR…"
 	}
 	yp.loadGen++
-	yp.errMsg = ""
+	yp.errMsg, yp.errHint = "", ""
 	yp.signIn = false
 	yp.resume = max(0, resume)
 
@@ -959,6 +960,9 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 				yp.loading = false
 				yp.errMsg = "YouTube 提示：" + ws.PlayabilityErr
 				yp.signIn = ws.NeedSignIn
+				if y.signedIn && ws.NeedSignIn {
+					yp.errHint = ytProxyHint
+				}
 			})
 			return
 		}
@@ -1062,7 +1066,7 @@ func (a *app) ytLoadPlayback(yp *ytPlayer, resume time.Duration, rejectedItag in
 			yp.curHeight = selH
 			yp.curFPS = selFPS
 			yp.curAudioTrackID = selAudioID
-			yp.errMsg = ""
+			yp.errMsg, yp.errHint = "", ""
 			yp.finished = false
 			speed := a.speedOf(modeYouTube)
 			if speed <= 0 {
@@ -1686,6 +1690,9 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 			ui.Column(c.Key("yt-err")).Absolute().Top(0).Left(0).Right(0).Bottom(0).Center().Gap(12).PaddingX(24).
 				Background(ui.RGBA(0, 0, 0, 0.72)).ZIndex(14).Children(func() {
 				ui.Text(c, tl(yp.errMsg)).FontSize(13.5).TextColor(white).MaxLines(4)
+				if yp.errHint != "" {
+					ui.Text(c, tl(yp.errHint)).FontSize(13.5).TextColor(white).MaxLines(4)
+				}
 				ui.Row(c).Gap(10).Children(func() {
 					if yp.signIn && ui.Button(c.Key("yt-verify"), tl("登录验证")).Clicked() {
 						a.ytOpenVerify(yp)

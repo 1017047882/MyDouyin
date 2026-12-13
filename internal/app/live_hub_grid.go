@@ -75,6 +75,9 @@ type liveCell struct {
 	startedAt time.Time
 	healthyAt time.Time
 
+	autoReconnects  int
+	lastReconnectAt time.Time
+
 	volume     float64
 	muted      bool
 	volumeRect ui.Rect
@@ -893,6 +896,7 @@ func (a *app) liveOpenRoomInSlot(slotIdx int, platform livepkg.Platform, roomID,
 	cell.occludedSince = time.Time{}
 	cell.occludedSuspended = false
 	cell.startedAt = a.clockNow()
+	cell.autoReconnects, cell.lastReconnectAt = 0, time.Time{}
 	cell.menuOpen = ""
 
 	a.recordItem(hub.Item{
@@ -977,7 +981,8 @@ func (a *app) openLiveStreamDefault(ctx context.Context, rawURL string, opts med
 	}
 	vp, err := newPlayer(stream, false)
 	stop()
-	if err == nil {
+	if err == nil && vp != nil {
+		vp.room = true
 		pl.vp = vp
 		err = ctx.Err()
 	} else if ctx.Err() != nil {
@@ -1001,6 +1006,7 @@ func (a *app) liveLoadCellStream(slotIdx int, resetFallback bool) {
 		return
 	}
 	if resetFallback {
+		cell.autoReconnects, cell.lastReconnectAt = 0, time.Time{}
 		cell.forceFlvFallback = false
 		cell.fallbackStage = 0
 	}
@@ -1512,6 +1518,7 @@ func (a *app) liveTick(c *ui.Context) {
 		if s, ok := cell.pl.vp.(*streamPlayer); ok {
 			s.update()
 		}
+		reconnect := false
 		if cell.pl.vp != nil {
 			if verr := cell.pl.vp.Err(); verr != nil && !cell.loading {
 				// Bili has alternate CDNs even after startup. Other platforms
@@ -1523,10 +1530,35 @@ func (a *app) liveTick(c *ui.Context) {
 					if a.liveOpenCellPlanStream(i, cell.fallbackStage+1) {
 						continue
 					}
+					reconnect = cell.autoReconnects > 0
+				} else {
+					reconnect = true
 				}
 				cell.errMsg = verr.Error()
-			} else if cell.pl.vp.Playing() && cell.healthyAt.IsZero() && videoPictureReady(cell.pl.vp) {
-				cell.healthyAt = now
+			} else if !cell.paused && cell.pl.vp.Playing() && videoPictureReady(cell.pl.vp) {
+				if cell.healthyAt.IsZero() {
+					cell.healthyAt = now
+				} else if cell.autoReconnects > 0 && now.Sub(cell.healthyAt) >= 15*time.Second {
+					cell.autoReconnects, cell.lastReconnectAt = 0, time.Time{}
+				}
+			} else {
+				cell.healthyAt = time.Time{}
+			}
+		} else if cell.autoReconnects > 0 && cell.errMsg != "" && !cell.loading {
+			// A failed resolve or open leaves no player to report the error.
+			reconnect = true
+		}
+		if reconnect && !cell.paused && !cell.occludedSuspended && cell.autoReconnects < 3 {
+			if wait := 3*time.Second - now.Sub(cell.lastReconnectAt); wait <= 0 {
+				cell.autoReconnects++
+				cell.lastReconnectAt = now
+				log.Printf("mylive: reconnect slot %d (%s:%s) attempt %d: %v", i+1, cell.platform, cell.roomID, cell.autoReconnects, cell.errMsg)
+				cell.forceFlvFallback = false
+				cell.fallbackStage = 0
+				a.liveLoadCellStream(i, false)
+				continue
+			} else if c != nil {
+				c.After(wait)
 			}
 		}
 

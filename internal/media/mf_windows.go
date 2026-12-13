@@ -411,6 +411,7 @@ func (l *Live) SourcePlayer() *SourcePlayer {
 }
 
 func (l *Live) UsedSourceReader() bool { return l.SourcePlayer() != nil }
+func (l *Live) IsLiveStream() bool     { return !l.vod }
 
 // Sync applies deferred seeks once Media Foundation has loaded metadata and
 // settles seeking state as the playhead reaches its target.
@@ -820,7 +821,7 @@ func (l *Live) Frame() (ui.VideoFrame, error) {
 		l.mu.Unlock()
 		return ui.VideoFrame{}, io.EOF
 	}
-	vod := l.vod
+	vod, loop := l.vod, l.loop
 	fallback := l.fallback
 	if fallback != nil && fallback.cancel != nil {
 		err := fallback.err
@@ -842,6 +843,9 @@ func (l *Live) Frame() (ui.VideoFrame, error) {
 			return ui.VideoFrame{Duration: time.Second / 30}, nil
 		}
 		return ui.VideoFrame{}, err
+	}
+	if !vod && !loop && vp.Ended() {
+		return ui.VideoFrame{}, io.ErrUnexpectedEOF
 	}
 	if vod && vp.Ended() { // a looping player never ends
 		l.mu.Lock()

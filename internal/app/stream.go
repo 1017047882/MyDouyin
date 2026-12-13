@@ -50,7 +50,7 @@ type streamPlayer struct {
 	lastUpdate, waitFrom time.Time
 	lastPos              time.Duration
 	hasPos               bool
-	room                 bool // Douyin live room with automatic reconnection
+	room                 bool // live stream with picture and end monitoring
 	lastPictures         uint64
 	// MYDOUYIN_VIDEO_DIAG: whether the picture was ready, and when the
 	// position last moved on.
@@ -90,7 +90,10 @@ var errLivePictureStalled = errors.New("media: live picture stopped advancing fo
 func newStreamPlayer(live *media.Live, loop bool) (*streamPlayer, error) {
 	if vp := streamEngineFor(live); vp != nil {
 		live.SetLoop(loop) // through live, which a cancel may be closing
-		return &streamPlayer{live: live, engine: vp, loop: loop}, nil
+		// Bili and TV share this constructor with on-demand video. Only
+		// the Windows and Linux engine backends expose the stream type.
+		source, ok := any(live).(interface{ IsLiveStream() bool })
+		return &streamPlayer{live: live, engine: vp, loop: loop, room: ok && source.IsLiveStream()}, nil
 	}
 	f, err := live.Next()
 	if err != nil {
@@ -247,6 +250,13 @@ func (p *streamPlayer) audioOnlyAdvancing() bool {
 // learns both only as it draws the player, so watch runs as video does.
 func (p *streamPlayer) watch(c *ui.Context) {
 	e, now := p.engine, c.Now()
+	if p.room && !p.paused && e.Ended() {
+		if p.err == nil {
+			p.err = io.ErrUnexpectedEOF
+			c.After(0)
+		}
+		return
+	}
 	// MyGo holds a muted video still while it is out of sight or the
 	// desktop asks for less motion, so only one with sound must move on.
 	ready, buffering, playing, pos := e.Ready(), e.Buffering(), e.Playing(), e.Position()

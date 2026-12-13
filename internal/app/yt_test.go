@@ -1100,20 +1100,21 @@ func TestYTHomeCardsTakeAvatarsAfterShowing(t *testing.T) {
 	}
 }
 
-// YouTube's bot check of a flagged proxy exit offers the web sign-in that
-// passes it; other refusals do not.
 func TestYTSignInRefusalOffersVerify(t *testing.T) {
 	t.Parallel()
+	botCheck := yt.WatchSession{PlayabilityErr: "请登录，以便我们确认你不是聊天机器人", NeedSignIn: true}
 	for _, tc := range []struct {
-		name   string
-		ws     yt.WatchSession
-		verify bool
+		name     string
+		ws       yt.WatchSession
+		signedIn bool
+		verify   bool
 	}{
-		{"bot check", yt.WatchSession{PlayabilityErr: "请登录，以便我们确认你不是聊天机器人", NeedSignIn: true}, true},
-		{"unavailable", yt.WatchSession{PlayabilityErr: "此视频无法播放"}, false},
+		{"bot check", botCheck, false, true},
+		{"signed in bot check", botCheck, true, true},
+		{"unavailable", yt.WatchSession{PlayabilityErr: "此视频无法播放"}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			svc := &stubYTService{watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
+			svc := &stubYTService{hasSession: tc.signedIn, watchFn: func(_ context.Context, videoID string) (*yt.WatchSession, error) {
 				ws := tc.ws
 				ws.VideoID = videoID
 				return &ws, nil
@@ -1131,6 +1132,13 @@ func TestYTSignInRefusalOffersVerify(t *testing.T) {
 			a.ytOpenVideo(yt.Video{ID: "M7lc1UVf-VE"})
 			waitYTPost(t, a, tt, func() bool { return a.yt.player.errMsg != "" })
 			tt.Frame()
+			wantHint := ""
+			if tc.signedIn && tc.verify {
+				wantHint = ytProxyHint
+			}
+			if a.yt.player.errHint != wantHint || tt.HasText(ytProxyHint) != (wantHint != "") {
+				t.Fatalf("proxy hint = %q, rendered %q", a.yt.player.errHint, tt.Texts())
+			}
 			if got := tt.HasText("登录验证"); got != tc.verify {
 				t.Fatalf("登录验证 shown = %v, want %v; texts %q", got, tc.verify, tt.Texts())
 			}
