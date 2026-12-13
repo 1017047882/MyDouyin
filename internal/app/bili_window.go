@@ -1235,20 +1235,17 @@ func (bw *biliWindow) registerShortcuts(c *ui.Context, root ui.Element, blocked 
 	}
 }
 
-func (bw *biliWindow) topBar(c *ui.Context, bp *biliPlayer) {
+func (bw *biliWindow) topBar(c *ui.Context) {
 	a := bw.app
 	ui.Row(c.Key("bili-win-topbar")).Height(44).Padding(0, 12, 0, 14).Gap(8).AlignItems(ui.Center).DragWindow().Children(func() {
 		if !a.commentsBelow {
 			a.biliWatchLayoutToggle(c)
 		}
-		ui.Text(c, tl(bw.title())).FontSize(13.5).FontWeight(600).TextColor(pal.text).SingleLine().Grow(1).Shrink(1).MinWidth(0)
+		ui.Spacer(c)
 		pinLabel := onOff(bw.pinned, "取消置顶", "置顶")
 		if iconButton(c.Key("bili-win-pin"), onOff(bw.pinned, iconPinFilled, iconPin), 15, onOff(bw.pinned, pal.accent, pal.text), pinLabel).
 			Tooltip(tl(onOff(bw.pinned, "取消置顶播放窗口", "置顶播放窗口"))).Clicked() {
 			bw.togglePin()
-		}
-		if iconButton(c.Key("bili-win-close"), iconClose, 15, pal.muted, "关闭窗口").Tooltip(tl("关闭窗口")).Clicked() {
-			bw.close()
 		}
 	})
 }
@@ -1315,7 +1312,7 @@ func (bw *biliWindow) view(c *ui.Context) {
 			})
 		} else {
 			ui.Column(c.Key("bili-win-shell")).Fill().Children(func() {
-				bw.topBar(c, bp)
+				bw.topBar(c)
 				if bw.closed || bw.player == nil {
 					return
 				}

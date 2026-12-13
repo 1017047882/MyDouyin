@@ -422,19 +422,36 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 
 func (a *app) biliWindowManager(c *ui.Context, windows []*biliWindow) {
 	label := fmt.Sprintf("播放窗口 · %d", len(windows))
-	badge := ui.ButtonBase(c.Key("bili-windows")).Absolute().Right(20).Bottom(20).ZIndex(35).
-		Row().Height(36).PaddingX(14).Gap(7).Radius(18).AlignItems(ui.Center).Label(tl(label)).
-		Border(1, pal.popoverBd).Shadow(0, 6, 18, -4, pal.cardShadow)
-	open := ui.Local(badge, "open", func() bool { return false })
-	if badge.Clicked() {
-		*open = !*open
-	}
-	badge.Background(onOff(*open || badge.Hovered(), pal.popoverHover.Over(pal.popover), pal.popover)).Children(func() {
-		ui.Icon(c, iconExternalWindow).Size(15, 15).TextColor(pal.accent)
-		ui.Text(c, tl(label)).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
+	w, h := a.roomSize(c)
+	row := ui.Row(c.Key("bili-windows")).Absolute().Right(20).Bottom(20).ZIndex(35).Gap(6).AlignItems(ui.Center)
+	open := ui.Local(row, "open", func() bool { return false })
+	var badge ui.Element
+	row.Children(func() {
+		space := (w-a.pageLeft()-210)/float32(max(1, len(windows))) - 6
+		if !*open && len(windows) <= 7 && space >= 94 {
+			for _, bw := range windows {
+				title := tl(bw.title())
+				btn := ui.ButtonBase(c.Key(fmt.Sprintf("quick:%d", bw.id))).Height(32).MaxWidth(min(space, 152)).PaddingX(10).Radius(10).
+					Center().Label(title).Tooltip(title).Border(1, pal.popoverBd)
+				btn.Background(onOff(btn.Hovered() || btn.FocusVisible(), pal.popoverHover.Over(pal.popover), pal.popover)).Children(func() {
+					ui.Text(c, title).FontSize(12).TextColor(pal.text).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
+				})
+				if btn.Clicked() {
+					bw.focus()
+				}
+			}
+		}
+		badge = ui.ButtonBase(c.Key("manage")).Row().Height(36).PaddingX(14).Gap(7).Radius(18).AlignItems(ui.Center).Label(tl(label)).
+			Border(1, pal.popoverBd).Shadow(0, 6, 18, -4, pal.cardShadow)
+		if badge.Clicked() {
+			*open = !*open
+		}
+		badge.Background(onOff(*open || badge.Hovered(), pal.popoverHover.Over(pal.popover), pal.popover)).Children(func() {
+			ui.Icon(c, iconExternalWindow).Size(15, 15).TextColor(pal.accent)
+			ui.Text(c, tl(label)).FontSize(13).FontWeight(600).TextColor(pal.text).SingleLine()
+		})
 	})
 	ui.PopoverBase(c.Key("bili-window-list"), badge, open, func(panel ui.Element) {
-		w, h := a.roomSize(c)
 		panel.AttachTo(badge, ui.AnchorTopRight, ui.AnchorBottomRight).MarginBottom(8).
 			Width(min(360, max(200, w-40))).Padding(8).Gap(6).Radius(12).Background(pal.popover).
 			Border(1, pal.popoverBd).Shadow(0, 12, 28, -6, pal.cardShadow)

@@ -175,12 +175,23 @@ const (
 	hubRecentExpandedLimit  = 30
 )
 
-func hubRecentChipStyle(src ui.Color, hovered bool) (bg, border ui.Color) {
+func hubRecentChipStyle(source hub.Source, src ui.Color, hovered bool) (bg, border ui.Color) {
+	// Keep the brand dot, but separate sources with similar reds on the larger chip surface.
+	switch source {
+	case hub.Bili:
+		src = ui.Hex("#00aeec")
+	case hub.Douyin:
+		src = ui.Hex("#b471ff")
+	case hub.Hongguo:
+		src = ui.Hex("#ed609e")
+	case hub.Ximalaya:
+		src = ui.Hex("#f59e0b")
+	}
 	base := onOff(pal.dark, ui.Hex("#242630"), ui.Hex("#f3f4f8"))
-	tint := onOff(pal.dark, float32(0.14), 0.08)
+	tint := onOff(pal.dark, float32(0.21), 0.14)
 	bdAlpha := onOff(pal.dark, float32(0.30), 0.28)
 	if hovered {
-		tint = onOff(pal.dark, float32(0.24), 0.16)
+		tint = onOff(pal.dark, float32(0.32), 0.24)
 		bdAlpha = onOff(pal.dark, float32(0.58), 0.54)
 	}
 	return base.Mix(src, tint), src.Alpha(bdAlpha)
@@ -222,7 +233,7 @@ func (a *app) hubRecentRows(c *ui.Context, pick func(string)) {
 			chip := ui.Row(c.Key("hub-recent:"+text)).Height(28).Padding(0, 5, 0, 9).Gap(5).Radius(8).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tl(text)).Tooltip(tl(srcLabel))
 			hovered := chip.Hovered()
-			bg, bd := hubRecentChipStyle(srcColor, hovered)
+			bg, bd := hubRecentChipStyle(s.Source, srcColor, hovered)
 			chip.Background(bg).Border(1, bd)
 			chip.HandleInput(func(ev ui.InputEvent) bool {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {

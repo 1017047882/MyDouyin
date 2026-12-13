@@ -3019,13 +3019,7 @@ func (a *app) hgVolumeButton(c *ui.Context, hp *hgPlayer) {
 	if a.muted || a.volume == 0 {
 		icon = iconMuted
 	}
-	wheel := func(ev ui.InputEvent) bool {
-		d, ok := wheelVolume(ev)
-		if ok {
-			a.nudgeVolume(d)
-		}
-		return ok
-	}
+	wheel := volumeWheel(a.nudgeVolume)
 	b := iconButton(c.Key("hg-volume"), icon, 17, white, "音量").HandleInput(wheel)
 	if b.Clicked() {
 		hp.volumeOpen = !hp.volumeOpen
