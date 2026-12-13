@@ -754,6 +754,12 @@ func (a *app) view(c *ui.Context) {
 			a.orbitView(c)
 			return
 		}
+		if p.order.hot() {
+			p.order.rank(p, nil, true)
+		}
+		if f := p.worksFeed; f != nil && f.page == p && f.order.hot() {
+			f.order.rank(p, nil, true)
+		}
 		ui.Row(c.Key("main-row")).Fill().AlignItems(ui.Stretch).Children(func() {
 			ui.Column(c.Key("main")).Grow(1).Children(func() {
 				a.topBar(c, p)
@@ -772,6 +778,9 @@ func (a *app) view(c *ui.Context) {
 							a.mineHeader(c)
 						case p.user != nil:
 							a.profileHeader(c, *p.user, false)
+							if p.authorID != "" && !a.isTikTok() {
+								a.authorWorksHeader(c, p)
+							}
 						case len(p.users) > 0 || len(p.searchLive) > 0:
 							a.usersRow(c.Key("users"), p.users, a.searchLiveRooms(p))
 						}
@@ -5379,7 +5388,7 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 	vs, busy, done, msg := f.videos()
 	end := 1 + (len(vs)+2)/3
 	w := float32(int((panelW - 2*pad - 2*gap) / 3))
-	f.list.KeepOffset = false
+	f.list.KeepOffset = f.order.hot()
 	f.list.Key = func(row int) any {
 		switch row {
 		case 0:
@@ -5400,6 +5409,9 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 		}
 	}
 	a.locatePlaying(sh, f, vs, busy, done, msg)
+	if sh.tab == sheetTabAuthor && !f.seeking && !busy && !done && msg == "" {
+		f.order.prefetch(c, len(vs), func() { a.moreFeed(sh, sheetTabAuthor) })
+	}
 	if f.prevWaitLayout {
 		f.prevWaitLayout = false
 	} else if len(vs) > 0 {
@@ -5427,6 +5439,11 @@ func (a *app) worksTab(c *ui.Context, sh *sheet, panelW float32) {
 			case 0:
 				ui.Column(c).Children(func() {
 					a.worksHead(c, sh, f.profile)
+					if !a.isTikTok() {
+						f.order.controls(c, pad, len(vs), done, func(hot bool) {
+							a.setWorksSort(sh, hot)
+						})
+					}
 					if f.canLoadNewer() {
 						a.worksNewerBar(c, f)
 					}
@@ -5624,7 +5641,7 @@ func (a *app) locatePlaying(sh *sheet, f *sheetFeed, vs []dy.Video, busy, done b
 		row := 1 + at/3 // row 0 is the author (worksHead)
 		f.list.ScrollTo(row, ui.Center)
 		f.prevWaitLayout = true
-		if at+6 >= len(vs) && !done {
+		if at+6 >= len(vs) && !done && !f.order.hot() {
 			f.recenterID = sh.v.ID
 			a.moreFeed(sh, sheetTabAuthor)
 		}
@@ -5637,6 +5654,9 @@ func (a *app) locatePlaying(sh *sheet, f *sheetFeed, vs []dy.Video, busy, done b
 	}
 	if busy || f.busy { // f.busy: a jump on its way, while a page plays the grid
 		return
+	}
+	if f.order.hot() {
+		a.setWorksSort(sh, false)
 	}
 	if !a.isTikTok() && a.c != nil && !sh.v.Created.IsZero() {
 		a.jumpWorks(sh, f)

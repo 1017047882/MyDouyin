@@ -221,6 +221,7 @@ type page struct {
 	gen          int  // counts refreshes: a page fetched before one is dropped
 	done         bool // next returned its last page
 	msg          string
+	order        worksSort
 	paused       bool       // playback state while another page is open
 	authorID     string     // an author's works, where is_top is meaningful
 	worksFeed    *sheetFeed // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
@@ -2498,6 +2499,7 @@ type sheetFeed struct {
 	// answers (loadAuthorProfile), and where the grid is scrolled to.
 	profile *dy.User
 	list    ui.ListState
+	order   worksSort
 
 	// TA的作品's 正在播放 pressed: the video playing is looked for until it
 	// shows (locatePlaying), and how many pages that has fetched.
@@ -2554,6 +2556,9 @@ func (sh *sheet) feed(t sheetTab) *sheetFeed {
 // loading, all there, or failed.
 func (f *sheetFeed) videos() (vs []dy.Video, busy, done bool, msg string) {
 	p := f.page
+	if f.order.hot() {
+		f.order.rank(p, f.items, true)
+	}
 	if p == nil {
 		return f.items, f.busy, f.done, f.msg
 	}
