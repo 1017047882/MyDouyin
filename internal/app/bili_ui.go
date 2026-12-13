@@ -431,11 +431,11 @@ func (a *app) biliWindowManager(c *ui.Context, windows []*biliWindow) {
 		space := (w-a.pageLeft()-210)/float32(max(1, len(windows))) - 6
 		if !*open && len(windows) <= 7 && space >= 94 {
 			for _, bw := range windows {
-				title := tl(bw.title())
+				title := bw.title()
 				btn := ui.ButtonBase(c.Key(fmt.Sprintf("quick:%d", bw.id))).Height(32).MaxWidth(min(space, 152)).PaddingX(10).Radius(10).
-					Center().Label(title).Tooltip(title).Border(1, pal.popoverBd)
+					Center().Label(tl(title)).Tooltip(tl(title)).Border(1, pal.popoverBd)
 				btn.Background(onOff(btn.Hovered() || btn.FocusVisible(), pal.popoverHover.Over(pal.popover), pal.popover)).Children(func() {
-					ui.Text(c, title).FontSize(12).TextColor(pal.text).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
+					ui.Text(c, tl(title)).FontSize(12).TextColor(pal.text).SingleLine().TruncateMiddle().Shrink(1).MinWidth(0)
 				})
 				if btn.Clicked() {
 					bw.focus()

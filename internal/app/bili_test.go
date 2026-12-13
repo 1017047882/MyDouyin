@@ -2658,8 +2658,8 @@ func TestBiliUGCSeasonAutoNextAndStep(t *testing.T) {
 		}
 		a, tt := newSeasonApp(t, sameDetails)
 		a.biliOpenVideo(sameDetails["BV1same00001"].Video)
-		waitUntil(t, a, tt, "same-BV loaded", func() bool {
-			return a.bili.player != nil && a.bili.player.detailLoaded
+		waitUntil(t, a, tt, "same-BV episodes visible after empty comments", func() bool {
+			return tt.HasText("同BV-1")
 		})
 		bp := a.bili.player
 
