@@ -2113,6 +2113,13 @@ func (a *app) fqReaderView(c *ui.Context) {
 			bindFQ(actFQNextChapter, true, nextChapter)
 			bindFQ(actFQBookmark, true, func() { a.fqReaderToggleQuickBookmark() })
 			bindFQ(actFQTTSToggle, true, func() { a.fqTTSToggle() })
+			if a.fqTTSActiveForReader(f, rd) {
+				nudge := a.nudgeVolume
+				if a.fqBeside() {
+					nudge = a.nudgeSideVolume
+				}
+				a.volumeKeys(c, false, nudge)
+			}
 		}
 	}
 

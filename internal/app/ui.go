@@ -2997,6 +2997,9 @@ func (a *app) pipView(c *ui.Context) {
 		})
 	}
 	a.playerKeys(c, false, true)
+	if lcell != nil {
+		a.volumeKeys(c, false, func(d float64) { a.liveNudgeCellVolume(ls, d) })
+	}
 	c.OnShortcut(ui.Cmd|ui.Shift, ui.KeyT, func() {
 		if !c.ShortcutRepeated() {
 			a.togglePipAlwaysOnTop()

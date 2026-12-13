@@ -454,6 +454,13 @@ func TestBiliMultiWindowSideBySideOpenCloseAndIsolation(t *testing.T) {
 		t.Fatalf("Up in w1: w1=%v w2=%v main=%v, want (0.1, 0.8, 0.8)", w1.volume, w2.volume, a.volume)
 	}
 
+	a.volumeStepPct = 2
+	w1T.Key(ui.Shift, ui.KeyMinus)
+	w2T.Key(0, ui.KeyUp)
+	if w1.volume != .08 || w2.volume != .82 || a.volume != .8 {
+		t.Fatalf("2%% step: w1=%g w2=%g main=%g", w1.volume, w2.volume, a.volume)
+	}
+
 	// Quick tap on Right seeks only w1 (+5s), and holding Right boosts only w1.
 	w1T.Key(0, ui.KeyRight)
 	w1T.Frame()

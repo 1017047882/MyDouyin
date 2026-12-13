@@ -439,6 +439,7 @@ type app struct {
 	defaultSpeeds  [modeCount]float64 // per-mode global default speed (#576); 0 remembers last speed
 	pluginSpeeds   map[string]float64 // per-plugin speeds keyed by plugin ID
 	speedStep      float64            // 调速步进, one of speedSteps; 0 for the default
+	volumeStepPct  int                // 音量步进 in percent; 0 defaults to 10
 	keys           keyBindings        // every action's keys (shortcuts.go); zero for the defaults
 	keyOverrides   map[string]string
 	keyRec         *keyRecording      // 快捷键 waiting for a key, nil otherwise
@@ -1933,6 +1934,10 @@ func (a *app) setVolume(v float64, muted bool) {
 	a.tvApplyVolume(a.sound(modeTVBox))
 	a.liveApplyVolume()
 	a.xmApplyVolume(a.sound(modeXimalaya))
+	if a.fq != nil && a.fq.tts.engine != nil {
+		vol, _ := a.sound(modeFanqie)
+		a.fq.tts.engine.SetVolume(vol)
+	}
 	a.pluginsApplyVolume()
 }
 
