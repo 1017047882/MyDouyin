@@ -603,4 +603,13 @@ var enTextSettings = map[string]string{
 	"没有匹配的更新记录":            "No matching changelog entries",
 	"当前版本":                 "Current",
 	"%d 项":                 "%d items",
+	"一键反馈":                 "Report issue",
+	"已打开问题反馈页，完整诊断信息也已复制到剪贴板":               "Opened the issue form; full diagnostics were also copied to the clipboard",
+	"已复制诊断信息，但打不开浏览器：%s":                    "Diagnostics copied, but couldn't open the browser: %s",
+	"\n…（日志较长已精简，完整诊断信息已复制到剪贴板，可直接粘贴替换）…\n": "\n…(Log trimmed for URL length; full diagnostics copied to clipboard. Paste to replace.)…\n",
+	"（日志较长已精简，完整诊断信息已复制到剪贴板，可直接粘贴替换）":       "(Log trimmed for URL length; full diagnostics copied to clipboard. Paste to replace.)",
+	"插件市场 / 扩展插件":         "Plugin market / Extensions",
+	"红果短剧（MyHongguo）":     "Hongguo (MyHongguo)",
+	"影视（MyTV / TVBox）":    "Movies & TV (MyTV / TVBox)",
+	"不分模式（窗口、设置、更新、快捷键等）": "General (window, settings, updates, shortcuts)",
 }
