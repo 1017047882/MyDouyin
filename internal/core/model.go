@@ -165,13 +165,19 @@ type Detail struct {
 }
 
 type Comment struct {
-	ID         string `json:"id"`
-	Author     string `json:"author"`
-	Avatar     string `json:"avatar"`
-	Text       string `json:"text"`
-	TimeText   string `json:"timeText"`
-	LikeCount  int64  `json:"likeCount"`
-	ReplyCount int64  `json:"replyCount"`
+	ID         string         `json:"id"`
+	Author     string         `json:"author"`
+	Avatar     string         `json:"avatar"`
+	Text       string         `json:"text"`
+	TimeText   string         `json:"timeText"`
+	LikeCount  int64          `json:"likeCount"`
+	ReplyCount int64          `json:"replyCount"`
+	Replies    []CommentReply `json:"replies,omitempty"`
+}
+
+type CommentReply struct {
+	Author string `json:"author"`
+	Text   string `json:"text"`
 }
 
 type CommentPage struct {

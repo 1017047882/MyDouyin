@@ -852,10 +852,14 @@ func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage
 	}
 	out := CommentPage{Items: []Comment{}, NextCursor: p.NextOffset, HasMore: p.HasMore && p.NextOffset != ""}
 	for _, c := range p.Items {
-		out.Items = append(out.Items, Comment{
+		item := Comment{
 			ID: adaptID(c.RPID), Author: c.Author, Avatar: c.Avatar, Text: c.Content,
 			TimeText: adaptTimeText(c.Created), LikeCount: c.Likes, ReplyCount: c.ReplyCount,
-		})
+		}
+		for _, reply := range c.PreviewReplies {
+			item.Replies = append(item.Replies, CommentReply{Author: reply.Author, Text: reply.Content})
+		}
+		out.Items = append(out.Items, item)
 	}
 	return out, nil
 }

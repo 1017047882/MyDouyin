@@ -433,7 +433,11 @@ data class Comment(
     val timeText: String = "",
     val likeCount: Long = 0,
     val replyCount: Long = 0,
+    val replies: List<CommentReply> = emptyList(),
 )
+
+@Serializable
+data class CommentReply(val author: String = "", val text: String = "")
 
 @Serializable
 data class CommentPage(val items: List<Comment> = emptyList(), val nextCursor: String = "", val hasMore: Boolean = false)
