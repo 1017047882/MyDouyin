@@ -942,6 +942,7 @@ private fun TouchLongControls(vm: AppViewModel, s: PlaySession, seekPreview: Mut
                 val text = when (tab) {
                     DrawerTab.ROUTES -> s.routes.firstOrNull { it.active }?.let { "$tabLabel ${it.name}" } ?: tabLabel
                     DrawerTab.QUALITY -> s.qualities.firstOrNull { it.active }?.let { "$tabLabel ${it.label}" } ?: tabLabel
+                    DrawerTab.AUDIO_QUALITY -> s.audioQualities.firstOrNull { it.active }?.let { "$tabLabel ${it.label}" } ?: tabLabel
                     DrawerTab.SPEED -> "倍速 ${speedText(pb.speed)}"
                     DrawerTab.COMMENTS -> commentTabLabel(s.actions.commentCount)
                     DrawerTab.SLEEP -> sleepTimerButtonLabel(vm.sleepTimer.state)
@@ -1035,7 +1036,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
 }
 
 internal enum class DrawerTab(val label: String) {
-    EPISODES("选集"), ROUTES("线路"), QUALITY("画质"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
+    EPISODES("选集"), ROUTES("线路"), QUALITY("画质"), AUDIO_QUALITY("音质"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
 
     fun labelFor(source: Mode): String = when {
         source == Mode.XIMALAYA && this == ROUTES -> "选集区间"
@@ -1074,6 +1075,7 @@ internal fun drawerTabs(s: PlaySession) = buildList {
     if (s.episodes.size > 1) add(DrawerTab.EPISODES)
     if (s.routes.size > 1) add(DrawerTab.ROUTES)
     if (s.qualities.isNotEmpty()) add(DrawerTab.QUALITY)
+    if (s.audioQualities.isNotEmpty()) add(DrawerTab.AUDIO_QUALITY)
     if (!s.isLive) add(DrawerTab.SPEED)
     if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
@@ -1258,6 +1260,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     DrawerTab.EPISODES, DrawerTab.COMMENTS -> Unit
                     DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
                     DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
+                    DrawerTab.AUDIO_QUALITY -> itemsIndexed(s.audioQualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, selected = q.active) }
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
                     }
@@ -2365,6 +2368,7 @@ private fun speedText(speed: Float) = "${speed}×"
 internal fun playbackOptionsText(s: PlaySession, speed: Float, videoScale: VideoScaleMode? = null): String? {
     val base = listOfNotNull(
         if (s.qualities.isEmpty()) null else s.qualities.firstOrNull { it.active }?.let { "画质 ${it.label}" } ?: "画质",
+        if (s.audioQualities.isEmpty()) null else s.audioQualities.firstOrNull { it.active }?.let { "音质 ${it.label}" } ?: "音质",
         if (s.isLive) null else "倍速 ${speedText(speed)}",
     )
     val scalePart = videoScale?.let { if (base.isEmpty()) "画面 ${it.label}" else it.label }
@@ -2473,11 +2477,20 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
                 }
             }
         }
+        if (s.audioQualities.isNotEmpty()) {
+            val audioFocused = s.audioQualities.indexOfFirst { it.active }.coerceAtLeast(0)
+            Text("音质", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                s.audioQualities.forEachIndexed { i, q ->
+                    PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, focusFirst(s.qualities.isEmpty() && i == audioFocused), selected = q.active)
+                }
+            }
+        }
         if (!s.isLive) {
             Text("倍速", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 PlaybackController.SPEEDS.forEachIndexed { i, sp ->
-                    PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, focusFirst(s.qualities.isEmpty() && i == speedFocused), selected = sp == pb.speed)
+                    PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, focusFirst(s.qualities.isEmpty() && s.audioQualities.isEmpty() && i == speedFocused), selected = sp == pb.speed)
                 }
             }
         }
@@ -2491,7 +2504,7 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
                         vm.updateSettings { it.copy(shortVideoScale = mode) }
                         picked()
                     },
-                    focusFirst(s.qualities.isEmpty() && s.isLive && selected),
+                    focusFirst(s.qualities.isEmpty() && s.audioQualities.isEmpty() && s.isLive && selected),
                     selected = selected,
                 )
             }

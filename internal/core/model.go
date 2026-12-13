@@ -187,6 +187,7 @@ type PlayRequest struct {
 	EpisodeIndex int            `json:"episodeIndex"`
 	EpisodeID    string         `json:"episodeId"`
 	Quality      string         `json:"quality"`
+	AudioQuality string         `json:"audioQuality,omitempty"`
 	Extra        map[string]any `json:"extra"`
 }
 
@@ -252,6 +253,7 @@ type PlaySession struct {
 	SkipIntroSec        int               `json:"skipIntroSec"`
 	SkipOutroSec        int               `json:"skipOutroSec"`
 	Qualities           []Quality         `json:"qualities"`
+	AudioQualities      []Quality         `json:"audioQualities,omitempty"`
 	Routes              []RouteRef        `json:"routes"`
 	Episodes            []Episode         `json:"episodes"`
 	CurrentEpisodeIndex int               `json:"currentEpisodeIndex"`

@@ -747,6 +747,17 @@ private fun <T> cycle(options: List<T>, current: T): T = options[(options.indexO
 
 private fun pct(v: Float) = "${(v * 100).toInt()}%"
 
+private val biliAudioTiers = linkedMapOf(
+    "" to "最高（含杜比）",
+    "flac" to "无损（跳过杜比）",
+    "192k" to "高音质 192K",
+    "132k" to "标准 132K",
+    "64k" to "流畅 64K",
+)
+
+internal fun biliAudioTierLabel(tier: String) = biliAudioTiers[tier] ?: biliAudioTiers.getValue("")
+internal fun nextBiliAudioTier(tier: String) = cycle(biliAudioTiers.keys.toList(), tier)
+
 /** Settings.PreferredQuality's values (internal/core qualityRank), "" for 自动 (Douyin's 智能). */
 private val PREFERRED_QUALITIES = listOf("", "4K", "2K", "1080P", "720P", "540P")
 
@@ -1026,6 +1037,14 @@ private fun LazyListScope.platformAccountSettingsItems(
                 SettingRow("TikTok 地区", s.tiktokRegion) {
                     set { it.copy(tiktokRegion = cycle(listOf("US", "JP", "GB", "SG", "TW", "KR", "DE"), it.tiktokRegion)) }
                 }
+            }
+        }
+    }
+    if (Mode.BILI !in hidden) {
+        item { SettingsHeader("哔哩哔哩") }
+        item {
+            SettingRow("B 站默认最高音质", biliAudioTierLabel(s.biliAudioQuality)) {
+                set { it.copy(biliAudioQuality = nextBiliAudioTier(it.biliAudioQuality)) }
             }
         }
     }

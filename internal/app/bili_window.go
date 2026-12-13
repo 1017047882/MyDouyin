@@ -1012,8 +1012,8 @@ func (bw *biliWindow) escape() {
 			bp.chaptersOpen = false
 			return
 		}
-		if bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.sponsor.menuOpen || bp.accel.menuOpen {
-			bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false, false
+		if bp.audioOpen || bp.qualityOpen || bp.speedOpen || bp.volumeOpen || bp.dmSettingsOpen || bp.subtitleOpen || bp.coinOpen || bp.sponsor.menuOpen || bp.accel.menuOpen {
+			bp.audioOpen, bp.qualityOpen, bp.speedOpen, bp.volumeOpen, bp.dmSettingsOpen, bp.subtitleOpen, bp.coinOpen = false, false, false, false, false, false, false
 			bp.sponsor.menuOpen, bp.accel.menuOpen = false, false
 			return
 		}

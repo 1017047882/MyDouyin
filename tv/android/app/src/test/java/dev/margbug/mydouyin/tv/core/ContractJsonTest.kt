@@ -86,8 +86,10 @@ class ContractJsonTest {
     fun playRequestSessionProgressAndSocial() {
         val req = fixture("playRequest", PlayRequest.serializer())
         assertEquals(Mode.BILI, req.source)
+        assertEquals("30280", req.audioQuality)
         val session = fixture("playSession", PlaySession.serializer())
         assertEquals("12345", session.authorId)
+        assertEquals(req.audioQuality, session.audioQualities.single { it.active }.id)
         assertTrue(session.authorAvatar.contains("source=bili"))
         assertEquals(StreamType.HLS, session.streamKind)
         assertEquals(DanmakuMode.VOD, session.danmaku.mode)
@@ -289,6 +291,7 @@ class ContractJsonTest {
         assertFalse(s.tvboxUseProxy)
         assertTrue(s.hideDouyinPicks)
         assertEquals("1080P", s.preferredQuality)
+        assertEquals("flac", s.biliAudioQuality)
         assertEquals(listOf(Mode.TIKTOK), s.hiddenModes)
         assertTrue(s.newModesDisabled)
         assertEquals(Mode.entries, s.knownModes)

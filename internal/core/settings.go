@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+
+	"douyin/internal/bili"
 )
 
 // Short-video display scale modes for touch/mobile playback (Settings.ShortVideoScale).
@@ -57,6 +59,7 @@ type Settings struct {
 	// TikTok video plays in unless picked in the player; empty is 智能.
 	// TVBox lines, 人人视频 and live rooms have qualities of their own.
 	PreferredQuality string `json:"preferredQuality"`
+	BiliAudioQuality string `json:"biliAudioQuality"`
 	// HiddenModes lists platforms the user chose to hide; at least one mode in
 	// AllModes always remains visible.
 	HiddenModes []Mode `json:"hiddenModes,omitempty"`
@@ -89,6 +92,9 @@ func openSettings(path string) *settingsStore {
 	}
 	if st.s.TikTokRegion == "" { // saved empty before it had a default
 		st.s.TikTokRegion = defaultSettings.TikTokRegion
+	}
+	if !bili.ValidAudioTier(st.s.BiliAudioQuality) {
+		st.s.BiliAudioQuality = bili.AudioTierHighest
 	}
 	if !validShortVideoScale(st.s.ShortVideoScale) {
 		st.s.ShortVideoScale = defaultSettings.ShortVideoScale
@@ -202,6 +208,9 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	}
 	if _, ok := qualityRank[next.PreferredQuality]; next.PreferredQuality != "" && !ok {
 		return old, old, errBadRequest("未知分辨率：" + next.PreferredQuality)
+	}
+	if !bili.ValidAudioTier(next.BiliAudioQuality) {
+		return old, old, errBadRequest("未知 B 站音质：" + next.BiliAudioQuality)
 	}
 	if next.DefaultSpeed == 0 {
 		next.DefaultSpeed = defaultSettings.DefaultSpeed

@@ -462,7 +462,7 @@ private fun PlaySession.playableNextCard(): MediaCard? = nextCard?.takeIf { next
 }
 
 internal fun prefetchKey(r: PlayRequest): String =
-    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}"
+    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}"
 
 internal fun nextPrefetchRequest(
     session: PlaySession?,
@@ -1360,7 +1360,11 @@ class AppViewModel internal constructor(
     fun setFilter(key: String, value: String) {
         val ch = channelId ?: return
         val old = feeds[feedKey(mode, ch)]?.filter ?: emptyMap()
-        loadFeed(mode, ch, old + (key to value))
+        val base = if (mode == Mode.BILI && ch == "pgc" && key == "type" && value != (old[key] ?: "1")) {
+            // Each category advertises different years, regions, styles and sort IDs.
+            emptyMap()
+        } else old
+        loadFeed(mode, ch, base + (key to value))
     }
 
     private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>) {
@@ -1844,6 +1848,12 @@ class AppViewModel internal constructor(
         }
         val resumeSec = if (isLive) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(quality = id), resumeSec)
+    }
+
+    fun switchAudioQuality(id: String) {
+        val r = playback.request ?: return
+        val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
+        resolve(r.copy(audioQuality = id), resumeSec)
     }
 
     fun switchRoute(id: String) {
