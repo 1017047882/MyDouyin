@@ -34,6 +34,7 @@ import dev.margbug.mydouyin.tv.ui.theme.TvIcons
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -310,8 +311,8 @@ internal fun Modifier.seekBarInput(durationMs: Long, inset: Dp, onPreview: (Long
 }
 
 @Composable
-internal fun TouchSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit) {
-    var previewMs by remember { mutableStateOf<Long?>(null) }
+internal fun TouchSeekBar(positionMs: Long, durationMs: Long, preview: MutableState<Long?>, onSeek: (Long) -> Unit) {
+    var previewMs by preview
     val displayMs = previewMs ?: positionMs
     val fraction = (displayMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
     val accent = LocalAccent.current
@@ -340,8 +341,8 @@ internal fun TouchSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> 
 
 /** Compact single-row seek bar + inline timestamp for the mobile short-feed controls. */
 @Composable
-internal fun TouchShortSeekBar(positionMs: Long, durationMs: Long, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
-    var previewMs by remember(durationMs) { mutableStateOf<Long?>(null) }
+internal fun TouchShortSeekBar(positionMs: Long, durationMs: Long, preview: MutableState<Long?>, onSeek: (Long) -> Unit, modifier: Modifier = Modifier) {
+    var previewMs by preview
     val displayMs = previewMs ?: positionMs
     val fraction = (displayMs.toFloat() / durationMs.coerceAtLeast(1)).coerceIn(0f, 1f)
     val accent = LocalAccent.current

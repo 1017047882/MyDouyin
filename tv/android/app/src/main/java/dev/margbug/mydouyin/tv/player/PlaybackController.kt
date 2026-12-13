@@ -378,7 +378,7 @@ class PlaybackController(
     internal fun handlePlayerError(e: PlaybackException) {
         if (switching) return
         player?.let(diagnostics::sample)
-        diagnostics.record("${e.errorCodeName} (${e.errorCode})")
+        diagnostics.record(e)
         val s = session
         if (s != null && !s.isLive) {
             when (e.errorCode) {
