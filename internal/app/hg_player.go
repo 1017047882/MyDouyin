@@ -2302,11 +2302,15 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		return false
 	}
 	fav := hgIsFavorited(h, hp.series.ID)
-	epNum := hp.episodeNumber(hp.epIdx)
 	padL, padR := a.windowButtonsInset(c, 16)
 	row := ui.Row(c.Key("hg-stage-top")).Absolute().Top(0).Left(0).Right(0).Padding(14, padR, 28, padL).Gap(10).
 		AlignItems(ui.Center).Opacity(alpha).
 		Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
+	available := row.Bounds().W - padL - padR
+	compact := hp.feed && row.Bounds().W > 0 && available < onOff(uiEnglish.Load(), float32(940), 760)
+	if compact {
+		row.Gap(5)
+	}
 	if !active {
 		row.PassThrough()
 	} else if a.theater && !a.fullScreen() {
@@ -2324,17 +2328,27 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 			}
 		}
 		ui.Text(c, tl(hgFirstNonEmpty(hp.series.Title, "剧集播放"))).FontSize(15).FontWeight(700).TextColor(white).SingleLine().Shrink(1).MinWidth(0)
-		if len(hp.episodes) > 0 {
+		var episode string
+		switch {
+		case hp.feed && len(hp.episodes) > 0:
+			episode = fmt.Sprintf("第 %d/%d 集", hp.episodeNumber(hp.epIdx), len(hp.episodes))
+		case hp.feed && hp.series.EpisodeCount > 0:
+			episode = fmt.Sprintf("共 %d 集", hp.series.EpisodeCount)
+		case len(hp.episodes) > 0:
+			episode = fmt.Sprintf("第 %d 集", hp.episodeNumber(hp.epIdx))
+		}
+		if episode != "" {
 			ui.Row(c).Height(24).PaddingX(9).Radius(12).Shrink(0).AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
-				ui.Text(c, tl(fmt.Sprintf("第 %d 集", epNum))).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				ui.Text(c, tl(episode)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 			})
 		}
-		if hp.feed && a.hgFeedBar(c) {
+		if hp.feed && a.hgFeedBar(c, compact) {
 			hovered = true
 		}
 		if hp.series.ID != "" {
 			favLabel := onOff(fav, "已追剧", "追剧")
-			fb := ui.ButtonBase(c.Key("hg-stage-fav")).Height(28).PaddingX(10).Gap(5).Radius(14).
+			iconOnly := compact && available < onOff(uiEnglish.Load(), float32(580), 480)
+			fb := ui.ButtonBase(c.Key("hg-stage-fav")).Height(28).PaddingX(onOff(iconOnly, float32(6), 10)).Gap(5).Radius(14).
 				AlignItems(ui.Center).FocusRing(false).Label(tl(favLabel))
 			if fb.Hovered() {
 				hovered = true
@@ -2346,12 +2360,16 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 			}
 			fb.Children(func() {
 				ui.Icon(c, onOff(fav, iconHeartFill, iconHeart)).Size(13, 13).TextColor(onOff(fav, pal.accent, white))
-				ui.Text(c, tl(favLabel)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				if !iconOnly {
+					ui.Text(c, tl(favLabel)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				}
 			})
 			if fb.Clicked() {
 				a.hgToggleFavorite(hp.series)
 			}
-			hgFollowCount(c, hp.series.FollowCount, 12, ui.RGBA(255, 255, 255, 0.78))
+			if !compact || available >= 620 {
+				hgFollowCount(c, hp.series.FollowCount, 12, ui.RGBA(255, 255, 255, 0.78))
+			}
 		}
 	})
 	return hovered
