@@ -1778,6 +1778,7 @@ func (a *app) hgRemoveHistory(seriesID string, inCloud bool) {
 		a.toast = "删除观看记录失败：" + err.Error()
 		return
 	}
+	a.forgetHubItem(hub.Item{Source: hub.Hongguo, ID: seriesID})
 	a.toast = onOff(inCloud, "已从本机的最近观看移除，红果账号里的记录不变", "已删除观看记录")
 }
 
