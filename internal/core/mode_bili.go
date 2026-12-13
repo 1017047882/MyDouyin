@@ -1269,6 +1269,33 @@ func biliVTT(cues []bili.SubtitleCue) string {
 	return sb.String()
 }
 
+// openBiliLiveStream tries the same-quality lines in playback order. Share one
+// startup budget across CDNs and leave time for another format if one stalls.
+func openBiliLiveStream(ctx context.Context, scope *PlayScope, urls []string, opts media.StreamOptions) (string, int, error) {
+	if len(urls) == 0 {
+		return "", 0, errors.New("未获取到直播流地址")
+	}
+	if len(urls) > 1 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, biliAttemptTimeout)
+		defer cancel()
+	}
+	last := len(urls) - 1
+	for i, raw := range urls[:last] {
+		attempt, stop := context.WithTimeout(ctx, 4*time.Second)
+		u, err := scope.Stream(attempt, raw, opts, false)
+		stop()
+		if err == nil {
+			return u, i, nil
+		}
+		if ctx.Err() != nil {
+			return "", 0, ctx.Err()
+		}
+	}
+	u, err := scope.Stream(ctx, urls[last], opts, false)
+	return u, last, err
+}
+
 func (b *biliMode) playLive(ctx context.Context, scope *PlayScope, room int64, req PlayRequest) (PlaySession, error) {
 	svc := b.service()
 	pb, err := svc.LivePlayURL(ctx, room, adaptAtoi(req.Quality))
@@ -1278,17 +1305,14 @@ func (b *biliMode) playLive(ctx context.Context, scope *PlayScope, room int64, r
 	if pb.LiveStatus != 1 && len(pb.URLs) == 0 {
 		return PlaySession{}, ErrUnsupported("主播还没有开播")
 	}
-	if len(pb.URLs) == 0 {
-		return PlaySession{}, ErrUpstream(errors.New("未获取到直播流地址"))
-	}
-	u, err := scope.Stream(ctx, pb.URLs[0], media.StreamOptions{Headers: pb.MediaHeaders, Client: svc.MediaClient()}, false)
+	u, _, err := openBiliLiveStream(ctx, scope, pb.URLs, media.StreamOptions{Headers: pb.MediaHeaders, Client: svc.MediaClient()})
 	if err != nil {
 		return PlaySession{}, err
 	}
 	s := PlaySession{
 		ID: biliLiveKey(room), Title: pb.Title, Author: pb.UName, Subtitle: pb.AreaName,
 		Cover: b.e.ImageURL(ModeBili, pb.Face), IsLive: true, AspectRatio: 16.0 / 9,
-		StreamURL: u, StreamType: adaptStreamType(pb.URLs[0]),
+		StreamURL: u, StreamType: adaptStreamType(u),
 		Routes: []RouteRef{{ID: biliRouteParts, Name: "直播", Active: true}},
 		Danmaku: DanmakuInfo{Supported: true, Mode: "live",
 			WSEndpoint: "/api/v1/danmaku/ws?" + url.Values{"source": {string(ModeBili)}, "roomId": {strconv.FormatInt(room, 10)}}.Encode()},

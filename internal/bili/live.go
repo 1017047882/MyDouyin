@@ -722,7 +722,7 @@ func scoreLiveStream(goos, protocol, format, codec string) int {
 	}
 	switch format {
 	case "fmp4":
-		if goos == "darwin" || goos == "windows" {
+		if goos == "darwin" || goos == "windows" || goos == "android" {
 			score += 600
 		} else {
 			score += 300
