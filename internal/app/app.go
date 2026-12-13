@@ -795,7 +795,9 @@ type app struct {
 	fqLineHeightPct      int    // default 175 (130..240 -> 1.30..2.40)
 	fqPageWidth          int    // default 760 (520..1200)
 	fqPaperTheme         string // "", "follow", "paper", "sepia", "green", "night"
-	fqPageMode           string // "", "scroll", "paged"
+	fqReaderFont         string
+	fqPageAnimation      string
+	fqPageMode           string // "", "scroll", "paged", "double"
 	fqSpineStyle         string
 	fqTapTurn            string // "", "off", "lr", "lcr"
 	fqCacheLimitMB       int    // default 100 (0..2048); paired with fqCacheLimitSet
