@@ -42,6 +42,22 @@ func TestWindowsLiveQualityBeforeFormat(t *testing.T) {
 	}
 }
 
+func TestAndroidLivePrefersFMP4AtEqualQuality(t *testing.T) {
+	var payload biliPlayInfoPayload
+	if err := json.Unmarshal([]byte(`{"live_status":1,"playurl_info":{"playurl":{"stream":[
+		{"protocol_name":"http_hls","format":[
+			{"format_name":"ts","codec":[{"codec_name":"avc","current_qn":400,"base_url":"/ts.m3u8","url_info":[{"host":"https://a"}]}]},
+			{"format_name":"fmp4","codec":[{"codec_name":"avc","current_qn":400,"base_url":"/fmp4.m3u8","url_info":[{"host":"https://b"}]}]}]},
+		{"protocol_name":"http_stream","format":[{"format_name":"flv","codec":[{"codec_name":"avc","current_qn":400,"base_url":"/live.flv","url_info":[{"host":"https://c"}]}]}]}
+	]}}}`), &payload); err != nil {
+		t.Fatal(err)
+	}
+	p, err := parseBiliLivePlay(1, "android", payload, 0)
+	if err != nil || strings.Join(p.urls, " ") != "https://b/fmp4.m3u8 https://a/ts.m3u8 https://c/live.flv" {
+		t.Fatalf("Android live alternatives = %v, %v", p.urls, err)
+	}
+}
+
 func TestWindowsLiveKeepsAlternativeFormats(t *testing.T) {
 	var payload biliPlayInfoPayload
 	if err := json.Unmarshal([]byte(`{"live_status":1,"playurl_info":{"playurl":{"stream":[
