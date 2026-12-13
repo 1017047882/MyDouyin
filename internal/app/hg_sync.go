@@ -515,6 +515,7 @@ func hgMergedProgress(h *hgApp, seriesID string) (hg.WatchEntry, bool) {
 	if e.EpisodeCount == 0 {
 		e.EpisodeCount = cloud.EpisodeCount
 	}
+	e.MarkWatched(cloud.EpisodeIndex, true)
 	e.EpisodeID, e.EpisodeIndex, e.Position = cloud.EpisodeID, cloud.EpisodeIndex, cloud.Position
 	if !cloud.UpdatedAt.IsZero() {
 		e.UpdatedAt = cloud.UpdatedAt
