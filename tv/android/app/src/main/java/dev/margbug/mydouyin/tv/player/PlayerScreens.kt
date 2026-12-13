@@ -1,7 +1,9 @@
 package dev.margbug.mydouyin.tv.player
 
 import android.content.res.Configuration
+import android.os.Build
 import android.os.SystemClock
+import androidx.annotation.RequiresApi
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
@@ -158,6 +160,7 @@ import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
 import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
 import dev.margbug.mydouyin.tv.ui.StatusMessage
+import dev.margbug.mydouyin.tv.ui.TvPlayerClockMode
 import dev.margbug.mydouyin.tv.ui.commentSessionKey
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
@@ -166,6 +169,12 @@ import dev.margbug.mydouyin.tv.ui.valueOrNull
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
+import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
@@ -350,6 +359,48 @@ fun SubtitleLayer(pb: PlaybackController, settings: TvSettings, modifier: Modifi
     }
 }
 
+internal fun shouldShowTvPlayerClock(
+    mode: TvPlayerClockMode,
+    chromeVisible: Boolean,
+    cleanScreen: Boolean = false,
+    rightDrawerOpen: Boolean = false,
+): Boolean = !cleanScreen && !rightDrawerOpen && when (mode) {
+    TvPlayerClockMode.OFF -> false
+    TvPlayerClockMode.WITH_CONTROLS -> chromeVisible
+    TvPlayerClockMode.ALWAYS -> true
+}
+
+@RequiresApi(26)
+internal fun formatWallClockHm(epochMillis: Long, zoneId: ZoneId = ZoneId.systemDefault()): String =
+    Instant.ofEpochMilli(epochMillis).atZone(zoneId).format(DateTimeFormatter.ofPattern("HH:mm", Locale.ROOT))
+
+private fun localClockTime(now: Long): String = if (Build.VERSION.SDK_INT >= 26) {
+    formatWallClockHm(now)
+} else {
+    SimpleDateFormat("HH:mm", Locale.ROOT).format(Date(now))
+}
+
+@Composable
+private fun TvPlayerClockBadge(visible: Boolean, modifier: Modifier = Modifier) {
+    AnimatedVisibility(visible, modifier, enter = fadeIn(), exit = fadeOut()) {
+        var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(visible) {
+            while (visible) {
+                now = System.currentTimeMillis()
+                delay(60_000L - now % 60_000L + 50L)
+            }
+        }
+        Text(
+            remember(now) { localClockTime(now) },
+            modifier = Modifier.background(Color(0x88000000), RoundedCornerShape(10.dp))
+                .padding(horizontal = 12.dp, vertical = 5.dp),
+            style = MaterialTheme.typography.titleMedium.copy(fontFeatureSettings = "tnum"),
+            color = Color.White,
+            maxLines = 1,
+        )
+    }
+}
+
 /** Chrome is shown on key or pointer input and hides 4 s later while playing. */
 @Composable
 private fun rememberChromeVisible(vm: AppViewModel, pinned: Boolean): Boolean {
@@ -483,9 +534,12 @@ fun LongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                 }
             }
             val chrome = rememberChromeVisible(vm, pinned = phase != LongPhase.Playing || !pb.isPlaying || pointerSeekMs != null)
-            AnimatedVisibility(chrome && phase !is LongPhase.ChannelList && phase != LongPhase.BottomDrawer, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
+            val panelOpen = phase == LongPhase.ChannelList || phase == LongPhase.BottomDrawer
+            val showClock = shouldShowTvPlayerClock(vm.tvPlayerClockMode, chromeVisible = chrome || panelOpen)
+            AnimatedVisibility(chrome && !panelOpen, enter = fadeIn(), exit = fadeOut(), modifier = Modifier.fillMaxSize()) {
                 PlayerChrome(vm, session, state, pointerSeekMs) { pointerSeekMs = it }
             }
+            TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
             when (phase) {
                 LongPhase.BottomDrawer -> BottomDrawer(vm, session, Modifier.align(Alignment.BottomCenter))
                 LongPhase.ChannelList -> ChannelList(vm, Modifier.align(Alignment.CenterStart))
@@ -603,7 +657,7 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
             }
         }
         TouchPlayerHeader(pb, (session?.title ?: audio?.albumTitle).orEmpty(), (chrome || showPanel || session == null) && !lock.locked,
-            Modifier.align(Alignment.TopCenter), autoLandscape = true) { vm.onKey(KeyInput(RemoteKey.BACK)) }
+            Modifier.align(Alignment.TopCenter), orientationPref = vm.touchOrientation) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = chrome && !showPanel && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked
             lock = next
@@ -913,7 +967,8 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
     Box(Modifier.fillMaxSize()) {
         Column(
             Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xCC000000), Color.Transparent)))
-                .padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV),
+                .padding(horizontal = TvDims.overscanH, vertical = TvDims.overscanV)
+                .padding(end = if (vm.tvPlayerClockMode == TvPlayerClockMode.OFF) 0.dp else 96.dp),
         ) {
             Text(s.title, style = MaterialTheme.typography.headlineSmall, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
             val sub = listOf(s.subtitle, s.author).filter { it.isNotEmpty() }.joinToString(" · ")
@@ -1447,6 +1502,11 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 }
             }
 
+            val showClock = shouldShowTvPlayerClock(
+                vm.tvPlayerClockMode, chromeVisible = chrome || docked,
+                cleanScreen = cleanScreen, rightDrawerOpen = drawer || options,
+            )
+            TvPlayerClockBadge(showClock, Modifier.align(Alignment.TopEnd).padding(top = TvDims.overscanV, end = TvDims.overscanH))
             when {
                 drawer -> ShortRightPanelBox(layout, scrim = true, modifier = Modifier.align(Alignment.CenterEnd)) {
                     SideDrawer(vm, session)
@@ -1615,6 +1675,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             pb, "", (showControls || drawer || options || session == null) && !lock.locked,
             Modifier.align(Alignment.TopCenter),
             autoLandscape = session?.isDouyinShortVideo != true,
+            orientationPref = vm.touchOrientation,
         ) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = showControls && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked
