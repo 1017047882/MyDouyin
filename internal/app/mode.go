@@ -713,6 +713,10 @@ func (a *app) ensureFQ() *fqApp {
 	}
 	cfg := a.fqConfig()
 	f := newFQApp(cfg)
+	// Publish a.fq before newSvc(cfg) because reading OS secrets via
+	// mygo.Secrets pumps the native event loop on the main thread and may
+	// trigger a reentrant fqView() frame before newSvc returns.
+	a.fq = f
 	newSvc := a.newFQService
 	if newSvc == nil {
 		newSvc = fq.NewService
@@ -725,7 +729,6 @@ func (a *app) ensureFQ() *fqApp {
 		f.initImages(a)
 		f.reloadLocal()
 	}
-	a.fq = f
 	return f
 }
 
