@@ -179,7 +179,8 @@ func (o offloadClient) WebEval(ctx context.Context, platform, op, pageURL, js st
 	}
 	out := WebResult{Value: r.Value}
 	for _, ck := range r.Cookies {
-		out.Cookies = append(out.Cookies, webCookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path})
+		out.Cookies = append(out.Cookies, webCookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path,
+			Expires: ck.Expires, Secure: ck.Secure, HTTPOnly: ck.HTTPOnly})
 	}
 	return out, nil
 }

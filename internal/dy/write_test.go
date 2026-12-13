@@ -214,7 +214,7 @@ func TestSaveCookiesSkipsUnchangedWrite(t *testing.T) {
 	}
 }
 
-func TestFollowWaitsForPageSigning(t *testing.T) {
+func TestSocialWritesWaitForPageSigning(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node is needed to execute the WebView script")
@@ -223,6 +223,12 @@ func TestFollowWaitsForPageSigning(t *testing.T) {
 	c := &Client{}
 	c.SetWeb(w)
 	if _, err := c.SetFollowed("123", "", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetLiked("7", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetSaved("7", 0, true); err != nil {
 		t.Fatal(err)
 	}
 	// Android's onPageFinished can precede both script initialization and
@@ -240,11 +246,11 @@ const fetch = async () => {
   if (!ready) throw Error('POST before signing ready');
   return {status: 200, text: async () => '{"status_code":0}', headers: {get: () => null}};
 };
-(async () => {` + w.scripts[0] + `})().then(r => {
-  if (calls !== 1 || r.code !== 0) throw Error('expected one signed POST');
+Promise.all([ (async () => {` + strings.Join(w.scripts, `})(), (async () => {`) + `})() ]).then(results => {
+  if (calls !== 3 || results.some(r => r.code !== 0)) throw Error('expected three signed POSTs');
 }).catch(e => { console.error(e.message); process.exitCode = 1; });`
 	if out, err := exec.CommandContext(t.Context(), node, "-e", script).CombinedOutput(); err != nil {
-		t.Fatalf("follow script: %v: %s", err, out)
+		t.Fatalf("write scripts: %v: %s", err, out)
 	}
 }
 

@@ -33,7 +33,7 @@ class CoreException(val status: Int, val detail: ErrorDetail) :
     IOException(detail.message.ifEmpty { "HTTP $status" })
 
 @Serializable
-internal class WebAuthCookie(val name: String, val value: String)
+internal class WebAuthCookie(val name: String, val value: String, val localWeb: Boolean? = null)
 
 /**
  * Typed client for the Go core's loopback API (routes verified by internal/core/contract_test.go).

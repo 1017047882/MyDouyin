@@ -46,6 +46,7 @@ type Cookie struct {
 	Expires  int64  `json:"expires"`
 	Secure   bool   `json:"secure"`
 	HTTPOnly bool   `json:"httpOnly"`
+	LocalWeb bool   `json:"localWeb,omitempty"` // session issued in Android's WebView
 }
 
 // LoggedIn tells whether cookies hold a login.
@@ -307,7 +308,7 @@ func (c *Client) sendResult(endpoint, query, body, typ string, tries int, intera
 	// Douyin exposes x-tt-verify-passport-decision to the page across
 	// origins (#260's log read it so).
 	js := "const [u, type, body] = " + string(args) + ";\n"
-	if endpoint == followEndpoint {
+	if interactive {
 		// Android's onPageFinished doesn't wait for the signing scripts.
 		// Full pages, unlike the desktop signPage, may not expose getStatus.
 		js += `for (let i = 0; ; i++) {
