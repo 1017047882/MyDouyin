@@ -2766,6 +2766,26 @@ func (a *app) toggleReplies(cm dy.Comment) {
 	}
 }
 
+// A page can overlap earlier pages and comments just posted locally. Keep
+// the first row and its local state. Rows without an ID are keyed by index.
+func appendCommentPage(items, page []dy.Comment) []dy.Comment {
+	if len(page) == 0 {
+		return items
+	}
+	seen := make(map[string]bool, len(items)+len(page))
+	for i := range items {
+		seen[items[i].ID] = true
+	}
+	for _, cm := range page {
+		if cm.ID != "" && seen[cm.ID] {
+			continue
+		}
+		seen[cm.ID] = true
+		items = append(items, cm)
+	}
+	return items
+}
+
 // moreReplies loads the next page of th.
 func (a *app) moreReplies(th *thread) {
 	if th.fetching || th.verifying || th.done {
@@ -2812,7 +2832,11 @@ func (a *app) moreReplies(th *thread) {
 				return
 			}
 			th.msg, th.done, th.verified = "", len(cs) == 0, false
-			th.items = append(th.items, cs...)
+			before := len(th.items)
+			th.items = appendCommentPage(th.items, cs)
+			if !th.done && len(th.items) == before && th.open && a.sheet == sh {
+				a.moreReplies(th)
+			}
 		})
 	}()
 }
@@ -3174,7 +3198,12 @@ func (a *app) moreComments(sh *sheet) {
 				return
 			}
 			sh.msg, sh.done, sh.verified = "", len(cs) == 0, false
-			sh.items = append(sh.items, cs...)
+			before := len(sh.items)
+			sh.items = appendCommentPage(sh.items, cs)
+			// EndReached won't fire again for the same row count.
+			if !sh.done && len(sh.items) == before {
+				a.moreComments(sh)
+			}
 		})
 	}()
 }
