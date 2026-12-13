@@ -687,6 +687,32 @@ func (a *app) hgPrefetchDiscoverCovers(h *hgApp, channel string) {
 	}
 }
 
+func (a *app) hgResetDiscover() {
+	h := a.hg
+	for _, l := range h.discPages {
+		l.reset()
+	}
+	h.orbit.offset, h.orbit.pendingAdvance = 0, false
+	h.feed, h.feedIdx = nil, 0
+	clear(h.feedSeen)
+	if hp := h.player; hp != nil && hp.feed {
+		// The active player still occupies the first slot when swiping down.
+		h.feed = []hg.Series{hp.series}
+		h.feedSeen[hp.series.ID] = true
+	}
+	if a.mode != modeHongguo {
+		return
+	}
+	switch h.root {
+	case hgRootDiscover:
+		a.hgLoadDiscover(h.discChannel, true)
+	case hgRootOrbit:
+		a.hgEnsureOrbitLoaded()
+	case hgRootFeed:
+		a.hgFeedLoadMore()
+	}
+}
+
 func (a *app) hgLoadDiscover(channel string, reset bool) {
 	h := a.hg
 	if h == nil || h.svc == nil {
@@ -715,7 +741,7 @@ func (a *app) hgLoadDiscover(channel string, reset bool) {
 		page, err := svc.Discover(ctx, channel, cursor)
 		cancel()
 		a.post(func() {
-			if l.gen != gen {
+			if a.hg != h || l.gen != gen {
 				return
 			}
 			l.loading = false

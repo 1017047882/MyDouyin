@@ -416,6 +416,7 @@ func (a *app) hgLogout() {
 	a.hgRemoveCloudHistoryCache()
 	previous := h.auth.webDone
 	h.auth = hgAuth{api: h.auth.api, checked: true, gen: h.auth.gen + 1}
+	a.hgResetDiscover()
 	if a.win != nil || previous != nil {
 		done := make(chan struct{})
 		h.auth.webDone = done
@@ -1568,6 +1569,7 @@ func (a *app) hgOnLoginSuccess(acc hg.Account) {
 	api := h.auth.api
 	a.hgCloseLogin()
 	h.auth = hgAuth{api: api, checked: true, gen: h.auth.gen + 1, signedIn: true, account: acc, webDone: h.auth.webDone}
+	a.hgResetDiscover()
 	a.toast = "已登录红果账号：" + hgFirstNonEmpty(acc.Name, "红果用户")
 	a.hgRefreshCloud()
 }

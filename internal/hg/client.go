@@ -46,6 +46,7 @@ type Client struct {
 	mu  sync.RWMutex
 	cfg Config
 	clientRuntime
+	account         *AccountService
 	commentOrigin   string
 	commentDeviceID string
 	commentIID      string
@@ -453,17 +454,6 @@ func guestCookieAllowed(value string) bool {
 	return strings.Contains(value, "passport_csrf_token=;") &&
 		strings.Contains(value, "install_id=") &&
 		strings.Contains(value, "ttreq=")
-}
-
-func (c *Client) Discover(ctx context.Context, channel, cursor string) (Page[Series], error) {
-	page, err := c.sdkClient().Discover(ctx, sdk.DiscoverOptions{
-		Channel: channel,
-		Cursor:  cursor,
-	})
-	if err != nil {
-		return Page[Series]{}, err
-	}
-	return mapSummaryPage(page), nil
 }
 
 type SearchFilter string

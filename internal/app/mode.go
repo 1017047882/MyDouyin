@@ -303,12 +303,15 @@ func (a *app) ensureHG() *hgApp {
 		res, _ = hg.NewReservationStore("")
 	}
 	h.res = res
-	for _, ch := range hgDiscoverChannels {
-		a.loadHGDiscoverCache(h, ch)
-	}
-	a.hgPrefetchOrbitCovers(h)
-	a.hgPrefetchDiscoverCovers(h, hgDiscoverChannels[0])
 	a.hg = h
+	// Split view can load Discover before the main window checks cloud data.
+	if api := a.hgAccount(); api == nil || !api.LoggedIn() {
+		for _, ch := range hgDiscoverChannels {
+			a.loadHGDiscoverCache(h, ch)
+		}
+		a.hgPrefetchOrbitCovers(h)
+		a.hgPrefetchDiscoverCovers(h, hgDiscoverChannels[0])
+	}
 	return h
 }
 
@@ -347,6 +350,7 @@ func (a *app) reconfigureHG() {
 		return
 	}
 	a.hg.svc, a.hg.cfg, a.hg.err = svc, cfg, ""
+	a.hgAccount()
 	a.hg.initImages(a)
 	a.hgRetryIfErrored()
 }
