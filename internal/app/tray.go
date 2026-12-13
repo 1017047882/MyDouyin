@@ -3,6 +3,7 @@ package app
 import (
 	_ "embed"
 	"log"
+	"runtime"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -471,23 +472,46 @@ type trayHandle interface {
 	OnClick(fn func()) func()
 	OnRightClick(fn func()) func()
 	SetMenu(m *mygo.Menu)
+	SetVisible(bool)
 	PopUpMenu()
 	Destroy()
 }
 
+// Linux SNI hosts read the exported menu without firing OnRightClick.
+// Keep the same indicator registered while passive so its ID stays stable.
+type indicatorTray struct {
+	trayHandle
+	hidden  bool
+	refresh func()
+}
+
 func defaultNewTray() (trayHandle, error) {
-	return mygo.NewTray(mygo.TrayOptions{Icon: trayPNG, ToolTip: "MyDouyin"})
+	tr, err := mygo.NewTray(mygo.TrayOptions{Icon: trayPNG, ToolTip: "MyDouyin"})
+	if err == nil && runtime.GOOS == "linux" {
+		return &indicatorTray{trayHandle: tr}, nil
+	}
+	return tr, err
 }
 
 // syncTray reconciles the system tray icon with alwaysShowTray, inTray, and
 // quitting: the icon stays visible while hidden in tray or while 托盘图标常驻
 // is enabled, and is removed otherwise or once a quit is under way (#503).
 func (a *app) syncTray() {
-	if a.quitting || (!a.alwaysShowTray && !a.inTray) {
+	switch {
+	case a.quitting:
 		a.destroyTray()
-		return
+	case a.alwaysShowTray || a.inTray:
+		a.makeTray()
+	default:
+		if tr, ok := a.tray.(*indicatorTray); ok {
+			if !tr.hidden {
+				tr.hidden = true
+				tr.SetVisible(false)
+			}
+			return
+		}
+		a.destroyTray()
 	}
-	a.makeTray()
 }
 
 func (a *app) setAlwaysShowTray(on bool) {
@@ -548,11 +572,18 @@ func (a *app) hideToTray() bool {
 
 // makeTray makes the tray icon once, and reports whether there is one.
 func (a *app) makeTray() bool {
-	if a.tray != nil {
-		return true
-	}
 	if a.quitting {
 		return false
+	}
+	if a.tray != nil {
+		if tr, ok := a.tray.(*indicatorTray); ok {
+			tr.refresh()
+			if tr.hidden {
+				tr.hidden = false
+				tr.SetVisible(true)
+			}
+		}
+		return true
 	}
 	create := a.newTray
 	if create == nil {
@@ -568,6 +599,20 @@ func (a *app) makeTray() bool {
 	}
 	a.tray = tray
 	tray.OnClick(a.onTrayClick)
+	if tr, ok := tray.(*indicatorTray); ok {
+		var last trayMenuState
+		mounted := false
+		tr.refresh = func() {
+			s := a.trayState()
+			if mounted && s == last {
+				return
+			}
+			last, mounted = s, true
+			tr.SetMenu(mygo.NewMenu(s.items(a)))
+		}
+		tr.refresh()
+		return true
+	}
 	tray.OnRightClick(func() {
 		tray.SetMenu(mygo.NewMenu(a.trayMenuItems()))
 		defer tray.SetMenu(nil)
@@ -578,7 +623,7 @@ func (a *app) makeTray() bool {
 
 func (a *app) trayPlayControl() (toggle func(), playing bool, ok bool) {
 	if a.isShortVideo() {
-		if p := a.cur(); p == nil || !p.plays() {
+		if len(a.pages) == 0 || a.cur() == nil || !a.cur().plays() {
 			return nil, false, false
 		}
 		return a.toggle, !a.paused, true
@@ -613,32 +658,64 @@ func (a *app) trayIsMuted() bool {
 	return a.muted
 }
 
-func (a *app) trayMenuItems() []*mygo.MenuItem {
-	var items []*mygo.MenuItem
-	if a.xmPlaying() {
+type trayMenuState struct {
+	english, canHide, muted bool
+	canPlay, playing        bool
+	xm, prev, next          bool
+	title, subtitle         string
+}
+
+func (a *app) trayState() trayMenuState {
+	s := trayMenuState{english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying()}
+	if s.xm {
 		pl := &a.xm.player
-		title := xmFirstNonEmpty(pl.track.Title, pl.album.Title, tl("喜马拉雅"))
-		subtitle := ""
+		s.title = xmFirstNonEmpty(pl.track.Title, pl.album.Title, tl("喜马拉雅"))
 		if pl.track.Title != "" {
-			subtitle = xmFirstNonEmpty(pl.album.Title, pl.track.Author)
+			s.subtitle = xmFirstNonEmpty(pl.album.Title, pl.track.Author)
 		}
+		s.prev, s.next = pl.canStep(-1), pl.canStep(1)
+		s.canPlay, s.playing = true, a.xmActivelyPlaying()
+	} else {
+		_, s.playing, s.canPlay = a.trayPlayControl()
+	}
+	return s
+}
+
+func (a *app) refreshTrayMenu() {
+	if tr, ok := a.tray.(*indicatorTray); ok && !tr.hidden && !a.quitting {
+		tr.refresh()
+	}
+}
+
+func (a *app) trayMenuItems() []*mygo.MenuItem {
+	return a.trayState().items(a)
+}
+
+func (s trayMenuState) items(a *app) []*mygo.MenuItem {
+	var items []*mygo.MenuItem
+	if s.xm {
 		items = append(items, &mygo.MenuItem{
-			Label:    rawStr(title),
-			Subtitle: rawStr(subtitle),
+			Label:    rawStr(s.title),
+			Subtitle: rawStr(s.subtitle),
 			Disabled: true,
 		})
-		playLabel := "播放"
-		if a.xmActivelyPlaying() {
-			playLabel = "暂停"
-		}
+	}
+	if s.canPlay {
 		items = append(items, &mygo.MenuItem{
-			Label: tl(playLabel),
+			Label: tl(onOff(s.playing, "暂停", "播放")),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				a.xmTogglePlay()
+				// The active player can change without changing the labels.
+				if a.xmPlaying() {
+					a.xmTogglePlay()
+				} else if toggle, _, ok := a.trayPlayControl(); ok {
+					toggle()
+				}
 				a.redraw()
 			},
 		})
-		if pl.canStep(-1) {
+	}
+	if s.xm {
+		if s.prev {
 			items = append(items, &mygo.MenuItem{
 				Label: tl("上一集"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
@@ -647,7 +724,7 @@ func (a *app) trayMenuItems() []*mygo.MenuItem {
 				},
 			})
 		}
-		if pl.canStep(1) {
+		if s.next {
 			items = append(items, &mygo.MenuItem{
 				Label: tl("下一集"),
 				Click: func(*mygo.MenuItem, *mygo.Window) {
@@ -663,21 +740,9 @@ func (a *app) trayMenuItems() []*mygo.MenuItem {
 				a.redraw()
 			},
 		})
-	} else if toggle, playing, ok := a.trayPlayControl(); ok {
-		playLabel := "播放"
-		if playing {
-			playLabel = "暂停"
-		}
-		items = append(items, &mygo.MenuItem{
-			Label: tl(playLabel),
-			Click: func(*mygo.MenuItem, *mygo.Window) {
-				toggle()
-				a.redraw()
-			},
-		})
 	}
 	muteLabel := "静音"
-	if a.trayIsMuted() {
+	if s.muted {
 		muteLabel = "取消静音"
 	}
 	items = append(items,
@@ -691,7 +756,7 @@ func (a *app) trayMenuItems() []*mygo.MenuItem {
 		mygo.Separator(),
 		&mygo.MenuItem{Label: tl("打开 MyDouyin"), Click: func(*mygo.MenuItem, *mygo.Window) { a.showFromTray() }},
 	)
-	if !a.inTray && !a.bossHidden {
+	if s.canHide {
 		items = append(items, &mygo.MenuItem{
 			Label: tl("隐藏到托盘"),
 			Click: func(*mygo.MenuItem, *mygo.Window) { a.hideWindowToTray() },
