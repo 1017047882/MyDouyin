@@ -4234,7 +4234,8 @@ func (a *app) prepare(s *slot) {
 		}
 	}
 	var preload *media.WarmVideo
-	if v.Live == nil && a.preload.slot == s && a.preload.url == videoQuality(v, quality).URL {
+	refreshForbidden := a.mode == modeDouyin && !isLocalVideo(v)
+	if v.Live == nil && a.preload.matches(s, videoQuality(v, quality).URL) {
 		preload = a.preload.asset
 		a.preload = nextVideo{}
 	}
@@ -4305,7 +4306,10 @@ func (a *app) prepare(s *slot) {
 				pl, err = a.build(ctx, v, quality, resume, 0, nil)
 			}
 		}
-		if err != nil && cached && refreshedVideo == nil && v.Live == nil && v.ID != "" && a.c != nil && ctx.Err() == nil {
+		// Signed CDN addresses can expire in a long-lived feed too. Preflight
+		// already tried the backup URLs. Refresh the detail at most once.
+		expired := refreshForbidden && errors.Is(err, media.ErrSourceForbidden)
+		if err != nil && (cached || expired) && refreshedVideo == nil && v.Live == nil && v.ID != "" && a.c != nil && ctx.Err() == nil {
 			if fv, ferr := a.c.Video(v.ID); ferr == nil && fv.PlayURL != "" {
 				v = fv
 				refreshedVideo = &fv
@@ -4602,7 +4606,10 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 	// with pixels for it would keep a BGRA pool it never reads.
 	var stream *media.Live
 	if preload != nil {
-		stream, _ = preload.OpenContext(ctx, native)
+		stream, err = preload.OpenContext(ctx, native)
+		if opts.SplitMP4Audio && errors.Is(err, media.ErrSourceForbidden) {
+			return players{}, err // prepare refreshes the exhausted URL set
+		}
 	}
 	if stream == nil {
 		if stream, err = openVOD(ctx, url, opts, native); err != nil {
@@ -4692,7 +4699,10 @@ func (a *app) switchStream(s *slot) bool {
 // as the one that stalled. One reload per vodReloadGap, so a video that
 // stalls again shows 重新加载.
 func (a *app) reloadStalledVideo(s *slot) bool {
-	vp := s.vp
+	vp, ok := s.vp.(*streamPlayer)
+	if !ok {
+		return false
+	}
 	wait := pictureWait(vp)
 	if wait < vodStallReload || time.Since(s.stallReloadAt) < vodReloadGap {
 		return false
@@ -4702,6 +4712,13 @@ func (a *app) reloadStalledVideo(s *slot) bool {
 		if s.vp != vp || a.paused {
 			return
 		}
+		// The network can resume between the frame and this queued update.
+		vp.noteByteProgress(vp.lastUpdate)
+		if pictureWait(vp) < vodStallReload {
+			s.stallReloadAt = time.Time{}
+			return
+		}
+		a.preload.close()
 		log.Printf("douyin: reopen video %s: no picture for %v", s.v.ID, wait.Round(100*time.Millisecond))
 		media.DropIdleConnections()
 		a.release(s)
@@ -5302,6 +5319,13 @@ func (a *app) seekBuffering(s *slot, at time.Duration, now time.Time) (show bool
 // watch follows where s plays, at, and reports whether it has looped back
 // to its start with 连播 on: the next video is to play instead.
 func (a *app) watch(s *slot, at time.Duration) bool {
+	if sp, ok := s.vp.(*streamPlayer); ok && sp.engine != nil && a.mode == modeDouyin {
+		ready := !a.paused && !s.seeking && sp.pictureMoving && (sp.preloadReady || sp.live.CanPreload(at, s.v.Duration))
+		if ready != sp.preloadReady {
+			sp.preloadReady = ready
+			a.preloadNextVideo(a.cur())
+		}
+	}
 	if s.seeking {
 		// AVPlayer seeks asynchronously; the old position is not a loop.
 		if s.live != nil {
