@@ -429,6 +429,8 @@ type app struct {
 	sugFor          string
 	sugSeq          int  // the search box's changes, the last of which a suggestion waits for
 	dms             *dms // the direct messages open beside the page, or nil
+	hiddenDMs       hiddenDMs
+	fetchDMs        func() ([]dy.Chat, error)
 
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
@@ -833,7 +835,9 @@ type notes struct {
 // show of them that the messages leave out, and what a click plays at once;
 // one asked for and not yet read has no ID.
 type dms struct {
-	chats     []dy.Chat
+	chats     []dy.Chat // unfiltered, so hiding a row never shifts open
+	sync      syncGate
+	account   string
 	open      int
 	loading   bool
 	msg       string
@@ -1038,17 +1042,8 @@ func (a *app) playShare(d *dms, s dy.Share) {
 // notifications; reading them marks nothing read.
 func (a *app) openDMs() {
 	a.sheet, a.notes = nil, nil
-	d := &dms{open: -1, loading: true}
-	a.dms = d
-	go func() {
-		chats, err := a.c.Chats()
-		a.post(func() {
-			d.loading, d.chats = false, chats
-			if err != nil {
-				d.msg = err.Error()
-			}
-		})
-	}()
+	a.dms = &dms{open: -1, loading: true, account: a.me.ID}
+	a.refreshDMs(a.dms)
 }
 
 // openNotes shows the notifications, in the place of the comments.

@@ -5870,6 +5870,16 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 // message, and a chat's messages once one is clicked, the user's on the
 // right. Opening a conversation sends no read receipt.
 func (a *app) dmPanel(c *ui.Context, d *dms) {
+	if d.account == "" && a.me.ID != "" {
+		d.account = a.me.ID // the profile arrived after the inbox opened
+		a.unhideNewDMs(d.account, d.chats)
+	}
+	if a.me.ID != "" && d.account != a.me.ID {
+		a.dms = nil
+		return
+	}
+	hidden := a.hiddenDMs[d.account]
+	hiddenCount := 0
 	panel := ui.Column(c.Key("dms")).Width(360).FillHeight().Radius(12).Clip().Background(pal.raised)
 	panel.Children(func() {
 		var open *dy.Chat
@@ -5904,11 +5914,28 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 			if open != nil {
 				a.chatView(c, d, open)
 			} else {
+				if (d.loading || len(hidden) > 0) && !a.acctBusy && !d.sending && !d.preparing {
+					a.refreshDMs(d)
+					if !d.sync.busy {
+						c.After(max(time.Second, time.Until(d.sync.at.Add(accountCooldown))))
+					}
+				}
 				ui.Scroll(c.Key("chat-list")).Grow(1).Padding(0, 0, listFade, 0).Children(func() {
 					for i, ch := range d.chats {
+						if _, ok := hidden[ch.ID]; ok {
+							hiddenCount++
+							continue
+						}
 						b := ui.ButtonBase(c.Key(ch.ID)).Row().Padding(10, 16).Gap(10).AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl(ch.Peer.Name))
 						if b.Hovered() {
 							b.Background(pal.hover)
+						}
+						canHide := d.account != "" && ch.ID != ""
+						hide := false
+						if canHide {
+							b.ContextMenu(func(m *ui.Menu) {
+								hide = m.Item(tl("隐藏此会话")).Chosen()
+							})
 						}
 						b.Children(func() {
 							a.avatar(c, pal, ch.Peer.Avatar, ch.Peer.Name, 40)
@@ -5927,8 +5954,14 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 								}
 								a.chatText(c, text, 12.5, pal.muted).SingleLine()
 							})
+							if canHide && b.Hovered() {
+								btn := iconButton(c.Key("hide"), iconEyeOff, 15, pal.muted, "隐藏此会话").Tooltip(tl("隐藏此会话"))
+								hide = hide || btn.Clicked()
+							}
 						})
-						if b.Clicked() {
+						if hide {
+							a.hideDM(d.account, ch)
+						} else if b.Clicked() {
 							a.openChat(d, i)
 						}
 					}
@@ -5946,6 +5979,16 @@ func (a *app) dmPanel(c *ui.Context, d *dms) {
 			}
 		})
 		if open == nil {
+			if hiddenCount > 0 {
+				label := fmt.Sprintf("已隐藏 %d 个会话 · 全部恢复", hiddenCount)
+				btn := ui.ButtonBase(c.Key("restore-dms")).Label(tl(label)).Padding(7, 16).FocusRing(false)
+				btn.Children(func() {
+					ui.Text(c, tl(label)).FontSize(12).TextColor(onOff(btn.Hovered(), pal.accent, pal.muted))
+				})
+				if btn.Clicked() {
+					a.setHiddenDMs(d.account, nil)
+				}
+			}
 			ui.Text(c, tl("查看私信不会标为已读")).FontSize(11).TextColor(pal.faint).Margin(6, 16, 12, 16)
 		} else {
 			a.dmReplyInput(c, d, open)
