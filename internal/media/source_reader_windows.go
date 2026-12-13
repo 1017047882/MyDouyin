@@ -19,7 +19,112 @@ import (
 
 const sourceReaderMaxFile = 512 << 20
 
+// Media Engine can reject a codec in SetSource or later in its error event.
+// Keep the original request for that event, including headers and CENC keys.
+func openWithReaderFallback(ctx context.Context, source, proxyURL string, release func(), vod bool, opts StreamOptions) (*Live, error) {
+	l, err := openProxiedVideo(ctx, proxyURL, release, vod, opts)
+	if !sourceReaderCandidate(vod, proxyURL, opts) {
+		return l, err
+	}
+	open := func(ctx context.Context) (*Live, error) {
+		log.Print("Media Engine rejected video, trying Source Reader")
+		return openSourceReaderStream(ctx, source, opts)
+	}
+	if err == nil {
+		l.fallback = &readerFallback{open: open}
+	} else if ctx.Err() == nil && sourceReaderRejection(err) {
+		return open(ctx)
+	}
+	return l, err
+}
+
+// Live.mu protects the handoff. Only Sync replaces a player, so a query
+// such as Frame cannot close the engine the view is about to draw.
+type readerFallback struct {
+	open   func(context.Context) (*Live, error)
+	cancel context.CancelFunc
+	ready  *Live
+	err    error
+}
+
+func (r *readerFallback) close() {
+	if r.cancel != nil {
+		r.cancel()
+	}
+	if r.ready != nil {
+		r.ready.Close()
+	}
+}
+
+func (l *Live) retryReader(old *ui.VideoPlayer, cause error) bool {
+	if !sourceReaderRejection(cause) {
+		return false
+	}
+	l.mu.Lock()
+	r := l.fallback
+	if l.closed || l.vp != old || r == nil {
+		l.mu.Unlock()
+		return false
+	}
+	if r.cancel == nil {
+		// The opening context expires as soon as OpenVideo returns. Live.Close
+		// owns this operation, including shutdown while the download runs.
+		ctx, cancel := context.WithCancel(context.Background())
+		r.cancel = cancel
+		if l.split != nil && l.split.p != nil {
+			l.split.p.Pause()
+		}
+		playback.jobs.Go(func() {
+			defer cancel()
+			reader, err := r.open(ctx)
+			l.mu.Lock()
+			if l.fallback == r {
+				r.ready, r.err = reader, err
+				l.mu.Unlock()
+				return
+			}
+			l.mu.Unlock()
+			if reader != nil {
+				reader.Close()
+			}
+		})
+	}
+	reader := r.ready
+	if reader == nil {
+		l.mu.Unlock()
+		return true
+	}
+	// Transfer the two decoders together. Keep the original proxy alive
+	// for subtitle consumers that already hold its URL.
+	vp, split := reader.vp, l.split
+	l.vp, l.split, l.fallback = vp, reader.split, nil
+	reader.vp, reader.split = nil, nil
+	l.afterPins = append(l.afterPins, func() {
+		old.Close()
+		if split != nil {
+			split.close()
+		}
+		reader.Close()
+	})
+	if l.seeking && !l.hasPending {
+		l.pendingSeek, l.hasPending = l.seekTarget, true
+	}
+	l.vpReady, l.ratePending = true, false
+	loop, muted, paused, speed := l.loop, l.muted, l.paused, l.speed
+	vol := l.volumeLocked()
+	l.mu.Unlock()
+	vp.SetLoop(loop)
+	vp.SetMuted(muted)
+	vp.SetVolume(vol)
+	vp.SetRate(speed)
+	if !paused {
+		vp.Play()
+	}
+	return true
+}
+
 func openSourceReaderStream(ctx context.Context, source string, opts StreamOptions) (*Live, error) {
+	opts.SourceReader = true
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
 	proxyURL, release, err := localProxy.registerOptions(ctx, source, opts, true)
@@ -188,7 +293,7 @@ func openSourceReaderFile(path string, opts StreamOptions) (*Live, error) {
 		}
 		sound = &mp4Sound{AudioDecoder: a, first: first[:n]}
 	}
-	vp, err := ui.NewVideoPlayer(dec) // decodes the first picture
+	vp, err := NewSourcePlayer(dec)
 	if err != nil {
 		dec.Close()
 		if sound != nil {
@@ -213,7 +318,6 @@ func openSourceReaderFile(path string, opts StreamOptions) (*Live, error) {
 		group.jobs.Done()
 	}
 	live := newLive(vp, nil, true, opts)
-	live.sourceVideo = dec
 	live.subtitleInput.url = path
 	if sound != nil {
 		sound.onClose = func() { releaseSourceFile(path) }
