@@ -424,13 +424,13 @@ func TestDASHAccelSlotsServePlayerFirst(t *testing.T) {
 	s := &slotPool{free: 2, bgCap: 1}
 	var bg atomic.Bool
 	ctx := context.Background()
-	releaseBG, err := s.acquire(ctx, &bg)
+	releaseBG, err := s.acquire(ctx, &bg, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	waiting := make(chan struct{})
 	go func() {
-		release, err := s.acquire(ctx, &bg) // over bgCap: waits
+		release, err := s.acquire(ctx, &bg, false) // over bgCap: waits
 		if err == nil {
 			close(waiting)
 			release()
@@ -438,7 +438,7 @@ func TestDASHAccelSlotsServePlayerFirst(t *testing.T) {
 	}()
 	quick, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
-	releaseFG, err := s.acquire(quick, nil)
+	releaseFG, err := s.acquire(quick, nil, false)
 	if err != nil {
 		t.Fatalf("the player waited behind fetches ahead: %v", err)
 	}
