@@ -73,6 +73,15 @@ fun ChannelPane(vm: AppViewModel, tab: ChannelTab) {
         if (searchable && !LocalCompactTouch.current) {
             ModeSearchBar(vm, info, tab)
         }
+        if (vm.mode == Mode.BILI && tab.id == "mine") {
+            val collections = vm.feeds[vm.feedKey(vm.mode, tab.id)]?.filter?.get("tab") == "collections"
+            Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                PillButton("概览", { vm.setFilter("tab", "") }, selected = !collections,
+                    onFocus = { if (it) vm.onNonCardContentFocused() })
+                PillButton("合集与订阅", { vm.setFilter("tab", "collections") }, selected = collections,
+                    onFocus = { if (it) vm.onNonCardContentFocused() })
+            }
+        }
         Box(Modifier.weight(1f).fillMaxSize()) {
             when {
                 tab.kind == ChannelKind.SOURCES -> SourcesPane(vm)
@@ -416,6 +425,9 @@ internal fun gridEmptyState(
             )
             else -> GridEmptyState(message = "这里还没有内容")
         }
+    }
+    if (mode == Mode.BILI && tabId == "mine" && filter["tab"] == "collections") {
+        return GridEmptyState("还没有收藏的合集或订阅夹")
     }
     if (mode == Mode.BILI && tabId == "dynamic") {
         return GridEmptyState(

@@ -220,7 +220,7 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		}
 		return out, nil
 	case biliChMine:
-		return b.mine(ctx, svc)
+		return b.mine(ctx, svc, q.Filter.Get("tab"))
 	default:
 		return FeedPage{}, errNotFound("未知频道：" + q.Channel)
 	}
@@ -234,21 +234,25 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	return out, nil
 }
 
-func (b *biliMode) mine(ctx context.Context, svc bili.CollectionService) (FeedPage, error) {
+func (b *biliMode) mine(ctx context.Context, svc bili.CollectionService, tab string) (FeedPage, error) {
 	if !svc.LoggedIn() {
 		return FeedPage{}, ErrNeedLogin("登录哔哩哔哩后查看我的")
+	}
+	if tab == "collections" {
+		cards, err := b.collectedCards(ctx, svc)
+		return FeedPage{Items: cards}, err
 	}
 	var (
 		wg          sync.WaitGroup
 		hist        bili.HistoryPage
 		later       []bili.Video
 		favs        []bili.Video
-		collections []bili.Collection
+		collections []MediaCard
 		favName     = "收藏"
 		herr        error
 	)
 	wg.Add(4)
-	go func() { defer wg.Done(); collections, _ = svc.CollectedFolders(ctx) }()
+	go func() { defer wg.Done(); collections, _ = b.collectedCards(ctx, svc) }()
 	go func() { defer wg.Done(); hist, herr = svc.History(ctx, bili.HistoryCursor{}) }()
 	go func() { defer wg.Done(); later, _ = svc.WatchLater(ctx) }()
 	go func() {
@@ -293,13 +297,21 @@ func (b *biliMode) mine(ctx context.Context, svc bili.CollectionService) (FeedPa
 		shelves = append(shelves, Shelf{ID: "fav", Title: favName, Aspect: Aspect16x9, Items: b.videoCards(favs)})
 	}
 	if len(collections) > 0 {
-		shelf := Shelf{ID: "collections", Title: "收藏的合集与订阅", Aspect: Aspect16x9}
-		for _, f := range collections {
-			shelf.Items = append(shelf.Items, b.collectionCard(f))
-		}
-		shelves = append(shelves, shelf)
+		shelves = append(shelves, Shelf{ID: "collections", Title: "收藏的合集与订阅", Aspect: Aspect16x9, Items: collections})
 	}
 	return FeedPage{Shelves: shelves}, nil
+}
+
+func (b *biliMode) collectedCards(ctx context.Context, svc bili.CollectionService) ([]MediaCard, error) {
+	folders, err := svc.CollectedFolders(ctx)
+	if err != nil {
+		return nil, err
+	}
+	cards := make([]MediaCard, 0, len(folders))
+	for _, f := range folders {
+		cards = append(cards, b.collectionCard(f))
+	}
+	return cards, nil
 }
 
 func (b *biliMode) collectionCard(f bili.Collection) MediaCard {
