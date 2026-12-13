@@ -288,9 +288,18 @@ class TouchPlaybackTest {
     fun shortFeedShowsOnlySupportedInteractionsAndRetainsTheirSelection() {
         val actions = PlayActions(canLike = true, liked = true, likeCount = 27, canFollow = true)
         val buttons = shortFeedButtons(session(actions), clean = false).filter { it.action is DockAction.Interact }
-        assertEquals(listOf(InteractAction.LIKE, InteractAction.FOLLOW), buttons.map { (it.action as DockAction.Interact).action })
-        assertEquals(listOf("点赞 27", "关注"), buttons.map { it.text })
-        assertEquals(listOf(true, false), buttons.map { it.selected })
+        assertEquals(listOf(InteractAction.FOLLOW, InteractAction.LIKE), buttons.map { (it.action as DockAction.Interact).action })
+        assertEquals(listOf("关注", "点赞 27"), buttons.map { it.text })
+        assertEquals(listOf(false, true), buttons.map { it.selected })
+    }
+
+    @Test
+    fun followPrecedesLikeAndCollectEvenWhenAlreadyFollowing() {
+        val actions = PlayActions(canFollow = true, followed = true, canLike = true, canCollect = true)
+        val buttons = shortFeedButtons(session(actions), clean = false)
+        assertEquals(DockAction.Interact(InteractAction.FOLLOW), buttons.first().action)
+        assertEquals(listOf("已关注", "点赞", "收藏"), buttons.take(3).map { it.text })
+        assertTrue(buttons.first().selected)
     }
 
     @Test

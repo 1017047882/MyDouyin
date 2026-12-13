@@ -1619,6 +1619,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     card?.title.orEmpty(),
                     avatarUrl = avatarUrl,
                     onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
+                    onFollowToggle = { vm.interact(InteractAction.FOLLOW) },
                 )
                 if (hasProgress) {
                     TouchShortSeekBar(positionMs, durationMs, seekPreview, ::seekToPosition)
@@ -1969,32 +1970,42 @@ private fun ShortInfo(
     fallbackTitle: String,
     avatarUrl: String = "",
     onOpenCreator: (() -> Unit)? = null,
+    onFollowToggle: (() -> Unit)? = null,
 ) {
     val author = s?.author?.ifEmpty { null } ?: fallbackAuthor
     if (author.isNotEmpty()) {
-        if (onOpenCreator != null) {
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(Color(0x44000000))
-                    .clickable(onClick = onOpenCreator)
-                    .padding(horizontal = 10.dp, vertical = 6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (avatarUrl.isNotEmpty()) {
-                    Cover(avatarUrl, Modifier.size(24.dp).clip(CircleShape))
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val authorModifier = Modifier.weight(1f, fill = false)
+            if (onOpenCreator != null) {
+                Row(
+                    modifier = authorModifier.clip(CircleShape).background(Color(0x44000000))
+                        .clickable(onClick = onOpenCreator).padding(horizontal = 10.dp, vertical = 6.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (avatarUrl.isNotEmpty()) Cover(avatarUrl, Modifier.size(24.dp).clip(CircleShape))
+                    Text("@$author", modifier = Modifier.weight(1f, fill = false), style = MaterialTheme.typography.titleMedium,
+                        color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("›", style = MaterialTheme.typography.titleMedium, color = Color.White)
                 }
+            } else {
+                Text("@$author", modifier = authorModifier, style = MaterialTheme.typography.titleMedium, color = Color.White,
+                    maxLines = if (onFollowToggle == null) Int.MAX_VALUE else 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (onFollowToggle != null && s?.actions?.canFollow == true) {
+                val followed = s.actions.followed
                 Text(
-                    "@$author ›",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color.White,
+                    if (followed) "已关注" else "+ 关注",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = if (followed) Color(0xE6FFFFFF) else Color.White,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.clip(CircleShape)
+                        .background(if (followed) Color(0x99000000) else LocalAccent.current)
+                        .then(if (followed) Modifier.border(1.dp, Color(0x55FFFFFF), CircleShape) else Modifier)
+                        .clickable(onClick = onFollowToggle).padding(horizontal = 14.dp, vertical = 9.dp),
                 )
             }
-        } else {
-            Text("@$author", style = MaterialTheme.typography.titleMedium, color = Color.White)
         }
     }
     Text(s?.title ?: fallbackTitle, style = MaterialTheme.typography.bodyLarge, color = TvColors.text,
@@ -2388,6 +2399,16 @@ internal fun shortFeedButtons(
     videoScale: VideoScaleMode? = null,
 ) = buildList {
     val actions = session?.actions
+    if (actions?.canFollow == true) {
+        val isDrama = session.source == Mode.HONGGUO
+        val text = when {
+            isDrama && actions.followed -> "已追剧"
+            isDrama -> "追剧"
+            actions.followed -> "已关注"
+            else -> "关注"
+        }
+        add(DockButton("关注", DockAction.Interact(InteractAction.FOLLOW), if (actions.followed) null else "+", actions.followed, text))
+    }
     if (actions?.canLike == true) {
         val text = when {
             includeSwitchMode && actions.liked -> "取消点赞"
@@ -2399,16 +2420,6 @@ internal fun shortFeedButtons(
     if (actions?.canCollect == true) {
         val text = if (actions.collected) "取消收藏" else "收藏"
         add(DockButton("收藏", DockAction.Interact(InteractAction.COLLECT), "★", actions.collected, text))
-    }
-    if (actions?.canFollow == true) {
-        val isDrama = session.source == Mode.HONGGUO
-        val text = when {
-            isDrama && actions.followed -> "已追剧"
-            isDrama -> "追剧"
-            actions.followed -> "已关注"
-            else -> "关注"
-        }
-        add(DockButton("关注", DockAction.Interact(InteractAction.FOLLOW), "+", actions.followed, text))
     }
     if (session?.isDouyinShortVideo == true) {
         add(DockButton("刷新推荐", DockAction.RefreshDouyin, "↻"))

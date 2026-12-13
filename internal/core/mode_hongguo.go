@@ -915,7 +915,13 @@ func (h *hongguoMode) versionAdaptationCard(ad hg.Adaptation) MediaCard {
 }
 
 func (h *hongguoMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
-	p, err := h.svc.ListSeriesComments(ctx, id, cursor)
+	var p hg.CommentPage
+	var err error
+	if seriesID, epID, ok := strings.Cut(strings.TrimSpace(id), ":"); ok && seriesID != "" && epID != "" {
+		p, err = h.svc.ListEpisodeComments(ctx, seriesID, epID, cursor)
+	} else {
+		p, err = h.svc.ListSeriesComments(ctx, id, cursor)
+	}
 	if err != nil {
 		return CommentPage{}, hgError(err)
 	}

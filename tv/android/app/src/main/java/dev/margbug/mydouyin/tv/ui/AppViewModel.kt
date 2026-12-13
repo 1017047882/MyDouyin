@@ -140,14 +140,14 @@ data class CommentsState(
 
 /** Collection history uses the series ID, but comments and actions target the playing video. */
 internal fun commentTargetId(session: PlaySession): String {
-    if (session.source == Mode.BILI || session.source == Mode.DOUYIN) {
-        val epId = session.episodes.firstOrNull { it.index == session.currentEpisodeIndex }?.id.orEmpty()
-        if (session.source == Mode.DOUYIN && epId.isNotEmpty()) return epId
-        if (epId.startsWith("ep") || epId.startsWith("BV", ignoreCase = true)) {
-            return epId
-        }
+    val epId = session.episodes.firstOrNull { it.index == session.currentEpisodeIndex }?.id?.trim().orEmpty()
+    if (epId.isEmpty()) return session.id
+    return when (session.source) {
+        Mode.HONGGUO -> if (session.id.isEmpty()) session.id else "${session.id}:$epId"
+        Mode.DOUYIN -> epId
+        Mode.BILI -> if (epId.startsWith("ep") || epId.startsWith("BV", ignoreCase = true)) epId else session.id
+        else -> session.id
     }
-    return session.id
 }
 
 internal fun commentSessionKey(session: PlaySession): String =
