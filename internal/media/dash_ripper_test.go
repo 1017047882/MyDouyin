@@ -417,6 +417,43 @@ func TestDASHAccelFetchesAheadOfPlayer(t *testing.T) {
 	}
 }
 
+func TestDASHAccelSeekReleasesSlowPrefetch(t *testing.T) {
+	t.Parallel()
+	file, initR, idxR := buildBigDASHVideo(6, 32<<10)
+	_, idxEnd, _ := ParseByteRange(idxR)
+	segSize := (int64(len(file)) - idxEnd - 1) / 6
+	var waiting atomic.Bool
+	srv, _ := accelHost(t, file, func(w http.ResponseWriter, r *http.Request) bool {
+		var start int64
+		fmt.Sscanf(r.Header.Get("Range"), "bytes=%d-", &start)
+		if start < idxEnd+1+segSize || start >= idxEnd+1+5*segSize {
+			return false
+		}
+		waiting.Store(true)
+		<-r.Context().Done()
+		return true
+	})
+	accel := NewDASHAccel(DASHAccelConfig{Conns: 1})
+	defer accel.Close()
+	p, err := newDASHPlan(t.Context(), srv.Client(), &DASHSource{
+		Video:          DASHTrack{URLs: []string{srv.URL}, InitRange: initR, IndexRange: idxR},
+		ForceMuxedFMP4: true,
+		Accel:          accel,
+	}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.muxedSegment(t.Context(), 0); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "prefetch after segment 0", waiting.Load)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if _, err := p.muxedSegment(ctx, 5); err != nil {
+		t.Fatalf("seek waited for skipped segments: %v", err)
+	}
+}
+
 // The player's requests never queue behind fetches ahead: those hold at
 // most half the connections, and a free one goes to the player first.
 func TestDASHAccelSlotsServePlayerFirst(t *testing.T) {
