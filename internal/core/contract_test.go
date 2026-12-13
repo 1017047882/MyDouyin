@@ -413,6 +413,14 @@ func contractFixtures() map[string]any {
 			AppliedSnapshot: true,
 			LastSyncAt:      "2026-12-02T10:00:00Z",
 		},
+		"diagnosticsSnapshot": DiagnosticsSnapshot{
+			Report:    "MyDouyin 0.3.12-tv (312)\n设备  Dangbei B3\nAndroid 9  SDK=28",
+			Version:   "0.3.12",
+			Platform:  "Android TV",
+			OSDetail:  "Dangbei B3，Android 9",
+			Mode:      "红果短剧（MyHongguo）",
+			UpdatedAt: 1797177600000,
+		},
 	}
 }
 

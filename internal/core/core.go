@@ -80,6 +80,9 @@ type Core struct {
 
 	mu       sync.Mutex
 	sessions []*PlayScope // newest last; the oldest beyond keepSessions are released
+
+	diagMu       sync.RWMutex
+	diagSnapshot DiagnosticsSnapshot
 }
 
 // keepSessions is how many play sessions keep their streams: the one

@@ -49,6 +49,7 @@ func (c *Core) routes() http.Handler {
 	}
 	mode := func(pattern string, fn endpoint) { h(pattern, c.usingModes(fn)) }
 	h("GET /api/v1/health", c.health)
+	h("POST /api/v1/diagnostics/snapshot", c.putDiagnosticsSnapshot)
 	h("GET /api/v1/update", c.checkUpdate)
 	h("GET /api/v1/update/download", c.downloadStatus)
 	h("POST /api/v1/update/download", c.startDownload)

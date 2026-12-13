@@ -529,4 +529,14 @@ class ContractJsonTest {
         assertEquals("SubUA/1.0", sources.subscriptions.single().userAgent)
         assertEquals("AptvPlayer/1.4.10", sources.lives.single().userAgent)
     }
+
+    @Test
+    fun diagnosticsSnapshotRoundTrip() {
+        val snap = fixture("diagnosticsSnapshot", DiagnosticsSnapshot.serializer())
+        assertEquals("0.3.12", snap.version)
+        assertEquals("Android TV", snap.platform)
+        assertEquals("红果短剧（MyHongguo）", snap.mode)
+        assertTrue(snap.report.contains("SDK=28"))
+        assertEquals(snap, CoreJson.decodeFromString(DiagnosticsSnapshot.serializer(), CoreJson.encodeToString(DiagnosticsSnapshot.serializer(), snap)))
+    }
 }

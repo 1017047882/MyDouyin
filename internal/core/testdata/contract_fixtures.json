@@ -201,6 +201,14 @@
     "canFollow": false,
     "followed": false
   },
+  "diagnosticsSnapshot": {
+    "report": "MyDouyin 0.3.12-tv (312)\n设备  Dangbei B3\nAndroid 9  SDK=28",
+    "version": "0.3.12",
+    "platform": "Android TV",
+    "osDetail": "Dangbei B3，Android 9",
+    "mode": "红果短剧（MyHongguo）",
+    "updatedAt": 1797177600000
+  },
   "diskListing": {
     "entries": [
       {

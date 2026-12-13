@@ -79,6 +79,10 @@ class CoreClient(
 
     suspend fun health(): Health = get(v1("health"))
 
+    suspend fun uploadDiagnosticsSnapshot(snapshot: DiagnosticsSnapshot) {
+        post<DiagnosticsSnapshot, Unit>(v1("diagnostics", "snapshot"), snapshot)
+    }
+
     // --- app update (#304) ---
 
     /** [abis] is Build.SUPPORTED_ABIS, preferred first; the core picks the APK for them. */

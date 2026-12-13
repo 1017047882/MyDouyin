@@ -30,6 +30,7 @@ import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.CoreStart
 import dev.margbug.mydouyin.tv.core.Detail
+import dev.margbug.mydouyin.tv.core.DiagnosticsSnapshot
 import dev.margbug.mydouyin.tv.core.DiskEntry
 import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.ErrorAction
@@ -853,8 +854,16 @@ class AppViewModel internal constructor(
     internal var diagnosticsOpen by mutableStateOf(false)
         private set
 
-    fun openDiagnostics() { diagnosticsOpen = true }
+    fun openDiagnostics() {
+        diagnosticsOpen = true
+        refreshRemoteUrl()
+    }
     fun closeDiagnostics() { diagnosticsOpen = false }
+
+    fun publishDiagnosticsSnapshot(snapshot: DiagnosticsSnapshot) {
+        val c = client ?: return
+        viewModelScope.launch { runCatching { c.uploadDiagnosticsSnapshot(snapshot) } }
+    }
 
     internal var settingsCategory by mutableStateOf(SettingsCategory.GENERAL)
     internal var pendingSettingsCategoryFocus by mutableStateOf<SettingsCategory?>(null)

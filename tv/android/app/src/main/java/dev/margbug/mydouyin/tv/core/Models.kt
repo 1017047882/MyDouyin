@@ -810,3 +810,14 @@ data class CoreEndpoint(
     val token: String = "",
     val error: String = "",
 )
+
+/** Latest Android/TV diagnostic text shared over the LAN QR export page. */
+@Serializable
+data class DiagnosticsSnapshot(
+    val report: String = "",
+    val version: String = "",
+    val platform: String = "",
+    val osDetail: String = "",
+    val mode: String = "",
+    val updatedAt: Long = 0,
+)
