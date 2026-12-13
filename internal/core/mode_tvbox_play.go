@@ -82,7 +82,10 @@ func (t *tvboxMode) vodDetail(ctx context.Context, site tvbox.Site, vodID string
 	if err != nil {
 		return nil, t.siteErr(site, err)
 	}
-	if len(d.Routes) == 0 {
+	if len(d.Routes) == 0 || len(d.Routes[tvbox.PickDefaultRoute(d.Routes, "")].Episodes) == 0 {
+		if site.Type == tvbox.SiteSpider {
+			return nil, ErrUnsupported("片源未返回剧集。若是网盘资源，请在配置中心登录对应网盘后重试。")
+		}
 		return nil, ErrUnsupported("这部影片没有可播放的剧集")
 	}
 	t.mu.Lock()

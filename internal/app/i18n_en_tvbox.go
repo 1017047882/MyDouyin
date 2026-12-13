@@ -16,6 +16,7 @@ var enTextTVBox = map[string]string{
 	"正在连接直播源…":             "Connecting to live source…",
 	"线路 %d 不可用，正在切换线路 %d…": "Source %d isn't working, switching to source %d…",
 	"内置播放器暂不支持此片源（%s），请点击「%s」使用外部播放器": "The built-in player can't play this source yet (%s). Click \"%s\" to use an external player",
+	"片源未返回剧集。若是网盘资源，请在配置中心登录对应网盘后重试。": "The source returned no episodes. For cloud drive content, sign in to the drive in the setup center and retry.",
 	"播放失败：%s":              "Playback failed: %s",
 	"已跳过片头 %s":             "Skipped intro %s",
 	"当前客户端不支持 4K 海外源":      "This client doesn't support 4K overseas sources",

@@ -895,7 +895,7 @@ func (c *Client) spiderCall(ctx context.Context, site Site, method string, field
 		// dex2jar + verification repair, and boot unidbg native helpers.
 		timeout = companionInitTimeout
 	}
-	if method == "playerContent" && timeout < 45*time.Second {
+	if (method == "detailContent" || method == "playerContent") && timeout < 45*time.Second {
 		// Netdisk spiders (e.g. Quark/UC/Baidu) may pop a 30s QR login dialog
 		// via /ui/events while waiting for the user to scan.
 		timeout = 45 * time.Second
