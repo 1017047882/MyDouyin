@@ -529,7 +529,7 @@ func (a *app) ytVideoGrid(c *ui.Context, y *ytApp, key string, l *ytVideoList, e
 			for j := range cols {
 				idx := start + j
 				if idx < len(l.items) {
-					a.ytVideoCard(c.Key(fmt.Sprintf("%d:%s", idx, l.items[idx].ID)), y, l.items[idx]).Grow(1).Basis(0).MinWidth(0)
+					a.ytVideoCard(c.Key(fmt.Sprintf("%d:%s", idx, l.items[idx].CardKey())), y, l.items[idx]).Grow(1).Basis(0).MinWidth(0)
 				} else {
 					ui.Box(c).Grow(1).Basis(0).MinWidth(0)
 				}
@@ -558,13 +558,13 @@ func (a *app) ytVideoCard(c *ui.Context, y *ytApp, v yt.Video) ui.Element {
 				if mainBtn.Hovered() {
 					ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
 				}
-				if v.IsLive {
+				if v.PlaylistID != "" || v.IsLive || v.IsShort {
+					label := onOff(v.IsLive, "LIVE", "Shorts")
+					if v.PlaylistID != "" {
+						label = "合辑"
+					}
 					ui.Box(c).Absolute().Right(6).Bottom(6).Padding(2, 6).Radius(4).Background(youtubeAccent).Children(func() {
-						ui.Text(c, "LIVE").FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
-					})
-				} else if v.IsShort {
-					ui.Box(c).Absolute().Right(6).Bottom(6).Padding(2, 6).Radius(4).Background(youtubeAccent).Children(func() {
-						ui.Text(c, "Shorts").FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
+						ui.Text(c, tl(label)).FontSize(10.5).FontWeight(700).TextColor(white).SingleLine()
 					})
 				} else if v.DurationText != "" {
 					ui.Box(c).Absolute().Right(6).Bottom(6).Padding(2, 6).Radius(4).Background(ui.RGBA(0, 0, 0, 0.78)).Children(func() {
@@ -603,6 +603,9 @@ func (a *app) ytVideoCard(c *ui.Context, y *ytApp, v yt.Video) ui.Element {
 					ui.Text(c, tl(v.Author)).FontSize(12).FontWeight(500).TextColor(chColor).SingleLine()
 				}
 				metaParts := []string{}
+				if badge := v.PlaylistBadge; badge != "" && badge != "合辑" && !strings.EqualFold(badge, "Mix") {
+					metaParts = append(metaParts, badge)
+				}
 				if v.ViewText != "" {
 					metaParts = append(metaParts, v.ViewText)
 				}
