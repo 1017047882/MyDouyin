@@ -1067,7 +1067,7 @@ func (a *app) searchList(c *ui.Context) {
 			ui.Text(c, tl("抖音热搜")).FontSize(12).FontWeight(600).TextColor(pal.faint).Margin(2, 10, 6, 10)
 		}
 		for i, w := range words {
-			row := ui.Row(c.Key(w)).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tl(w))
+			row := ui.Row(c.Key(fmt.Sprintf("search-word:%d:%s", i, w))).Height(34).PaddingX(10).Gap(10).Radius(8).AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tl(w))
 			row.HandleInput(func(ev ui.InputEvent) bool {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 					a.query = w
@@ -1459,7 +1459,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 			}
 			if a.query != "" && iconButton(c.Key("search-clear"), iconClose, 12, pal.muted, "清空搜索").Tooltip(tl("清空搜索")).Clicked() {
 				a.query, a.sugFor, a.sugs = "", "", nil
-				a.sugSeq++
+				a.cancelSuggestions()
 				in.Focus()
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)

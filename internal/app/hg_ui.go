@@ -171,6 +171,7 @@ func (a *app) hgTopBar(c *ui.Context, h *hgApp) {
 			if a.query != "" {
 				if iconButton(c.Key("hg-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
 					a.query = ""
+					a.cancelSuggestions()
 					h.sugs, h.sugFor = nil, ""
 				}
 			}

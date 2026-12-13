@@ -265,7 +265,6 @@ type biliApp struct {
 	searchFieldEl ui.Element
 	sugs          []string
 	sugFor        string
-	sugSeq        int
 	suggestDelay  time.Duration
 	hot           []bili.HotWord
 	hotLoaded     bool
@@ -850,33 +849,11 @@ func (a *app) biliSuggest() {
 	if b == nil || b.svc == nil {
 		return
 	}
-	q := strings.TrimSpace(a.query)
-	b.sugSeq++
-	if q == "" {
-		b.sugs, b.sugFor = nil, ""
-		return
-	}
-	seq := b.sugSeq
-	delay := b.suggestDelay
-	if delay <= 0 {
-		delay = biliSuggestDelay
-	}
-	svc := b.svc
-	go func() {
-		time.Sleep(delay)
-		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
-		words, err := svc.Suggest(ctx, q)
-		cancel()
-		a.post(func() {
-			if a.bili != b || b.sugSeq != seq {
-				return
-			}
-			if err != nil {
-				return
-			}
+	a.scheduleSuggestions(b.suggestDelay, biliRequestTimeout, b.svc.Suggest, func(q string, words []string) {
+		if a.bili == b {
 			b.sugs, b.sugFor = words, q
-		})
-	}()
+		}
+	})
 }
 
 var (
@@ -974,7 +951,7 @@ func (a *app) biliSearch(raw string) {
 		return
 	}
 	a.query = q
-	b.sugSeq++
+	a.cancelSuggestions()
 	b.sugs, b.sugFor = nil, ""
 
 	if a.biliOpenLink(q) {

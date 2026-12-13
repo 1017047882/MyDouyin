@@ -1485,7 +1485,8 @@ func (a *app) orbitCenterHub(c *ui.Context, w, h float32) {
 			}
 			if a.query != "" {
 				if iconButton(c.Key("orbit-clear"), iconClose, 13, pal.muted, "清空搜索").Clicked() {
-					a.query = ""
+					a.cancelSuggestions()
+					a.query, a.sugFor, a.sugs = "", "", nil
 				}
 				return
 			}
@@ -1590,7 +1591,7 @@ func (a *app) orbitPopover(c *ui.Context, hw float32, q string, focused bool) {
 			})
 		}
 		for i, word := range words {
-			row := ui.Row(c.Key("pop:" + word)).Height(32).PaddingX(10).Gap(10).Radius(8).
+			row := ui.Row(c.Key(fmt.Sprintf("pop:%d:%s", i, word))).Height(32).PaddingX(10).Gap(10).Radius(8).
 				AlignItems(ui.Center).Cursor(ui.CursorPointer).Label(tl(word))
 			row.HandleInput(func(ev ui.InputEvent) bool {
 				if ev.Kind == ui.InputPointerDown && ev.Button == 0 {

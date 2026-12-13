@@ -399,6 +399,7 @@ func (a *app) biliTopBar(c *ui.Context, b *biliApp) {
 			if a.query != "" {
 				if iconButton(c.Key("bili-search-clear"), iconClose, 12, pal.muted, "清空搜索").Clicked() {
 					a.query = ""
+					a.cancelSuggestions()
 					b.sugs, b.sugFor = nil, ""
 				}
 			}
