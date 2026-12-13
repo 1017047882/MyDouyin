@@ -222,7 +222,7 @@ func (a *app) biliView(c *ui.Context) {
 				a.biliRankView(c, b)
 			case biliRootPGC:
 				a.biliPGCView(c, b)
-			case biliRootLive:
+			case biliRootLive, biliRootLiveFollowing:
 				a.biliLiveLobbyView(c, b)
 			case biliRootMine:
 				a.biliMineView(c, b)
@@ -305,7 +305,7 @@ func (a *app) biliWantImmTopBar(c *ui.Context, root ui.Element, b *biliApp) bool
 }
 
 // biliDock mirrors MyDouyin / MyHongguo's floating glass left dock for MyBili's
-// primary roots (首页 / 动态 / 热门 / 排行榜 / 番剧 / 直播 / 我的).
+// primary roots (首页 / 动态 / 热门 / 排行榜 / 番剧 / 直播 / 关注直播 / 我的).
 func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 	type biliDockItem struct {
 		key   string
@@ -320,6 +320,7 @@ func (a *app) biliDock(c *ui.Context, b *biliApp, winH float32) {
 		{key: "rank", icon: iconTrend, label: "排行榜", root: biliRootRank},
 		{key: "pgc", icon: iconDrama, label: "番剧", root: biliRootPGC},
 		{key: "live", icon: iconLive, label: "直播", root: biliRootLive},
+		{key: "live-following", icon: iconHeart, label: "关注直播", root: biliRootLiveFollowing},
 		{key: "mine", icon: iconUser, label: "我的", root: biliRootMine},
 	}
 

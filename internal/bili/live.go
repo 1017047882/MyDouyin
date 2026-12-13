@@ -110,6 +110,50 @@ func (c *Client) LiveRecommend(ctx context.Context, page int) ([]LiveRoom, bool,
 	return out, len(out) > 0, nil
 }
 
+// LiveFollowing lists the signed-in user's followed channels that are live now.
+func (c *Client) LiveFollowing(ctx context.Context, page int) ([]LiveRoom, bool, error) {
+	const size = 20
+	page = max(1, page)
+	data, _, err := c.getAPIAt(ctx, c.liveBaseURL, "/xlive/web-ucenter/v1/xfetter/GetWebList", map[string]string{
+		"page": itoa(page), "page_size": itoa(size),
+	}, false, liveReferer)
+	if err != nil {
+		return nil, false, err
+	}
+	var payload struct {
+		Count flexInt64 `json:"count"`
+		List  []struct {
+			RoomID     flexInt64 `json:"roomid"`
+			UID        flexInt64 `json:"uid"`
+			LiveStatus flexInt64 `json:"live_status"`
+			Title      string    `json:"title"`
+			UName      string    `json:"uname"`
+			Face       string    `json:"face"`
+			Cover      string    `json:"cover_from_user"`
+			Keyframe   string    `json:"keyframe"`
+			Area       string    `json:"area_v2_name"`
+			Parent     string    `json:"area_v2_parent_name"`
+			Online     flexInt64 `json:"online"`
+		} `json:"list"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return nil, false, err
+	}
+	rooms := make([]LiveRoom, 0, len(payload.List))
+	for _, r := range payload.List {
+		if r.RoomID <= 0 || r.LiveStatus != 1 {
+			continue
+		}
+		rooms = append(rooms, LiveRoom{
+			RoomID: int64(r.RoomID), UID: int64(r.UID), LiveStatus: 1,
+			Title: cleanHTMLText(r.Title), UName: strings.TrimSpace(r.UName),
+			Face: NormalizeImageURL(r.Face), Cover: NormalizeImageURL(cmp.Or(r.Cover, r.Keyframe)),
+			AreaName: r.Area, ParentAreaName: r.Parent, Online: int64(r.Online),
+		})
+	}
+	return rooms, len(payload.List) > 0 && page*size < int(payload.Count), nil
+}
+
 // SearchLive queries live rooms by keyword via search_type=live_room.
 func (c *Client) SearchLive(ctx context.Context, keyword string, page int) ([]LiveRoom, bool, error) {
 	keyword = strings.TrimSpace(keyword)

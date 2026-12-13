@@ -502,6 +502,10 @@ var enTextBili = map[string]string{
 	"彩色角标「来了×12」，或同色括号「来了(12)」": "A colored badge, \"wow×12\", or plain in the comment's color, \"wow(12)\"",
 	"占上方黑边":           "Use top bar",
 	"弹幕占用画面上方黑边":      "Danmaku also fly over the black bar above the picture",
-	"打开/收起侧栏（评论、选集等）": "Open/close the side panel (comments, parts, …)",
-	"侧栏宽度分隔条":         "Side panel width divider",
+	"打开/收起侧栏（评论、选集等）":  "Open/close the side panel (comments, parts, …)",
+	"侧栏宽度分隔条":          "Side panel width divider",
+	"关注直播":             "Following live",
+	"登录查看关注直播":         "Sign in to see who’s live",
+	"只显示你关注且正在直播的 UP 主": "Only creators you follow who are live now",
+	"关注的 UP 主暂未开播":      "No one you follow is live right now",
 }

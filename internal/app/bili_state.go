@@ -27,6 +27,7 @@ const (
 	biliRootRank
 	biliRootPGC
 	biliRootLive
+	biliRootLiveFollowing
 	biliRootMine
 )
 
@@ -42,6 +43,8 @@ func (r biliRootKind) title() string {
 		return "番剧"
 	case biliRootLive:
 		return "直播"
+	case biliRootLiveFollowing:
+		return "关注直播"
 	case biliRootMine:
 		return "我的"
 	default:
@@ -250,8 +253,9 @@ type biliApp struct {
 	pgcFollows    map[int]*biliPGCList
 
 	// Live lobby & active live room controller
-	liveLobby *biliLiveList
-	live      *biliLivePlayer
+	liveLobby     *biliLiveList
+	liveFollowing *biliLiveList
+	live          *biliLivePlayer
 
 	// Personal library (history / favorites / watch later)
 	mine *biliMineState
@@ -308,6 +312,7 @@ func newBiliApp(cfg bili.Config) *biliApp {
 		pgcLists:      map[int]*biliPGCList{},
 		pgcFollowList: bili.PGCFollowAnime,
 		liveLobby:     newBiliLiveList(),
+		liveFollowing: newBiliLiveList(),
 		mine:          newBiliMineState(),
 		suggestDelay:  biliSuggestDelay,
 	}
@@ -410,8 +415,8 @@ func (a *app) biliEnsureActiveLoaded() {
 		if l := b.pgcActiveList(); !l.loaded && !l.loading && l.err == "" {
 			a.biliLoadPGCActive(false)
 		}
-	case biliRootLive:
-		if b.liveLobby != nil && !b.liveLobby.loaded && !b.liveLobby.loading && b.liveLobby.err == "" {
+	case biliRootLive, biliRootLiveFollowing:
+		if l := b.activeLiveList(); !l.loaded && !l.loading && l.err == "" {
 			a.biliLoadLiveLobby(false)
 		}
 	case biliRootMine:
@@ -437,6 +442,9 @@ func (a *app) biliSelectRoot(root biliRootKind) {
 		b.mine.resetFavBatch()
 	}
 	b.root = root
+	if root == biliRootLiveFollowing {
+		b.liveFollowing.reset()
+	}
 	a.biliEnsureActiveLoaded()
 }
 
@@ -457,7 +465,7 @@ func (a *app) biliRefreshRoot(b *biliApp) {
 		a.biliLoadRank(b.rankRID)
 	case biliRootPGC:
 		a.biliLoadPGCActive(true)
-	case biliRootLive:
+	case biliRootLive, biliRootLiveFollowing:
 		a.biliLoadLiveLobby(true)
 	case biliRootMine:
 		if b.mine != nil {

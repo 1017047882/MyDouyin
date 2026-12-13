@@ -1368,7 +1368,7 @@ func dockRow(c *ui.Context, key string, icon *ui.SVG, label string, on bool, act
 	if look.stacked {
 		b.Column().Height(dockStackedH).Gap(3).Justify(ui.Center)
 	} else {
-		b.Row().Height(dockRowH).PaddingX(11).Gap(10).Justify(ui.Start)
+		b.Row().Height(dockRowH).Padding(0, 6, 0, 11).Gap(10).Justify(ui.Start)
 	}
 	bg, color := ui.Transparent, pal.muted
 	switch {
