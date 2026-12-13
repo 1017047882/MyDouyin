@@ -2660,6 +2660,9 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 		if len(sh.items) == 0 && sh.next != nil {
 			a.moreComments(sh)
 		}
+		if a.signedIn && !a.isTikTok() {
+			a.web.warm()
+		}
 	} else if f := sh.feed(t); len(f.items) == 0 && f.page == nil {
 		a.moreFeed(sh, t)
 	}
