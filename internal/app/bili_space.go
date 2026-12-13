@@ -321,7 +321,7 @@ func (a *app) biliDynamicView(c *ui.Context, b *biliApp) {
 		b.dynamic = d
 	}
 	winW, _ := a.roomSize(c)
-	inset := biliFeedInset(winW)
+	inset := biliFeedMargin(winW - a.pageLeft())
 	ui.Row(c.Key("bili-dyn-bar")).Height(48).Padding(4, inset+barGutter, 4, inset).Gap(20).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, tl("关注动态")).FontSize(17).FontWeight(700).TextColor(pal.strong)
 		ui.Row(c).Gap(18).AlignItems(ui.Center).Children(func() {
@@ -333,6 +333,7 @@ func (a *app) biliDynamicView(c *ui.Context, b *biliApp) {
 			}
 		})
 		ui.Spacer(c)
+		a.biliGridDensityBar(c, "dynamic")
 		rb := ui.ButtonBase(c.Key("bili-dyn-refresh")).Height(30).PaddingX(12).Gap(5).Radius(6).
 			AlignItems(ui.Center).FocusRing(false).Label(tl("刷新动态"))
 		rb.Background(onOff(rb.Hovered(), pal.pillHoverBg, pal.pillBg)).Border(1, pal.pillBorder)
@@ -693,7 +694,7 @@ func (a *app) biliMineView(c *ui.Context, b *biliApp) {
 	a.biliEnsureMineLoaded()
 
 	winW, _ := a.roomSize(c)
-	inset := biliFeedInset(winW)
+	inset := biliFeedMargin(winW - a.pageLeft())
 	ui.Column(c.Key("bili-mine-header")).Padding(8, inset+barGutter, 0, inset).Children(func() {
 		ui.Row(c.Key("bili-mine-bar")).Height(42).Gap(24).AlignItems(ui.Center).Children(func() {
 			if a.biliUnderlineTab(c, "bmine-hist", "历史记录", m.tab == biliMineTabHistory) {
@@ -759,9 +760,9 @@ func (a *app) biliMineView(c *ui.Context, b *biliApp) {
 
 func (a *app) biliMineHistoryBody(c *ui.Context, b *biliApp, h *biliHistoryState) {
 	winW, _ := a.roomSize(c)
-	inset := biliFeedInset(winW)
+	inset := biliFeedMargin(winW - a.pageLeft())
 	nItems := len(h.items)
-	cols, spec := biliGridLayout(winW, a.biliGridDensity)
+	cols, spec := biliGridLayoutAt(winW, a.pageLeft(), a.biliGridDensity)
 	nRows := (nItems + cols - 1) / cols
 	h.list.KeepOffset = true
 	h.list.Key = func(row int) any {
@@ -853,7 +854,7 @@ func (a *app) biliHistoryCard(c *ui.Context, b *biliApp, i int, it bili.HistoryI
 
 func (a *app) biliMineFavoritesBody(c *ui.Context, b *biliApp, m *biliMineState) {
 	winW, _ := a.roomSize(c)
-	inset := biliFeedInset(winW)
+	inset := biliFeedMargin(winW - a.pageLeft())
 	if m.foldersErr != "" && len(m.folders) == 0 {
 		ui.Column(c).Padding(16, inset).Children(func() {
 			a.biliErrorBanner(c, "mine-fav-folders", m.foldersErr, a.biliLoadMineFolders)
@@ -927,7 +928,7 @@ func (a *app) biliMineFavoritesBody(c *ui.Context, b *biliApp, m *biliMineState)
 
 func (a *app) biliMineWatchLaterBody(c *ui.Context, b *biliApp, m *biliMineState) {
 	winW, _ := a.roomSize(c)
-	inset := biliFeedInset(winW)
+	inset := biliFeedMargin(winW - a.pageLeft())
 	if m.watchLaterErr != "" && len(m.watchLater) == 0 {
 		ui.Column(c).Padding(16, inset).Children(func() {
 			a.biliErrorBanner(c, "watchlater", m.watchLaterErr, a.biliLoadWatchLater)
@@ -940,7 +941,7 @@ func (a *app) biliMineWatchLaterBody(c *ui.Context, b *biliApp, m *biliMineState
 			a.biliOpenWatchLaterPlaylist(m.watchLater, -1, order)
 		})
 	}
-	cols, spec := biliGridLayout(winW, a.biliGridDensity)
+	cols, spec := biliGridLayoutAt(winW, a.pageLeft(), a.biliGridDensity)
 	nRows := (nItems + cols - 1) / cols
 	m.watchLaterList.KeepOffset = true
 	m.watchLaterList.Key = func(row int) any {
@@ -1155,7 +1156,7 @@ func (a *app) biliSpaceView(c *ui.Context, b *biliApp, p *biliPage) {
 	prof := sp.profile
 
 	winW, _ := a.roomSize(c)
-	inset := biliFeedInset(winW)
+	inset := biliFeedMargin(winW - a.pageLeft())
 
 	// Authentic space.bilibili.com UP profile header card + underline sort tabs
 	ui.Column(c.Key(fmt.Sprintf("bili-space-head:%d", sp.mid))).Padding(12, inset+barGutter, 0, inset).Gap(10).Children(func() {

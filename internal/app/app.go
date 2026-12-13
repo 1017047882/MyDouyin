@@ -572,9 +572,7 @@ type app struct {
 	commentsDrag   sideDrag
 	biliDrawerDrag sideDrag
 
-	// 播放时隐藏侧栏: while a video plays the dock waits past the window's
-	// left edge, and the page takes its room (dockAway, #331).
-	dockAwayWhilePlaying bool
+	dockAwayMode         dockAwayMode
 	dockFrameRect        dockFrameMetrics
 	backToTop            backToTopTarget
 	dockBackToTopKey     string
@@ -769,11 +767,14 @@ type app struct {
 	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 	newBiliService       func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
 	openBiliStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
-	biliGridDensity      string                     // "", "medium", or "compact" (MyBili wide feed grid density)
-	biliWatchLayout      string                     // "" (classic wide) or "immersive" (full-height player + integrated sidebar)
-	newYTService         func(yt.Config) yt.Service // test hook for lazy YouTube service creation
-	openYTStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
-	prepareYTSABR        func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
+
+	biliGridDensity        string // "" (large), "medium", or "compact"
+	biliDynamicGridDensity string // "large", "medium" (default), or "compact"
+	biliWatchLayout        string // "" (classic wide) or "immersive" (full-height player + integrated sidebar)
+
+	newYTService  func(yt.Config) yt.Service // test hook for lazy YouTube service creation
+	openYTStream  func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
+	prepareYTSABR func(ctx context.Context, svc yt.Service, ws *yt.WatchSession) (string, []byte, error)
 	// saveYTSABR is media.DownloadSABR; tests can supply a local downloader.
 	saveYTSABR           func(ctx context.Context, client *http.Client, headers map[string]string, src media.SABRSource, dst string, progress func(done, total time.Duration)) error
 	newRRService         func(rr.Config) rr.Service // test hook for lazy Renren Video service creation
@@ -5822,6 +5823,9 @@ func Run() error {
 		// mygo.App.Run points SetCrashOutput at PathLogs/crash.log (MyDouyin/logs);
 		// restore Douyin/logs/crash.log so crashes and diagnostics stay together.
 		setCrashLog(logDir())
+		if f := stallFile(); f != "" {
+			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
+		}
 		a.win = mygo.NewWindow(mygo.WindowOptions{
 			Title:     tl(a.windowTitle()),
 			Hidden:    os.Getenv("DY_LIVE_WRITE") != "",
@@ -5927,9 +5931,6 @@ func Run() error {
 		cliQueue.attach(a)
 		a.watchUpdates()
 		a.watchPluginUpdates()
-		if f := stallFile(); f != "" {
-			go watchMainThread(context.Background(), func(fn func()) { go mygo.RunOnMain(fn) }, f, mainStallAfter)
-		}
 		mygo.Theme.OnUpdated(func() { a.post(func() {}) })
 		if dir := os.Getenv("DY_SHOT"); dir != "" {
 			go a.selfCheck(dir)
