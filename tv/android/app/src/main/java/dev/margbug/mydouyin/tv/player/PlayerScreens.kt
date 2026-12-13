@@ -565,7 +565,7 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
             }
         }
         TouchPlayerHeader(pb, (session?.title ?: audio?.albumTitle).orEmpty(), (chrome || showPanel || session == null) && !lock.locked,
-            Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
+            Modifier.align(Alignment.TopCenter), autoLandscape = true) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = chrome && !showPanel && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked
             lock = next
@@ -1571,8 +1571,11 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)),
             )
         }
-        TouchPlayerHeader(pb, "", (showControls || drawer || options || session == null) && !lock.locked,
-            Modifier.align(Alignment.TopCenter)) { vm.onKey(KeyInput(RemoteKey.BACK)) }
+        TouchPlayerHeader(
+            pb, "", (showControls || drawer || options || session == null) && !lock.locked,
+            Modifier.align(Alignment.TopCenter),
+            autoLandscape = session?.isDouyinShortVideo != true,
+        ) { vm.onKey(KeyInput(RemoteKey.BACK)) }
         TouchLockLayer(lock, controlsShown = showControls && session != null) { next ->
             if (next.locked != lock.locked) chrome = !next.locked
             lock = next

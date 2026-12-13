@@ -42,6 +42,7 @@ import dev.margbug.mydouyin.tv.core.ProgressReport
 import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.SubtitleTrack
 import dev.margbug.mydouyin.tv.core.TvSettings
+import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -190,6 +191,8 @@ class PlaybackController(
         endedFired = false
         resetLiveRecovery()
         placeholderAspect = targetCard?.let { expectedAspectFor(it) } ?: videoAspect
+        // A queued card can repeat the same video ID. Restore orientation before it resolves.
+        if (targetCard != null && session?.isDouyinShortVideo == true) manualLandscape = null
         measuredAspect = null
         player?.let { p ->
             p.playWhenReady = false

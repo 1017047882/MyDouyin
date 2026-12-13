@@ -190,17 +190,25 @@ internal fun touchPlayerOrientation(
     measuredAspect: Float?,
     manualLandscape: Boolean?,
     original: Int,
+    autoLandscape: Boolean = true,
 ): Int? = when {
     manualLandscape == true -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     manualLandscape == false -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT
-    smallestWidthDp !in 1..599 -> original
+    !autoLandscape || smallestWidthDp !in 1..599 -> original
     measuredAspect == null -> null // Keep the current orientation while resolving the next item.
     measuredAspect > 1f -> ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
     else -> original
 }
 
 @Composable
-internal fun TouchPlayerHeader(pb: PlaybackController, title: String, visible: Boolean, modifier: Modifier, onBack: () -> Unit) {
+internal fun TouchPlayerHeader(
+    pb: PlaybackController,
+    title: String,
+    visible: Boolean,
+    modifier: Modifier,
+    autoLandscape: Boolean = true,
+    onBack: () -> Unit,
+) {
     val activity = LocalActivity.current
     val config = LocalConfiguration.current
     var original by remember(activity) { mutableStateOf<Int?>(null) }
@@ -213,7 +221,9 @@ internal fun TouchPlayerHeader(pb: PlaybackController, title: String, visible: B
             }
         }
     }
-    val target = original?.let { touchPlayerOrientation(config.smallestScreenWidthDp, pb.measuredAspect, pb.manualLandscape, it) }
+    val target = original?.let {
+        touchPlayerOrientation(config.smallestScreenWidthDp, pb.measuredAspect, pb.manualLandscape, it, autoLandscape)
+    }
     LaunchedEffect(activity, target) {
         if (activity != null && target != null && activity.requestedOrientation != target) {
             activity.requestedOrientation = target
