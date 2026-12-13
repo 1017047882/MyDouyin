@@ -777,12 +777,21 @@ func (p *dashPlan) aheadSeg(ts *dashTrackState, start, end int64) int {
 func (p *dashPlan) fromAhead(ctx context.Context, ts *dashTrackState, seg int, start, end int64) ([]byte, bool) {
 	c := ts.ahead
 	c.mu.Lock()
+	// Free bandwidth for a forward seek before fetching its target. A
+	// concurrent player request may still be reading an earlier segment.
+	for k, entry := range c.entries {
+		if k < seg && !entry.held && !entry.urgent.Load() {
+			c.dropLocked(p.accel, k, entry)
+		}
+	}
 	e := c.entries[seg]
+	if e != nil {
+		e.urgent.Store(true)
+	}
 	c.mu.Unlock()
 	if e == nil {
 		return nil, false
 	}
-	e.urgent.Store(true)
 	p.accel.slots.kick()
 	select {
 	case <-e.done:
