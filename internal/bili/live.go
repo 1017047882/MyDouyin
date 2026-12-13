@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // LiveRecommend fetches recommended live rooms from api.live.bilibili.com
@@ -54,15 +55,16 @@ func (c *Client) LiveRecommend(ctx context.Context, page int) ([]LiveRoom, bool,
 	}
 	seen := map[int64]bool{}
 	var out []LiveRoom
+	var missingCovers []int64
 	add := func(r rawRoom) {
 		rid := int64(r.RoomID)
 		if rid <= 0 || seen[rid] {
 			return
 		}
 		seen[rid] = true
-		cover := r.Cover
+		cover := NormalizeImageURL(cmp.Or(r.Cover, r.Keyframe))
 		if cover == "" {
-			cover = r.Keyframe
+			missingCovers = append(missingCovers, rid)
 		}
 		area := r.AreaV2Name
 		if area == "" {
@@ -78,7 +80,7 @@ func (c *Client) LiveRecommend(ctx context.Context, page int) ([]LiveRoom, bool,
 			Title:          cleanHTMLText(r.Title),
 			UName:          strings.TrimSpace(r.UName),
 			Face:           NormalizeImageURL(r.Face),
-			Cover:          NormalizeImageURL(cover),
+			Cover:          cover,
 			AreaName:       strings.TrimSpace(area),
 			ParentAreaName: strings.TrimSpace(parent),
 			Online:         int64(r.Online),
@@ -90,6 +92,20 @@ func (c *Client) LiveRecommend(ctx context.Context, page int) ([]LiveRoom, bool,
 	}
 	for _, r := range payload.RankingList {
 		add(r)
+	}
+	// ranking_list omits covers and area names. Keep the lobby usable if the batch fails.
+	if len(missingCovers) > 0 {
+		lookupCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+		defer cancel()
+		info, _ := c.LiveRoomStatusesBatch(lookupCtx, missingCovers)
+		for i := range out {
+			r := &out[i]
+			if base, ok := info[r.RoomID]; ok && r.Cover == "" {
+				r.Cover = base.Cover
+				r.AreaName = cmp.Or(r.AreaName, base.AreaName)
+				r.ParentAreaName = cmp.Or(r.ParentAreaName, base.ParentAreaName)
+			}
+		}
 	}
 	return out, len(out) > 0, nil
 }
