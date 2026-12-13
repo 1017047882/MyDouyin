@@ -681,17 +681,21 @@ class PlaybackController(
         }
     }
 
-    private val loudnessProcessor = LoudnessAudioProcessor()
+    private var loudnessProcessor: LoudnessAudioProcessor? = null
 
     private fun buildRenderersFactory() = object : DefaultRenderersFactory(context) {
-        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean) =
-            DefaultAudioSink.Builder(context)
-                .setAudioProcessors(arrayOf(loudnessProcessor))
+        override fun buildAudioSink(context: Context, enableFloatOutput: Boolean, enablePlaybackParams: Boolean): DefaultAudioSink {
+            // A previous player can still reset its sink after release times out.
+            val processor = LoudnessAudioProcessor()
+            loudnessProcessor = processor
+            return DefaultAudioSink.Builder(context)
+                .setAudioProcessors(arrayOf(processor))
                 .build()
+        }
     }.setEnableDecoderFallback(true)
 
     private fun syncAudioGain(s: PlaySession, prefs: TvSettings) {
-        loudnessProcessor.targetGain = if (prefs.loudnessNorm && !s.isLive && s.volumeGain > 0f) s.volumeGain else 1f
+        loudnessProcessor?.targetGain = if (prefs.loudnessNorm && !s.isLive && s.volumeGain > 0f) s.volumeGain else 1f
     }
 
     private fun build(): ExoPlayer {
