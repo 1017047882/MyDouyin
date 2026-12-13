@@ -17,6 +17,7 @@ import dev.margbug.mydouyin.tv.core.CoreEndpoint
 import dev.margbug.mydouyin.tv.core.CoreJson
 import dev.margbug.mydouyin.tv.core.Detail
 import dev.margbug.mydouyin.tv.core.Episode
+import dev.margbug.mydouyin.tv.core.FeedPage
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlayRequest
@@ -77,6 +78,14 @@ class EpisodeSelectionOrderAndFocusTest {
         server.dispatcher = object : Dispatcher() {
             override fun dispatch(request: RecordedRequest): MockResponse {
                 return when (request.requestUrl?.encodedPath) {
+                    "/api/v1/modes/bili/channels" -> MockResponse()
+                        .setBody("""{"channels":[{"id":"mine","title":"我的","kind":"mine"}]}""")
+                    "/api/v1/modes/bili/feed" -> {
+                        val url = request.requestUrl!!
+                        val collections = url.queryParameter("channel") == "mine" && url.queryParameter("filter") == "tab=collections"
+                        val page = if (collections) FeedPage(items = listOf(detailPayload.card!!)) else FeedPage()
+                        MockResponse().setBody(CoreJson.encodeToString(page))
+                    }
                     "/api/v1/modes/${detailPayload.card!!.source.id}/detail" -> MockResponse()
                         .setResponseCode(200)
                         .setBody(CoreJson.encodeToString(detailPayload))
@@ -222,6 +231,11 @@ class EpisodeSelectionOrderAndFocusTest {
     }
 
     @Test
+    fun biliMineOpensCollectionAndPlaysAllOnTv() {
+        checkCollection(Mode.BILI, "ugc_season:12", resume = false, tv = true)
+    }
+
+    @Test
     fun biliCollectionOffersResumeAndRestartOnPhone() {
         checkCollection(Mode.BILI, "ugc_season:12", resume = true, tv = false)
     }
@@ -239,7 +253,16 @@ class EpisodeSelectionOrderAndFocusTest {
             resumePositionSec = if (resume) 125 else 0,
         )
         composeRule.setContent { CompositionLocalProvider(LocalIsTv provides tv) { AppRoot(vm) } }
-        composeRule.runOnIdle { vm.openCard(card) }
+        if (source == Mode.BILI) {
+            composeRule.runOnIdle { vm.selectMode(Mode.BILI) }
+            val key = vm.feedKey(Mode.BILI, "mine")
+            waitForCondition { vm.feeds[key]?.load is Load.Ready }
+            composeRule.onNodeWithText("合集与订阅").assertIsDisplayed().performClick()
+            waitForCondition { vm.feeds[key]?.load is Load.Ready }
+            composeRule.onNodeWithText(card.title).assertIsDisplayed().performClick()
+        } else {
+            composeRule.runOnIdle { vm.openCard(card) }
+        }
         waitForCondition { vm.detail?.load is Load.Ready }
         pumpFrames()
         composeRule.onNodeWithText("选集 · 共 2 集").assertIsDisplayed()
