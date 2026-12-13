@@ -308,6 +308,57 @@ func TestDASHAccelHedgesStraggler(t *testing.T) {
 	}
 }
 
+func TestDASHAccelSplitAudioWhileVideoIsSlow(t *testing.T) {
+	t.Parallel()
+	video, vi, vx := buildBigDASHVideo(1, 3<<20)
+	_, audio, _, _, ai, ax := buildSynthDASHFiles()
+	var slow atomic.Bool
+	unblock := make(chan struct{})
+	v, requests := accelHost(t, video, func(w http.ResponseWriter, r *http.Request) bool {
+		if slow.Load() {
+			select {
+			case <-unblock:
+			case <-r.Context().Done():
+			}
+		}
+		return false
+	})
+	a, _ := accelHost(t, audio, nil)
+	accel := NewDASHAccel(DASHAccelConfig{})
+	defer accel.Close()
+	p, err := newDASHPlan(t.Context(), v.Client(), &DASHSource{
+		Video:          DASHTrack{URLs: []string{v.URL}, InitRange: vi, IndexRange: vx},
+		Audio:          &DASHTrack{URLs: []string{a.URL}, InitRange: ai, IndexRange: ax},
+		ForceMuxedFMP4: true,
+		Accel:          accel,
+	}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := len(requests.list())
+	slow.Store(true)
+	done := make(chan int, 1)
+	go func() {
+		w := httptest.NewRecorder()
+		p.serve(t.Context(), w, httptest.NewRequest("GET", "/vseg_0.m4s", nil), "vseg_0.m4s")
+		done <- w.Code
+	}()
+	defer func() {
+		close(unblock)
+		if code := <-done; code != http.StatusOK {
+			t.Errorf("video returned HTTP %d", code)
+		}
+	}()
+	waitFor(t, "parallel video requests", func() bool { return len(requests.list())-before >= accelDefaultConns-1 })
+	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	w := httptest.NewRecorder()
+	p.serve(ctx, w, httptest.NewRequest("GET", "/audio.ts", nil), "audio.ts")
+	if w.Code != http.StatusOK || w.Body.Len() == 0 {
+		t.Fatalf("audio blocked behind %d video requests: HTTP %d", len(requests.list())-before, w.Code)
+	}
+}
+
 // After the player reads a video subsegment, the next ones are fetched
 // before it asks; asking then costs no request upstream. A seek drops what
 // was fetched behind it, and a closed accelerator fetches nothing ahead.
