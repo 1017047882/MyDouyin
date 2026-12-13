@@ -705,7 +705,7 @@ func (h *hongguoMode) cards(ss []hg.Series) []MediaCard {
 	return out
 }
 
-// hgCoverFormat says whether a cover is HEIC, which the TV decodes itself.
+// hgCoverFormat describes the upstream cover before content negotiation.
 func hgCoverFormat(u string) string {
 	if strings.Contains(strings.ToLower(u), "heic") {
 		return "heic"
@@ -1541,7 +1541,7 @@ func (h *hongguoMode) Image(ctx context.Context, raw string) ([]byte, string, bo
 func hgImageType(data []byte) string {
 	if len(data) >= 12 && bytes.Equal(data[4:8], []byte("ftyp")) {
 		switch string(data[8:12]) {
-		case "heic", "heix", "hevc", "hevx", "mif1", "msf1":
+		case "heic", "heix", "hevc", "hevx", "heim", "heis", "mif1", "msf1":
 			return "image/heic"
 		case "avif", "avis":
 			return "image/avif"
