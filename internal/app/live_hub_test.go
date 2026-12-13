@@ -964,7 +964,7 @@ func TestMyLiveCodecRequest(t *testing.T) {
 			t.Fatalf("room %q HEVC=%v, want %v", req.RoomID, req.SupportsHEVC, want)
 		}
 	}
-	check(!media.PreferH264 && media.SupportsHEVCHardware())
+	check(liveSupportsHEVC())
 	a.ml.cells[0].forceFlvFallback = true
 	a.liveLoadCellStream(0, false)
 	env.settle()

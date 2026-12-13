@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1016,6 +1017,10 @@ func buildLiveStreamCandidates(plan livepkg.StreamPlan, minStage int, forceFlvFa
 	return out
 }
 
+func liveSupportsHEVC() bool {
+	return runtime.GOOS != "windows" && media.SupportsHEVCHardware()
+}
+
 func (a *app) openLiveStreamDefault(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error) {
 	var pl players
 	var err error
@@ -1105,7 +1110,7 @@ func (a *app) liveStartStream(cell *liveCell, cands []liveStreamCand) {
 		QualityID:    cell.qualityID,
 		LineID:       cell.lineID,
 		AutoHighest:  cell.qualityID == "" && l.autoHighest,
-		SupportsHEVC: !cell.forceFlvFallback && !media.PreferH264 && media.SupportsHEVCHardware(),
+		SupportsHEVC: !cell.forceFlvFallback && liveSupportsHEVC(),
 	}
 	forceFallback := cell.forceFlvFallback
 	hc := l.mediaClient
