@@ -159,8 +159,9 @@ type settings struct {
 
 	// KeyBindings are the shortcuts bound to other keys than their defaults,
 	// by keyAction id, as "speedUp": "Shift+Period"; "" for none.
-	KeyBindings map[string]string `json:"keyBindings,omitempty"`
-	HiddenDMs   hiddenDMs         `json:"hiddenDMs,omitempty"`
+	KeyBindings     map[string]string      `json:"keyBindings,omitempty"`
+	HiddenDMs       hiddenDMs              `json:"hiddenDMs,omitempty"`
+	DMNotifications dmNotificationSettings `json:"dmNotifications"`
 
 	// ModeSpeeds are each mode's speed by appMode.String, 1x left out (#217).
 	// nil, as written before, plays every mode at PlaybackSpeed.
@@ -325,6 +326,7 @@ func (s settings) equal(other settings) bool {
 		strings.TrimSpace(s.FQSidecarChapterPath) == strings.TrimSpace(other.FQSidecarChapterPath) &&
 		eqFQTTSSettings(s.FQTTS, other.FQTTS) &&
 		maps.Equal(s.KeyBindings, other.KeyBindings) &&
+		s.DMNotifications == other.DMNotifications &&
 		maps.EqualFunc(s.HiddenDMs, other.HiddenDMs, maps.Equal[map[string]int64, map[string]int64])
 }
 
@@ -679,6 +681,8 @@ func (a *app) loadSettings(file string) {
 	a.speedStep = s.SpeedStep
 	a.setKeyBindings(resolveKeys(s.KeyBindings))
 	a.hiddenDMs = s.HiddenDMs
+	a.dmPrefs = s.DMNotifications
+	a.dmPrefs.normalize()
 	a.subtitlesOff = s.Subtitles != nil && !*s.Subtitles
 	a.subTranslateOff = s.SubTranslate != nil && !*s.SubTranslate
 	a.subSize = s.SubtitleSize
@@ -761,6 +765,9 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.setUnknown(unknown)
 	a.settingsSave.setLoadBlocked(loadBlocked, file)
 	a.settingsFile, a.saved = file, a.current()
+	if a.win != nil {
+		a.syncDMWatch()
+	}
 	a.syncTray()
 }
 
@@ -917,6 +924,7 @@ func (a *app) current() settings {
 		Lang:                  uiLang(),
 		KeyBindings:           a.keyOverrides,
 		HiddenDMs:             a.hiddenDMs,
+		DMNotifications:       a.dmPrefs.withDefaults(),
 
 		BiliGridDensity:        normalizeBiliGridDensity(a.biliGridDensity),
 		BiliDynamicGridDensity: onOff(dynamicDensity == "medium", "", dynamicDensity),
@@ -1913,6 +1921,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeDouyin:
 		a.settingsModeCard(s, modeDouyin, "抖音（MyDouyin）", isCurrent, collapsible, func() {
 			a.douyinAccountRow(c, s.row)
+			a.dmNotificationRows(s)
 			s.row("抖音启动页", "进入抖音时优先打开的页面，下次启动生效", func() {
 				labels, cur := make([]string, len(launchPages)), ""
 				for i, l := range launchPages {
@@ -2748,6 +2757,75 @@ func (a *app) settingsAboutBody(s *settingsUI) {
 	})
 	s.group("关于与更新", func() {
 		a.updateRows(c, s.row)
+	})
+}
+
+type dmNotificationSettings struct {
+	Enabled bool   `json:"enabled"`
+	Quiet   bool   `json:"quiet"`
+	Start   string `json:"start"`
+	End     string `json:"end"`
+}
+
+func (p dmNotificationSettings) withDefaults() dmNotificationSettings {
+	if p.Start == "" {
+		p.Start = "23:00"
+	}
+	if p.End == "" {
+		p.End = "08:00"
+	}
+	return p
+}
+
+func (p *dmNotificationSettings) normalize() {
+	if _, err := time.Parse("15:04", p.Start); err != nil || len(p.Start) != 5 {
+		p.Start = ""
+	}
+	if _, err := time.Parse("15:04", p.End); err != nil || len(p.End) != 5 {
+		p.End = ""
+	}
+	*p = p.withDefaults()
+}
+
+func (p dmNotificationSettings) quietAt(now time.Time) bool {
+	if !p.Quiet || p.Start == p.End {
+		return false
+	}
+	t := now.Format("15:04")
+	if p.Start < p.End {
+		return p.Start <= t && t < p.End
+	}
+	return t >= p.Start || t < p.End
+}
+
+func (a *app) dmNotificationRows(s *settingsUI) {
+	c, p := s.c, &a.dmPrefs
+	s.row("抖音私信桌面通知", "未在前台查看该会话时，显示新消息预览和托盘未读提示", func() {
+		if ui.Switch(c.Key("dmNotifications"), &p.Enabled).Label(tl("抖音私信桌面通知开关")).Changed() {
+			a.syncDMWatch()
+		}
+	})
+	if !p.Enabled {
+		return
+	}
+	s.row("私信免打扰时段", "仅保留托盘未读提示，不弹出桌面通知", func() {
+		ui.Switch(c.Key("dmQuiet"), &p.Quiet).Label(tl("私信免打扰开关"))
+	})
+	if !p.Quiet {
+		return
+	}
+	s.row("免打扰时间", "按本地时间，可跨午夜。起止时间相同时不静音", func() {
+		input := func(key, label string, value *string) {
+			t, _ := time.Parse("15:04", *value)
+			if ui.TimeInput(c.Key(key), &t).Label(tl(label)).Changed() {
+				*value = t.Format("15:04")
+			}
+		}
+		ui.Row(c).AlignItems(ui.Center).Gap(6).Children(func() {
+			input("dmQuietStart", "免打扰开始时间", &p.Start)
+			ui.Text(c, "–").TextColor(pal.muted)
+			input("dmQuietEnd", "免打扰结束时间", &p.End)
+		})
 	})
 }
 

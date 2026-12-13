@@ -1,9 +1,16 @@
 package app
 
 import (
+	"bytes"
 	_ "embed"
+	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
 	"log"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -13,6 +20,32 @@ import (
 //
 //go:embed tray.png
 var trayPNG []byte
+
+var unreadTrayPNG = sync.OnceValue(func() []byte {
+	src, err := png.Decode(bytes.NewReader(trayPNG))
+	if err != nil {
+		return trayPNG
+	}
+	icon := image.NewRGBA(src.Bounds())
+	draw.Draw(icon, icon.Bounds(), src, image.Point{}, draw.Src)
+	// White keyline keeps the red dot distinct over both halves of the logo.
+	for y := 0; y < 15; y++ {
+		for x := 17; x < 32; x++ {
+			r2 := (x-24)*(x-24) + (y-7)*(y-7)
+			switch {
+			case r2 <= 30:
+				icon.SetRGBA(x, y, color.RGBA{243, 42, 69, 255})
+			case r2 <= 49:
+				icon.Set(x, y, color.White)
+			}
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, icon); err != nil {
+		return trayPNG
+	}
+	return buf.Bytes()
+})
 
 // keepInTray decides what closing the main window does: with 关闭窗口时缩到
 // 托盘 on it keeps the app (true), the video paused unless 缩到托盘时继续播放
@@ -472,6 +505,8 @@ type trayHandle interface {
 	OnClick(fn func()) func()
 	OnRightClick(fn func()) func()
 	SetMenu(m *mygo.Menu)
+	SetIcon([]byte, bool) error
+	SetToolTip(string)
 	SetVisible(bool)
 	PopUpMenu()
 	Destroy()
@@ -493,17 +528,18 @@ func defaultNewTray() (trayHandle, error) {
 	return tr, err
 }
 
-// syncTray reconciles the system tray icon with alwaysShowTray, inTray, and
-// quitting: the icon stays visible while hidden in tray or while 托盘图标常驻
-// is enabled, and is removed otherwise or once a quit is under way (#503).
+// Unread DMs keep the tray visible until read, even when the user hasn't
+// enabled a permanent tray icon or hidden the main window (#503, #691).
 func (a *app) syncTray() {
 	switch {
 	case a.quitting:
 		a.destroyTray()
-	case a.alwaysShowTray || a.inTray:
+	case a.alwaysShowTray || a.inTray || a.dmUnread() > 0:
 		a.makeTray()
+		a.refreshTrayMenu()
 	default:
 		if tr, ok := a.tray.(*indicatorTray); ok {
+			a.refreshTrayMenu()
 			if !tr.hidden {
 				tr.hidden = true
 				tr.SetVisible(false)
@@ -525,6 +561,7 @@ func (a *app) destroyTray() {
 	}
 	tray := a.tray
 	a.tray = nil
+	a.trayDMCount = 0
 	tray.Destroy()
 }
 
@@ -663,10 +700,11 @@ type trayMenuState struct {
 	canPlay, playing        bool
 	xm, prev, next          bool
 	title, subtitle         string
+	unread                  int
 }
 
 func (a *app) trayState() trayMenuState {
-	s := trayMenuState{english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying()}
+	s := trayMenuState{unread: a.dmUnread(), english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying()}
 	if s.xm {
 		pl := &a.xm.player
 		s.title = xmFirstNonEmpty(pl.track.Title, pl.album.Title, tl("喜马拉雅"))
@@ -681,8 +719,36 @@ func (a *app) trayState() trayMenuState {
 	return s
 }
 
+func (a *app) dmUnread() int {
+	if a.dmWatch == nil {
+		return 0
+	}
+	return a.dmWatch.total
+}
+
 func (a *app) refreshTrayMenu() {
-	if tr, ok := a.tray.(*indicatorTray); ok && !tr.hidden && !a.quitting {
+	if a.tray == nil || a.quitting {
+		return
+	}
+	n, english := a.dmUnread(), uiEnglish.Load()
+	if n != a.trayDMCount || n > 0 && english != a.trayDMEnglish {
+		if (n > 0) != (a.trayDMCount > 0) {
+			icon := trayPNG
+			if n > 0 {
+				icon = unreadTrayPNG()
+			}
+			if err := a.tray.SetIcon(icon, false); err != nil {
+				log.Printf("douyin: tray icon: %v", err)
+			}
+		}
+		tip := "MyDouyin"
+		if n > 0 {
+			tip += " (" + fmt.Sprintf(tl("%d 条未读私信"), n) + ")"
+		}
+		a.tray.SetToolTip(tip)
+		a.trayDMCount, a.trayDMEnglish = n, english
+	}
+	if tr, ok := a.tray.(*indicatorTray); ok && !tr.hidden {
 		tr.refresh()
 	}
 }
@@ -693,6 +759,13 @@ func (a *app) trayMenuItems() []*mygo.MenuItem {
 
 func (s trayMenuState) items(a *app) []*mygo.MenuItem {
 	var items []*mygo.MenuItem
+	if s.unread > 0 {
+		id := dmNoticePrefix + a.dmWatch.account + ":"
+		items = append(items, &mygo.MenuItem{
+			Label: rawStr(fmt.Sprintf(tl("%d 条未读私信"), s.unread)),
+			Click: func(*mygo.MenuItem, *mygo.Window) { a.openDMNotice(id) },
+		}, mygo.Separator())
+	}
 	if s.xm {
 		items = append(items, &mygo.MenuItem{
 			Label:    rawStr(s.title),

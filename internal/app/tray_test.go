@@ -12,6 +12,8 @@ type fakeTray struct {
 	onClick      func()
 	onRightClick func()
 	menu         *mygo.Menu
+	icon         []byte
+	tip          string
 	popUps       int
 	hidden       bool
 	destroyed    bool
@@ -27,10 +29,12 @@ func (f *fakeTray) OnRightClick(fn func()) func() {
 	return func() { f.onRightClick = nil }
 }
 
-func (f *fakeTray) SetMenu(m *mygo.Menu) { f.menu = m }
-func (f *fakeTray) SetVisible(on bool)   { f.hidden = !on }
-func (f *fakeTray) PopUpMenu()           { f.popUps++ }
-func (f *fakeTray) Destroy()             { f.destroyed = true }
+func (f *fakeTray) SetIcon(icon []byte, _ bool) error { f.icon = icon; return nil }
+func (f *fakeTray) SetToolTip(tip string)             { f.tip = tip }
+func (f *fakeTray) SetMenu(m *mygo.Menu)              { f.menu = m }
+func (f *fakeTray) SetVisible(on bool)                { f.hidden = !on }
+func (f *fakeTray) PopUpMenu()                        { f.popUps++ }
+func (f *fakeTray) Destroy()                          { f.destroyed = true }
 
 func fakeTrayFactory() (func() (trayHandle, error), *[]*fakeTray) {
 	var created []*fakeTray

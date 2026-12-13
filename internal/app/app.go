@@ -432,6 +432,13 @@ type app struct {
 	dms             *dms   // the direct messages open beside the page, or nil
 	hiddenDMs       hiddenDMs
 	fetchDMs        func() ([]dy.Chat, error)
+	dmFetching      bool
+	dmPrefs         dmNotificationSettings
+	dmWatch         *dmWatch
+	dmLaunch        string
+	dmNotify        func(mygo.NotificationOptions)
+	trayDMCount     int
+	trayDMEnglish   bool
 
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
@@ -848,6 +855,7 @@ type dms struct {
 	chats     []dy.Chat // unfiltered, so hiding a row never shifts open
 	sync      syncGate
 	account   string
+	jump      string // notification target, resolved by ID when the inbox arrives
 	open      int
 	loading   bool
 	msg       string
@@ -883,6 +891,7 @@ func (a *app) saveDMDraft(d *dms) {
 }
 
 func (a *app) closeChat(d *dms) {
+	a.readDMs("")
 	a.saveDMDraft(d)
 	d.open, d.draft, d.sendError = -1, "", ""
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
@@ -891,6 +900,8 @@ func (a *app) closeChat(d *dms) {
 // openChat shows chat i of the inbox and reads the works it shares, the
 // latest first, as the latest are what shows.
 func (a *app) openChat(d *dms, i int) {
+	d.jump = ""
+	a.readDMs(d.chats[i].ID)
 	a.saveDMDraft(d)
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
 	d.open = i
@@ -1049,11 +1060,9 @@ func (a *app) playShare(d *dms, s dy.Share) {
 }
 
 // openDMs shows the direct messages, in the place of the comments and the
-// notifications; reading them marks nothing read.
+// notifications. Reading clears local badges only, never server read receipts.
 func (a *app) openDMs() {
-	a.sheet, a.notes = nil, nil
-	a.dms = &dms{open: -1, loading: true, account: a.me.ID}
-	a.refreshDMs(a.dms)
+	a.openDMTarget("")
 }
 
 // openNotes shows the notifications, in the place of the comments.
@@ -5756,6 +5765,7 @@ func (a *app) shutdownBeforeDestroy() {
 		return
 	}
 	a.quitting = true
+	a.stopDMWatch()
 	a.web.closed, a.ttWeb.closed, a.ytWeb.closed, a.guestSigner.closed = true, true, true, true
 	// Persist pending changes before any slow player or WebView teardown (#504).
 	if err := a.flushSettings(); err != nil {
@@ -5911,15 +5921,14 @@ func Run() error {
 		mygo.App.SetActivationPolicy(mygo.ActivationPolicyProhibited)
 	}
 	a.installZoomMenu()
-	// A click on a notification of a reserved series coming out opens it; one
-	// that launched the app comes before the window, which opens it then.
+	// A notification that launched the app may arrive before its window.
 	var launchNotice string
 	mygo.App.OnNotificationClick(func(id string) {
 		if a.win == nil {
 			launchNotice = id
 			return
 		}
-		if a.hgOpenReleaseNotice(id) {
+		if a.openDMNotice(id) || a.hgOpenReleaseNotice(id) {
 			mygo.App.Focus()
 			a.win.Invalidate()
 		}
@@ -6028,8 +6037,11 @@ func Run() error {
 				a.startDouyinServices()
 			}
 		}
+		a.syncDMWatch()
 		if launchNotice != "" {
-			a.hgOpenReleaseNotice(launchNotice)
+			if !a.openDMNotice(launchNotice) {
+				a.hgOpenReleaseNotice(launchNotice)
+			}
 		}
 		a.resumeLaunch(os.Args[1:])
 		a.applyLaunchCLI(os.Args[1:])

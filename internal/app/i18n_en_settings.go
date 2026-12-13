@@ -2,6 +2,24 @@ package app
 
 // enTextSettings: Settings, shortcuts, backup, update, companion, netproxy, and system diagnostics.
 var enTextSettings = map[string]string{
+	// Douyin direct messages
+	"抖音私信桌面通知": "Douyin message notifications",
+	"未在前台查看该会话时，显示新消息预览和托盘未读提示": "Show message previews and a tray badge unless you're reading the conversation",
+	"抖音私信桌面通知开关":                "Toggle Douyin message notifications",
+	"私信免打扰时段":                   "Quiet hours for messages",
+	"仅保留托盘未读提示，不弹出桌面通知":         "Keep the tray badge without showing desktop notifications",
+	"私信免打扰开关":                   "Toggle quiet hours for messages",
+	"免打扰时间":                     "Quiet hours",
+	"按本地时间，可跨午夜。起止时间相同时不静音":     "Local time, including overnight. Matching times disable quiet hours",
+	"免打扰开始时间":                   "Start of quiet hours",
+	"免打扰结束时间":                   "End of quiet hours",
+	"抖音私信":                      "Douyin messages",
+	"[表情]":                      "[Sticker]",
+	"[分享]":                      "[Share]",
+	"%d 个会话 · %d 条新私信":          "%d chats · %d new messages",
+	"%s · %d 条新私信":              "%s · %d new messages",
+	"%d 条未读私信":                  "%d unread messages",
+
 	// companion.go
 	"客厅伴侣服务没能启动：%s":    "Living-room companion couldn't start: %s",
 	"未知操作 %q":          "Unknown action %q",
