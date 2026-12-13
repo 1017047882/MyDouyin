@@ -117,6 +117,10 @@ func TestLivePlayURLSilentDowngradeRetryAndCDNScoring(t *testing.T) {
 				t.Errorf("unexpected getRoomPlayInfo params: %v", q)
 			}
 
+			if q.Get("room_id") == "685" && qn == "30000" {
+				_, _ = w.Write([]byte(`{"code":0,"data":{"live_status":1,"playurl_info":{"playurl":{"stream":[]}}}}`))
+				return
+			}
 			// Simulate Bilibili's silent fallback bug on unsupported high tiers:
 			// qn=30000 and qn=20000 silently drop to 150; logged-out qn=400 drops to 150 while qn=250 grants 250;
 			// logged-in qn=10000 grants 10000.
@@ -216,6 +220,22 @@ func TestLivePlayURLSilentDowngradeRetryAndCDNScoring(t *testing.T) {
 	wantAuthQNs := []string{"30000", "20000", "10000"}
 	if strings.Join(authQNs, ",") != strings.Join(wantAuthQNs, ",") {
 		t.Fatalf("authed retry QN sequence = %v, want %v", authQNs, wantAuthQNs)
+	}
+
+	mu.Lock()
+	requestedQN = nil
+	mu.Unlock()
+	if _, err := c.LivePlayURL(ctx, 685, 30000); err == nil {
+		t.Fatal("empty manual tier must not silently change quality")
+	}
+	recovered, err := c.LivePlayURL(ctx, 685, 0)
+	if err != nil || recovered.Quality != 10000 || len(recovered.URLs) == 0 {
+		t.Fatalf("empty auto tier: quality=%d, err=%v", recovered.Quality, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if got := strings.Join(requestedQN, ","); got != "30000,30000,10000" {
+		t.Fatalf("manual then automatic QNs = %s", got)
 	}
 }
 

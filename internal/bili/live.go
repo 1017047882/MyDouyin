@@ -476,6 +476,8 @@ type parsedBiliLivePlay struct {
 	urls       []string
 }
 
+var errNoCompatibleLiveStream = errors.New("未获取到兼容的直播流")
+
 func parseBiliLivePlay(roomID int64, goos string, payload biliPlayInfoPayload, requested int) (parsedBiliLivePlay, error) {
 	rid := payload.RoomID
 	if rid == 0 {
@@ -546,7 +548,7 @@ func parseBiliLivePlay(roomID int64, goos string, payload biliPlayInfoPayload, r
 		}
 	}
 	if len(candidates) == 0 {
-		return res, errors.New("未获取到兼容的直播流")
+		return res, errNoCompatibleLiveStream
 	}
 	// A manual quality is a ceiling. If the server only offers higher
 	// streams, prefer the lowest of those instead of jumping to the top.
@@ -635,13 +637,26 @@ func (c *Client) LivePlayURL(ctx context.Context, roomID int64, qn int) (LivePla
 		return LivePlayback{}, err
 	}
 	parsed, err := parseBiliLivePlay(roomID, runtime.GOOS, payload, qn)
+	// An empty highest tier has no accept_qn to guide upgrades. Try one
+	// standard tier, keeping manual selection and offline rooms untouched.
+	emptyTier := autoHighest && errors.Is(err, errNoCompatibleLiveStream)
+	if emptyTier {
+		fallbackQN := 400
+		if c.hasSessdata() {
+			fallbackQN = 10000
+		}
+		payload, err = fetchPlayInfo(fallbackQN)
+		if err == nil {
+			parsed, err = parseBiliLivePlay(roomID, runtime.GOOS, payload, qn)
+		}
+	}
 	if err != nil {
 		return LivePlayback{RoomID: parsed.roomID, LiveStatus: parsed.liveStatus}, err
 	}
 
 	// Silent-downgrade retry guard: requesting qn=30000 on a room whose accept_qn
 	// only reaches 10000/20000 (or <=400 when logged out) can silently drop to 150/250.
-	if autoHighest && len(parsed.acceptQN) > 0 {
+	if autoHighest && !emptyTier && len(parsed.acceptQN) > 0 {
 		hasSess := c.hasSessdata()
 		var candidates []int
 		for _, aq := range parsed.acceptQN {
