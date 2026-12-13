@@ -1648,8 +1648,7 @@ func (a *app) biliTick(bp *biliPlayer, at, dur time.Duration) {
 	a.biliReportProgress(bp, at, false)
 }
 
-// biliFinish ends the part at dur: the next part, episode or 合集 video
-// plays, or the last pauses.
+// biliFinish records completion before deciding whether to advance.
 func (a *app) biliFinish(bp *biliPlayer, at, dur time.Duration) {
 	b := a.bili
 	bp.finished = true
@@ -1663,7 +1662,10 @@ func (a *app) biliFinish(bp *biliPlayer, at, dur time.Duration) {
 	bp.lastAt = donePos
 	bp.resume = donePos
 	a.biliReportProgress(bp, donePos, true)
-	if bp.pgc != nil && bp.pgcEpIdx+1 < len(bp.pgc.Episodes) {
+	if !a.autoNext {
+		bp.paused = true
+		bp.pauseMedia()
+	} else if bp.pgc != nil && bp.pgcEpIdx+1 < len(bp.pgc.Episodes) {
 		nextIdx := bp.pgcEpIdx + 1
 		a.post(func() {
 			if a.bili == b && b.ownsPlayer(bp) && bp.pgcEpIdx+1 == nextIdx {
