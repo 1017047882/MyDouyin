@@ -735,16 +735,21 @@ func (c *Client) ShareTo(v Video, to Sharee, dry bool) error {
 		return err
 	}
 	var r struct {
-		OK, Dry bool
+		Dry     bool
 		Reply   string
+		Receipt *imSendReply
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
 		return err
 	}
 	switch {
-	case r.OK && dry && !r.Dry:
+	case r.Receipt != nil && dry:
 		return errors.New("演练没拦住发送")
-	case !r.OK:
+	case r.Receipt != nil:
+		if err := r.Receipt.outcome(); err != nil {
+			return err
+		}
+	case !dry || !r.Dry:
 		return fmt.Errorf("没分享出去：%.200s", r.Reply)
 	}
 	c.syncCookies()
@@ -754,24 +759,18 @@ func (c *Client) ShareTo(v Video, to Sharee, dry bool) error {
 // shareJS, in the video's page, opens its share panel as hovering the share
 // button does, finds the friend's row, scrolling the list on for rows it has
 // not drawn yet, clicks its 分享 and reads what the message's sending (imapi
-// /v1/message/send, protobuf) answered: status is field 3, its message
-// field 4. Names compare without spaces and with full-width bars as plain
+// /v1/message/send) answered for the same decoder as chat replies.
+// Names compare without spaces and with full-width bars as plain
 // ones: the page shows "斑斓Lab｜AIGC" for the API's "斑斓Lab | AIGC". A row
 // whose name the page keeps from before a rename ("李守洲（11.27广州线下" for
 // "李守洲（1.15杭州线下") is found by its avatar's file instead. The panel's
 // search is no way to a row: it finds no one, not even the first listed (#53).
 const shareJS = `
 const sleep = (ms) => new Promise(r => setTimeout(r, ms));
-const decode = (b) => {
-  let i = 0, st = -1, msg = "";
-  const varint = () => { let x = 0, s = 0, c; do { c = b[i++]; x += (c & 0x7f) * 2 ** s; s += 7; } while (c & 0x80); return x; };
-  while (i < b.length) {
-    const k = varint(), f = Math.floor(k / 8), t = k & 7;
-    if (t == 0) { const v = varint(); if (f == 3) st = v; }
-    else if (t == 2) { const n = varint(); if (f == 4) msg = new TextDecoder().decode(b.slice(i, i + n)); i += n; }
-    else if (t == 1) i += 8; else if (t == 5) i += 4; else break;
-  }
-  return { ok: st === 0, reply: st === 0 ? "OK" : "status " + st + " " + msg };
+const receipt = (http, buffer) => {
+  let binary = "";
+  for (const byte of new Uint8Array(buffer)) binary += String.fromCharCode(byte);
+  return {receipt: {http, body: btoa(binary)}};
 };
 const norm = (s) => s.replace(/\s+/g, "").replace(/｜/g, "|");
 const leaves = (root, text) => [...root.querySelectorAll("*")].filter(e => e.children.length === 0 && norm(e.textContent) === norm(text) && e.getBoundingClientRect().width > 0);
@@ -808,7 +807,7 @@ if (!window.__mdHooked) {
   window.fetch = function (input, init) {
     if (!isSend(typeof input === "string" ? input : input && input.url)) return of.apply(this, arguments);
     if (window.__mdDry) { window.__mdShare = { ok: true, dry: true, reply: "演练：发送已拦下" }; return Promise.reject(new TypeError("blocked")); }
-    return of.apply(this, arguments).then(r => { r.clone().arrayBuffer().then(b => { window.__mdShare = window.__mdDecode(new Uint8Array(b)); }); return r; });
+    return of.apply(this, arguments).then(r => { r.clone().arrayBuffer().then(b => { window.__mdShare = receipt(r.status, b); }); return r; });
   };
   const open = XMLHttpRequest.prototype.open, send = XMLHttpRequest.prototype.send;
   XMLHttpRequest.prototype.open = function (m, u) { this.__mdSend = isSend(u); return open.apply(this, arguments); };
@@ -817,12 +816,11 @@ if (!window.__mdHooked) {
     if (window.__mdDry) { window.__mdShare = { ok: true, dry: true, reply: "演练：发送已拦下" }; return; }
     this.addEventListener("loadend", () => {
       const r = this.response;
-      window.__mdShare = r instanceof ArrayBuffer ? window.__mdDecode(new Uint8Array(r)) : { ok: this.status === 200, reply: "HTTP " + this.status };
+      window.__mdShare = receipt(this.status, r instanceof ArrayBuffer ? r : new TextEncoder().encode(typeof r === "string" ? r : ""));
     });
     return send.apply(this, arguments);
   };
 }
-window.__mdDecode = decode;
 // Looked for at once and then every 100 ms: the page is often up already (#134).
 // On live.douyin.com, the share popover opens by hovering the circular icon in
 // RoomInfoBar's .__leftContainer beside [data-e2e="rooom-info-bar-anchor"] (#497).

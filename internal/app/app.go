@@ -965,10 +965,18 @@ func (a *app) sendDirectMessage(d *dms) {
 					})
 				case errors.Is(err, dy.ErrVerify):
 					showErr("需要完成验证，验证后请再点发送")
-					if !a.verifyFor(d, "/aweme/v1/web/im/spotlight/relation/?device_platform=webapp&aid=6383&channel=channel_pc_web&count=1&source=coldup", func() {
-						showErr("验证已完成，请再点发送")
-					}, nil) {
-						a.web.destroy()
+					passed := func() { showErr("验证已完成，请再点发送") }
+					var challenge *dy.IMVerifyError
+					if errors.As(err, &challenge) {
+						failed := func() { showErr("私信验证未完成，请在抖音 App 查看提示后再试") }
+						if a.loginOpen || !a.verifyPanel(d, passed, failed, func(ctx context.Context, _ int) bool {
+							result, err := a.web.Eval(ctx, challenge.Script())
+							return err == nil && string(result) == "true"
+						}) {
+							failed()
+						}
+					} else {
+						a.verifyFor(d, "/aweme/v1/web/im/spotlight/relation/?device_platform=webapp&aid=6383&channel=channel_pc_web&count=1&source=coldup", passed, nil)
 					}
 				default:
 					showErr(err.Error())
