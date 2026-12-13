@@ -4,9 +4,11 @@ import android.graphics.Bitmap
 import android.util.Base64
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotDisplayed
 import androidx.compose.ui.test.click
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
@@ -21,6 +23,7 @@ import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTouchInput
+import androidx.compose.ui.test.swipe
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.dp
 import dev.margbug.mydouyin.tv.core.Aspect
@@ -255,6 +258,21 @@ class CompactTouchLayoutAndGridTest {
         compose.runOnIdle { compose.activity.onBackPressedDispatcher.onBackPressed() }
         compose.onNodeWithContentDescription("收起导航").assertDoesNotExist()
         assertEquals(Page.SEARCH, vm.page)
+    }
+
+    @Test @Config(qualifiers = "w800dp-h320dp-land-xhdpi")
+    fun shortLandscapeRailScrollsToSettingsAndBackToModePicker() {
+        openBrowse()
+        val settings = compose.onNodeWithContentDescription("设置")
+        val mode = compose.onNodeWithContentDescription("MyBili · 切换模式")
+        val x = mode.fetchSemanticsNode().boundsInRoot.center.x
+        settings.assertIsNotDisplayed()
+        compose.onRoot().performTouchInput { swipe(Offset(x, height * .9f), Offset(x, height * .1f)) }
+        settings.assertIsDisplayed().performTouchInput { click() }
+        compose.runOnIdle { assertEquals(Page.SETTINGS, vm.page) }
+        compose.onRoot().performTouchInput { swipe(Offset(x, height * .1f), Offset(x, height * .9f)) }
+        mode.assertIsDisplayed().performTouchInput { click() }
+        compose.onNodeWithText("切换模式").assertIsDisplayed()
     }
 
     @Test @Config(qualifiers = "w800dp-h600dp-land-xhdpi")
