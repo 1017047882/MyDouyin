@@ -226,6 +226,7 @@ const val READER_TOUCH_FONT_MIN = 14
 const val READER_TOUCH_FONT_MAX = 36
 const val READER_TOUCH_FONT_DEFAULT = 18
 
+private const val PREF_HONGGUO_LIST = "hongguoList"
 internal const val PREF_THEME_MODE = "themeMode"
 internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
@@ -749,6 +750,14 @@ class AppViewModel internal constructor(
     // --- browsing ---
     private val modePreferences = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
     private var channelsJob: Job? = null
+
+    var hongguoList by mutableStateOf(modePreferences.getBoolean(PREF_HONGGUO_LIST, false))
+        private set
+
+    fun toggleHongguoLayout() {
+        hongguoList = !hongguoList
+        modePreferences.edit().putBoolean(PREF_HONGGUO_LIST, hongguoList).apply()
+    }
 
     var themeMode by mutableStateOf(loadThemeMode(modePreferences))
         private set
