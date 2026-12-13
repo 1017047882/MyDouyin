@@ -145,6 +145,11 @@ func (w *WarmVideo) OpenContext(ctx context.Context, _ bool) (*Live, error) {
 	if w == nil {
 		return nil, errors.New("media: nil warm video")
 	}
+	ctx, finish := playback.opening(ctx)
+	if finish == nil {
+		return nil, context.Canceled
+	}
+	defer finish()
 	select {
 	case <-w.done:
 	case <-ctx.Done():
@@ -168,7 +173,7 @@ func (w *WarmVideo) OpenContext(ctx context.Context, _ bool) (*Live, error) {
 	w.release = nil
 	w.mu.Unlock()
 
-	return openProxiedVideo(ctx, pu, rel, true, w.loudness)
+	return trackLive(openProxiedVideo(ctx, pu, rel, true, w.loudness))
 }
 
 // Live wraps a mygo/ui/video player (Media Foundation + D3D11 GPU textures)
@@ -181,7 +186,9 @@ func (w *WarmVideo) OpenContext(ctx context.Context, _ bool) (*Live, error) {
 type Live struct {
 	mu          sync.Mutex
 	vp          *ui.VideoPlayer
-	release     func()
+	cancelRoute func()
+	sourceVideo *VideoDecoder
+	group       *playbackGroup
 	vod         bool
 	paused      bool
 	closed      bool
@@ -229,7 +236,7 @@ type Live struct {
 func newLive(vp *ui.VideoPlayer, release func(), vod bool, opts StreamOptions) *Live {
 	l := &Live{
 		vp:          vp,
-		release:     release,
+		cancelRoute: release,
 		vod:         vod,
 		paused:      true,
 		speed:       1,
@@ -296,7 +303,12 @@ func OpenVideo(ctx context.Context, source string, headers map[string]string) (*
 }
 func OpenVideoWithOptions(ctx context.Context, source string, opts StreamOptions) (*Live, error) {
 	if opts.SourceReader {
-		return openSourceReaderStream(ctx, source, opts)
+		ctx, finish := playback.opening(ctx)
+		if finish == nil {
+			return nil, context.Canceled
+		}
+		defer finish()
+		return trackLive(openSourceReaderStream(ctx, source, opts))
 	}
 	return openStreamOptions(ctx, source, opts, true)
 }
@@ -305,6 +317,11 @@ func OpenNativeWithOptions(ctx context.Context, source string, opts StreamOption
 }
 
 func openStreamOptions(ctx context.Context, source string, opts StreamOptions, vod bool) (*Live, error) {
+	ctx, finish := playback.opening(ctx)
+	if finish == nil {
+		return nil, context.Canceled
+	}
+	defer finish()
 	if source == "" && opts.DASH == nil && opts.SABR == nil {
 		return nil, errors.New("media: empty stream address")
 	}
@@ -335,14 +352,14 @@ func openStreamOptions(ctx context.Context, source string, opts StreamOptions, v
 		}
 		l := newLive(vp, nil, vod, opts)
 		l.subtitleInput.url = norm
-		return l, nil
+		return trackLive(l, nil)
 	}
 	opts.mfRawMP2 = !vod
 	proxyURL, rel, err := localProxy.registerOptions(ctx, norm, opts, vod)
 	if err != nil {
 		return nil, err
 	}
-	return openProxiedVideo(ctx, proxyURL, rel, vod, opts)
+	return trackLive(openProxiedVideo(ctx, proxyURL, rel, vod, opts))
 }
 
 // BytesProgress returns total upstream bytes received on this stream's
@@ -891,19 +908,26 @@ func (l *Live) Snapshot() (*image.RGBA, error) {
 	return nil, errors.New("media: Windows video renders directly in the window")
 }
 
-var mtaAnchorOnce sync.Once
-
 // ensureMTAAnchor keeps at least one OS thread initialized in the process COM
 // MTA so Media Foundation engines created on short-lived MTA workers never lose
 // their apartment when a worker exits.
 func ensureMTAAnchor() {
-	mtaAnchorOnce.Do(func() {
-		ready := make(chan struct{})
+	g := playback
+	g.mtaOnce.Do(func() {
+		ready, stop, done := make(chan struct{}), make(chan struct{}), make(chan struct{})
+		g.stopMTA = func() {
+			close(stop)
+			<-done
+		}
 		go func() {
+			defer close(done)
 			runtime.LockOSThread()
-			procCoInitializeEx.Call(0, 0) // COINIT_MULTITHREADED
+			defer runtime.UnlockOSThread()
+			if hr, _, _ := procCoInitializeEx.Call(0, 0); hr == 0 || hr == 1 {
+				defer procCoUninitialize.Call()
+			}
 			close(ready)
-			select {}
+			<-stop
 		}()
 		<-ready
 	})
@@ -970,8 +994,8 @@ func (l *Live) Close() error {
 	noteLiveClose()
 	l.syncMeterLocked()
 	// Detach under mu so concurrent setup/control calls immediately become no-ops.
-	vp, split, rel := l.vp, l.split, l.release
-	l.vp, l.split, l.release, l.route, l.diagRoute = nil, nil, nil, nil, nil
+	vp, split, cancelRoute := l.vp, l.split, l.cancelRoute
+	l.vp, l.split, l.cancelRoute, l.route, l.diagRoute = nil, nil, nil, nil, nil
 	// The engine shuts down on the thread of the last call on it: this one,
 	// the UI thread for a player it showed, unless a call is still under way
 	// (unlockPinned). mygo's VideoPlayer has no lock, and the frame after this
@@ -981,8 +1005,16 @@ func (l *Live) Close() error {
 		if split != nil {
 			split.close()
 		}
+		// mygo closes a busy decoder asynchronously after its last frame.
+		if v := l.sourceVideo; v != nil && v.mu.TryLock() {
+			v.closeLocked()
+			v.mu.Unlock()
+		}
 		if vp != nil {
 			vp.Close()
+		}
+		if l.group != nil {
+			l.group.done(l)
 		}
 	})
 	l.pins++
@@ -990,8 +1022,8 @@ func (l *Live) Close() error {
 	defer l.unpin()
 	// Cancel the loopback proxy route first so a read the engine is blocked
 	// on fails at once.
-	if rel != nil {
-		rel()
+	if cancelRoute != nil {
+		cancelRoute()
 	}
 	return nil
 }
@@ -1141,7 +1173,12 @@ func createSourceReader(path string, enableVideoProc bool) (uintptr, error) {
 	if err := ensureMF(); err != nil {
 		return 0, err
 	}
-	procCoInitializeEx.Call(0, 0) // COINIT_MULTITHREADED (S_FALSE / RPC_E_CHANGED_MODE are fine)
+	ensureMTAAnchor()
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if hr, _, _ := procCoInitializeEx.Call(0, 0); hr == 0 || hr == 1 {
+		defer procCoUninitialize.Call()
+	}
 	return createSourceReaderOnThread(path, enableVideoProc)
 }
 
@@ -1243,15 +1280,16 @@ func presentationDuration(reader uintptr) time.Duration {
 func (f *File) Close() {}
 
 type VideoDecoder struct {
-	mu     sync.Mutex
-	f      *File
-	reader uintptr
-	w, h   int // the size of the pictures the reader puts out now
-	rows   int // the rows of each in its buffer, the decoder's padding with them
-	stride int32
-	at     time.Duration
-	queued ui.VideoFrame
-	closed bool
+	mu      sync.Mutex
+	f       *File
+	reader  uintptr
+	w, h    int // the size of the pictures the reader puts out now
+	rows    int // the rows of each in its buffer, the decoder's padding with them
+	stride  int32
+	at      time.Duration
+	queued  ui.VideoFrame
+	closed  bool
+	onClose func()
 }
 
 func (f *File) Video() (*VideoDecoder, error) {
@@ -1494,9 +1532,19 @@ func (v *VideoDecoder) readFrameLocked(target time.Duration) (ui.VideoFrame, tim
 func (v *VideoDecoder) Close() error {
 	v.mu.Lock()
 	defer v.mu.Unlock()
+	v.closeLocked()
+	return nil
+}
+
+func (v *VideoDecoder) closeLocked() {
+	if v.closed {
+		return
+	}
 	v.closed = true
 	mfRelease(&v.reader)
-	return nil
+	if v.onClose != nil {
+		v.onClose()
+	}
 }
 
 type AudioDecoder struct {

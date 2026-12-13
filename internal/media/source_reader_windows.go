@@ -11,9 +11,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/egoist/mygo/audio"
 	"github.com/egoist/mygo/ui"
 )
 
@@ -132,6 +132,35 @@ func writeSourceReaderDASH(ctx context.Context, dst io.Writer, p *dashPlan) erro
 	return nil
 }
 
+// Subtitle readers receive only the path, and may outlive the player.
+var sourceFiles = struct {
+	sync.Mutex
+	refs map[string]int
+}{refs: make(map[string]int)}
+
+func retainSubtitleSource(path string) bool {
+	sourceFiles.Lock()
+	defer sourceFiles.Unlock()
+	if sourceFiles.refs[path] == 0 {
+		return false
+	}
+	sourceFiles.refs[path]++
+	return true
+}
+
+func releaseSourceFile(path string) {
+	sourceFiles.Lock()
+	defer sourceFiles.Unlock()
+	sourceFiles.refs[path]--
+	if sourceFiles.refs[path] != 0 {
+		return
+	}
+	delete(sourceFiles.refs, path)
+	if err := os.Remove(path); err != nil {
+		VideoDiagf("remove Source Reader file: %v", err)
+	}
+}
+
 func openSourceReaderFile(path string, opts StreamOptions) (*Live, error) {
 	start := time.Now()
 	f, err := Open(path)
@@ -171,18 +200,24 @@ func openSourceReaderFile(path string, opts StreamOptions) (*Live, error) {
 	log.Printf("Source Reader: first picture %dx%d after %v", w, h, time.Since(start).Round(time.Millisecond))
 	vp.Pause()
 	vp.SetMuted(true)
-	live := newLive(vp, func() {
-		dec.Close()
-		if sound != nil {
-			sound.Close()
-		}
-		if err := os.Remove(path); err != nil {
-			VideoDiagf("remove Source Reader file: %v", err)
-		}
-	}, true, opts)
+	sourceFiles.Lock()
+	sourceFiles.refs[path] = 1
+	if sound != nil {
+		sourceFiles.refs[path]++
+	}
+	sourceFiles.Unlock()
+	group := playback
+	group.jobs.Add(1)
+	dec.onClose = func() {
+		releaseSourceFile(path)
+		group.jobs.Done()
+	}
+	live := newLive(vp, nil, true, opts)
+	live.sourceVideo = dec
 	live.subtitleInput.url = path
 	if sound != nil {
-		live.split = &splitAudio{mp4: sound, p: audio.NewPlayer(sound)}
+		sound.onClose = func() { releaseSourceFile(path) }
+		live.split = &splitAudio{mp4: sound, p: newAudioPlayer(sound)}
 		live.split.p.SetPreservesPitch(true)
 		vp.SetVolume(live.volumeLocked()) // live is not shared yet
 	}
