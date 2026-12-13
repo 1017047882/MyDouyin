@@ -111,6 +111,17 @@ class NativeReverseBridge(
     private val scope: CoroutineScope,
 ) {
     private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+    @Volatile private var spider: LocalSpider? = null
+
+    @Synchronized fun setLocalT3(enabled: Boolean) {
+        if (enabled && spider == null) spider = LocalSpider(context.applicationContext)
+        if (!enabled) {
+            val old = spider
+            spider = null
+            old?.close()
+        }
+    }
+
     private var lastProxy: String? = null
     private var bridgeJob: Job? = null
     private val proxyCallback = object : ConnectivityManager.NetworkCallback() {
@@ -134,6 +145,7 @@ class NativeReverseBridge(
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             runCatching { connectivity?.unregisterNetworkCallback(proxyCallback) }
         }
+        setLocalT3(false)
         bridgeJob?.cancel()
         Handler(Looper.getMainLooper()).post {
             webView?.destroy()
@@ -155,7 +167,7 @@ class NativeReverseBridge(
             val socket = client.bridgeSocket(object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) { attempt = 0 }
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    scope.launch { webSocket.send(handle(text)) }
+                    scope.launch(Dispatchers.IO) { webSocket.send(handle(text)) }
                 }
                 override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                     webSocket.close(1000, null)
@@ -174,10 +186,15 @@ class NativeReverseBridge(
     }
 
     /** Answers one bridge frame; failures become the reply's `error`, never a dropped request. */
-    private suspend fun handle(frame: String): String {
+    internal suspend fun handle(frame: String): String {
         val request = runCatching { CoreJson.decodeFromString(BridgeRequest.serializer(), frame) }
             .getOrElse { return CoreJson.encodeToString(BridgeResponse.serializer(), BridgeResponse("", error = "bad request frame")) }
         val response = when (request.method) {
+            "/health", "/spider/call", "/spider/cancel", "/spider/reset" -> {
+                val runtime = spider
+                if (runtime == null) BridgeResponse(request.id, error = "local T3 disabled")
+                else BridgeResponse(request.id, runtime.handle(request.method, request.params))
+            }
             "webview.eval" -> runCatching {
                 val params = CoreJson.decodeFromJsonElement<WebEvalParams>(request.params)
                 val seeds = request.params["seedCookies"]?.let { CoreJson.decodeFromJsonElement<List<SeedCookie>>(it) }.orEmpty()

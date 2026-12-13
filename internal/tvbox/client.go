@@ -1103,6 +1103,7 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 	var wg sync.WaitGroup
 	var cbMu sync.Mutex
 	spiders := c.companionReady()
+	android := c.androidSpider()
 	for i, s := range sites {
 		if !s.CanSearch() || s.Type == SiteSpider && !spiders {
 			continue
@@ -1112,13 +1113,16 @@ func (c *Client) SearchSites(ctx context.Context, sites []Site, keyword string, 
 		go func(i int, s Site) {
 			defer wg.Done()
 			hit := SearchHit{SiteKey: s.Key, SiteName: s.Name}
-			if s.Type == SiteSpider {
+			if s.Type == SiteSpider && android == nil {
 				// Start the JVM outside the per-site budget; errors surface below.
 				_, _ = c.StartCompanion(ctx)
 			}
 			select {
 			case sem <- struct{}{}:
 				timeout := defaultSiteTimeout
+				if s.Type == SiteSpider && android != nil && !android.online() {
+					timeout = androidCallLimit
+				}
 				if s.Timeout > 0 {
 					timeout = time.Duration(s.Timeout) * time.Second
 				}

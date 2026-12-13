@@ -941,6 +941,7 @@ class AppViewModel internal constructor(
                     core = CoreUi.Ready
                     launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     settings = runCatching { c.settings() }.getOrDefault(TvSettings())
+                    bridge?.setLocalT3(settings.tvboxLocalT3)
                     loadModes()
                     val lastModeId = modePreferences.all["lastMode"] as? String
                     selectMode(startupMode(lastModeId, settings.defaultMode, modes, settings.hiddenModes.toSet()))
@@ -1167,6 +1168,10 @@ class AppViewModel internal constructor(
             }
             is CoreEvent.CompanionChanged -> {
                 companion = companion.copy(paired = event.paired, online = event.online, peerName = event.peerName)
+                if (settings.tvboxLocalT3) {
+                    invalidateMode(Mode.TVBOX)
+                    if (mode == Mode.TVBOX && channelId == "sources") refreshSources()
+                }
                 if (page == Page.COMPANION) viewModelScope.launch { refreshCompanion() }
             }
             is CoreEvent.AuthUpdated -> {
@@ -2915,6 +2920,11 @@ class AppViewModel internal constructor(
 
     private fun applySavedSettings(prev: TvSettings, saved: TvSettings) {
         settings = saved
+        if (prev.tvboxLocalT3 != saved.tvboxLocalT3) {
+            bridge?.setLocalT3(saved.tvboxLocalT3)
+            invalidateMode(Mode.TVBOX)
+            refreshSources()
+        }
         if (prev.hideDouyinPicks != saved.hideDouyinPicks) {
             if (saved.hideDouyinPicks) {
                 feeds.remove(feedKey(Mode.DOUYIN, "picks"))

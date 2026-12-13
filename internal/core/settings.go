@@ -36,6 +36,7 @@ type Settings struct {
 	Theme             string   `json:"theme"` // dark oled
 	ProxyURL          string   `json:"proxyUrl"`
 	TVBoxUseProxy     bool     `json:"tvboxUseProxy"`
+	TVBoxLocalT3      bool     `json:"tvboxLocalT3"`
 	SkipLive          bool     `json:"skipLive"`
 	HideDouyinPicks   bool     `json:"hideDouyinPicks,omitempty"`
 	AutoNext          bool     `json:"autoNext"`

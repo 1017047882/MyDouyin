@@ -315,7 +315,9 @@ type SearchSection struct {
 	Error     string      `json:"error"`
 	ErrorCode string      `json:"errorCode,omitempty"`
 	// NextCursor pages a single-mode search; "" when there is no more.
-	NextCursor string `json:"nextCursor,omitempty"`
+	NextCursor   string   `json:"nextCursor,omitempty"`
+	LocalType3   []string `json:"localType3,omitempty"`
+	SkippedType3 []string `json:"skippedType3,omitempty"`
 }
 
 type QRStart struct {

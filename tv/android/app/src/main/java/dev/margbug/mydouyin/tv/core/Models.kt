@@ -451,6 +451,8 @@ data class SearchSection(
     val error: String = "",
     val nextCursor: String = "",
     val errorCode: String = "",
+    val localType3: List<String> = emptyList(),
+    val skippedType3: List<String> = emptyList(),
 ) {
     /** Stable key within a SearchResponse when a mode returns multiple categorized sections. */
     val sectionKey: String get() = if (kind.isEmpty()) source.id else "${source.id}:$kind"
@@ -550,8 +552,8 @@ data class TvboxSources(
     val lives: List<SourceEntry> = emptyList(),
     val activeSubId: String = "",
     val tmdbKey: String = "",
-    /** Type-3 (JAR) sites skipped because no desktop engine is paired. */
     val skippedType3: List<String> = emptyList(),
+    val localType3: List<String> = emptyList(),
 )
 
 /** [id] is a playable MyTV id (`remote:<disk>` + path): play it as `PlayRequest(tvbox, id)`. */
@@ -658,6 +660,7 @@ data class TvSettings(
     val shortVideoScale: VideoScaleMode = VideoScaleMode.FIT_CENTER,
     val proxyUrl: String = "",
     val tvboxUseProxy: Boolean = false,
+    val tvboxLocalT3: Boolean = false,
     val skipLive: Boolean = false,
     val hideDouyinPicks: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,

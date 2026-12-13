@@ -116,6 +116,10 @@ class ContractJsonTest {
         assertEquals(Mode.BILI, search.sections.single().source)
         assertEquals("video", search.sections.single().kind)
         assertEquals("2", search.sections.single().nextCursor)
+        assertTrue(search.sections.single().localType3.isEmpty())
+        val tvboxSearch = fixture("tvboxSearch", SearchSection.serializer())
+        assertEquals(listOf("本机站"), tvboxSearch.localType3)
+        assertEquals(listOf("伴侣站"), tvboxSearch.skippedType3)
 
         val danmaku: DanmakuItem = fixture("danmakuPage", DanmakuPage.serializer()).items.single()
         assertEquals("前方高能", danmaku.text)
@@ -150,6 +154,8 @@ class ContractJsonTest {
         assertEquals("BV1xx411c7mD", history.items.single().id)
 
         val sources = fixture("tvboxSources", TvboxSources.serializer())
+        assertEquals(listOf("本机站"), sources.localType3)
+        assertTrue(CoreJson.decodeFromString(TvboxSources.serializer(), "{}").localType3.isEmpty())
         assertEquals("sub-1", sources.activeSubId)
         assertEquals("sub-1", sources.subscriptions.single().id)
 
@@ -289,6 +295,8 @@ class ContractJsonTest {
         assertEquals(VideoScaleMode.FIT_CENTER, s.shortVideoScale)
         assertEquals(Mode.TVBOX, s.defaultMode)
         assertFalse(s.tvboxUseProxy)
+        assertFalse(s.tvboxLocalT3)
+        assertFalse(CoreJson.decodeFromString(TvSettings.serializer(), "{}").tvboxLocalT3)
         assertTrue(s.hideDouyinPicks)
         assertEquals("1080P", s.preferredQuality)
         assertEquals("flac", s.biliAudioQuality)

@@ -313,6 +313,7 @@ func contractFixtures() map[string]any {
 		"historyResponse": map[string]any{
 			"items": []MediaCard{card},
 		},
+		"tvboxSearch": SearchSection{Source: ModeTVBox, Label: "影视", Items: []MediaCard{}, LocalType3: []string{"本机站"}, SkippedType3: []string{"伴侣站"}},
 		"tvboxSources": map[string]any{
 			"subscriptions": []tvboxSubView{{ID: "sub-1", Name: "主源", URL: "https://example.com/sub.json", Active: true}},
 			"disks":         []tvboxDiskView{},
@@ -321,6 +322,7 @@ func contractFixtures() map[string]any {
 			"tmdbKey":       "",
 			"sites":         []tvboxSiteView{},
 			"skippedType3":  []string{},
+			"localType3":    []string{"本机站"},
 			"engineUrl":     "",
 			"filterAds":     true,
 		},
