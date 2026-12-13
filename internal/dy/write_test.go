@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/url"
 	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -210,6 +211,50 @@ func TestSaveCookiesSkipsUnchangedWrite(t *testing.T) {
 	}
 	if info.ModTime().After(past.Add(time.Second)) {
 		t.Fatalf("unchanged cookies rewrote %s", file)
+	}
+}
+
+func TestFollowWaitsForPageSigning(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is needed to execute the WebView script")
+	}
+	w := &fakeWeb{replies: []string{reply(`{"status_code":0,"follow_status":1}`)}}
+	c := &Client{}
+	c.SetWeb(w)
+	if _, err := c.SetFollowed("123", "", true); err != nil {
+		t.Fatal(err)
+	}
+	// Android's onPageFinished can precede both script initialization and
+	// the ticket guard's transition from starting to ready.
+	script := `
+const document = {readyState: 'complete'}, window = {};
+let ready = false, calls = 0;
+setTimeout(() => {
+  window.bdms = {};
+  window.ucSecureConsumerSDK = {getStatus: () => ({state: ready ? 'ready' : 'starting'})};
+  setTimeout(() => { ready = true; }, 120);
+}, 10);
+const fetch = async () => {
+  calls++;
+  if (!ready) throw Error('POST before signing ready');
+  return {status: 200, text: async () => '{"status_code":0}', headers: {get: () => null}};
+};
+(async () => {` + w.scripts[0] + `})().then(r => {
+  if (calls !== 1 || r.code !== 0) throw Error('expected one signed POST');
+}).catch(e => { console.error(e.message); process.exitCode = 1; });`
+	if out, err := exec.CommandContext(t.Context(), node, "-e", script).CombinedOutput(); err != nil {
+		t.Fatalf("follow script: %v: %s", err, out)
+	}
+}
+
+func TestFollowEmptyForbidden(t *testing.T) {
+	w := &fakeWeb{replies: []string{`{"http":403,"text":""}`}}
+	c := &Client{}
+	c.SetWeb(w)
+	_, err := c.SetFollowed("123", "", true)
+	if err == nil || !strings.Contains(err.Error(), "403") || strings.HasSuffix(err.Error(), "：") {
+		t.Fatalf("empty refusal: %v", err)
 	}
 }
 
