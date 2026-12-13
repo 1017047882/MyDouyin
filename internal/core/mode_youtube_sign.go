@@ -58,7 +58,7 @@ func (s *ytSigner) prepare(ctx context.Context, ws *yt.WatchSession) (string, []
 	return "", nil, errNoYTSigner()
 }
 
-// mintPo mints a fresh poToken for videoID (SABR asks again as one expires).
+// mintPo renews the video's proof after SABR rejects it (status 3).
 func (s *ytSigner) mintPo(ctx context.Context, videoID string) ([]byte, error) {
 	if o := s.e.companion(); o != nil {
 		r, err := o.YTPrepare(ctx, YTPrepare{VideoID: videoID})
@@ -164,6 +164,9 @@ func (w *ytLocalSigner) mintPo(ctx context.Context, videoID string) ([]byte, err
 	defer cancel()
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	// The server rejected this minter's proof before its advertised expiry.
+	// Re-attest with the cached page challenge before minting again.
+	w.minterExp = time.Time{}
 	return w.mintPoLocked(ctx, videoID)
 }
 

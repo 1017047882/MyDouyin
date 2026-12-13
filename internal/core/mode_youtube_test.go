@@ -187,6 +187,8 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 	var mu sync.Mutex
 	var steps []string
 	go func() {
+		// Tag each fake token with the minter that issued it.
+		var generation byte
 		for {
 			var req struct {
 				ID     string `json:"id"`
@@ -207,11 +209,14 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 			}{
 				{"yt-sign:snap", map[string]any{"ok": true, "bgResp": "bg-snapshot", "ua": "TV"}},
 				{"yt-sign:minter", map[string]any{"ok": true}},
-				{"yt-sign:mint", map[string]any{"ok": true, "tok": "AQID"}},
+				{"yt-sign:mint", map[string]any{"ok": true, "tok": []byte{generation, 2, 3}}},
 			} {
 				if strings.Contains(req.Params.JS, "// "+s.mark+"\n") {
 					step, value = s.mark, s.value
 				}
+			}
+			if step == "yt-sign:minter" {
+				generation++
 			}
 			for _, unsupported := range []string{"?.", "??", "catch {}", "__ytSolveN"} {
 				if strings.Contains(req.Params.JS, unsupported) {
@@ -240,8 +245,9 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	solved, po, err := a.(*ytMode).sign.prepare(ctx, fakeWatch())
-
+	m := a.(*ytMode)
+	ws := fakeWatch()
+	solved, po, err := m.sign.prepare(ctx, ws)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -250,8 +256,24 @@ func TestYTPrepareUsesTVWebViewOnlyForBotGuard(t *testing.T) {
 		t.Fatalf("signed %q, poToken %v", solved, po)
 	}
 	mu.Lock()
-	defer mu.Unlock()
-	if got := strings.Join(steps, ","); got != "yt-sign:snap,yt-sign:minter,yt-sign:mint" {
+	got := strings.Join(steps, ",")
+	mu.Unlock()
+	if got != "yt-sign:snap,yt-sign:minter,yt-sign:mint" {
 		t.Fatalf("page ran %s", got)
+	}
+
+	// SABR calls OnMintPo when the server rejects the current credentials,
+	// even if GenerateIT gave them another 12 hours of nominal validity.
+	src := m.sabrSource(ws, &ws.Formats[0], &ws.Formats[1], solved, po)
+	fresh, err := src.OnMintPo(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Equal(fresh, po) || len(fresh) == 0 {
+		t.Fatal("SABR refresh reused the rejected BotGuard minter")
+	}
+	_, next, err := m.sign.prepare(ctx, ws)
+	if err != nil || !bytes.Equal(next, fresh) {
+		t.Fatalf("ordinary playback did not reuse the renewed minter: %v", err)
 	}
 }
