@@ -3047,25 +3047,34 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 		status = "已是最新版本"
 	}
 	row(version, status, func() {
-		if u.ready {
-			if ui.Button(c.Key("relaunch"), tl("立即重启")).Clicked() {
-				a.relaunchUpdated()
+		checkBtn := func() {
+			b := ui.Button(c.Key("check"), tl("检查更新"))
+			if u.checking || u.busy {
+				b.Disabled(true)
+			} else if b.Clicked() {
+				a.checkUpdate(true)
 			}
+		}
+		if u.ready {
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				checkBtn()
+				if ui.Button(c.Key("relaunch"), tl("立即重启")).Clicked() {
+					a.relaunchUpdated()
+				}
+			})
 			return
 		}
 		if u.found != nil && !u.busy {
-			if ui.Button(c.Key("install"), tl("查看更新")).Clicked() {
-				a.settingsOpen = false
-				u.dialogOpen = true
-			}
+			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
+				checkBtn()
+				if ui.Button(c.Key("install"), tl("查看更新")).Clicked() {
+					a.settingsOpen = false
+					a.openUpdateDialog()
+				}
+			})
 			return
 		}
-		b := ui.Button(c.Key("check"), tl("检查更新"))
-		if u.checking || u.busy {
-			b.Disabled(true)
-		} else if b.Clicked() {
-			a.checkUpdate(true)
-		}
+		checkBtn()
 	})
 	row("自动检查更新", "启动时及每 6 小时", func() {
 		ui.Switch(c.Key("autoUpdate"), &u.auto).Label(tl("自动检查更新"))

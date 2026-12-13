@@ -1332,7 +1332,11 @@ class AppViewModel internal constructor(
             Page.HISTORY -> refreshHistory()
             Page.SETTINGS -> {
                 viewModelScope.launch { refreshAuth() }
-                if (update == UpdateUi.Idle) checkUpdate()
+                val readyInstalling = (update as? UpdateUi.Ready)?.installing == true
+                val stale = updateCheckedAtMs > 0L && System.currentTimeMillis() - updateCheckedAtMs >= UPDATE_STALE_MS
+                if (update == UpdateUi.Idle || (stale && update !is UpdateUi.Checking && update !is UpdateUi.Downloading && !readyInstalling)) {
+                    checkUpdate()
+                }
             }
             Page.COMPANION -> viewModelScope.launch { refreshCompanion() }
             Page.SEARCH -> if (search.suggest.hot.isEmpty()) loadSuggest()
@@ -2751,28 +2755,46 @@ class AppViewModel internal constructor(
     var update by mutableStateOf<UpdateUi>(UpdateUi.Idle)
         private set
     private var updateJob: Job? = null
+    private var updateCheckedAtMs: Long = 0L
 
     fun checkUpdate() {
         val c = client ?: return
-        if (update is UpdateUi.Checking || update is UpdateUi.Downloading) return
+        if (update is UpdateUi.Checking || update is UpdateUi.Downloading || (update as? UpdateUi.Ready)?.installing == true) return
         update = UpdateUi.Checking
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
             val res = runCatching { c.checkUpdate(Build.SUPPORTED_ABIS.toList()) }
                 .onFailure { if (it is CancellationException) throw it }
             ensureActive()
+            if (res.isSuccess) updateCheckedAtMs = System.currentTimeMillis()
             update = res.fold(::checked) { UpdateUi.Failed("检查失败：" + errorOf(it).message) }
         }
     }
 
-    /** Downloads the found release's APK, following the core's progress, then opens the installer. */
+    /** Re-checks for the newest release before downloading so updates jump straight to latest. */
     fun downloadUpdate() {
         val c = client ?: return
-        val u = update.release ?: return
+        val prev = update.release ?: return
         if (update is UpdateUi.Downloading) return
-        update = UpdateUi.Downloading(u, 0, 0)
+        update = UpdateUi.Downloading(prev, 0, 0)
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
+            val latest = runCatching { c.checkUpdate(Build.SUPPORTED_ABIS.toList()) }
+                .getOrElse {
+                    if (it is CancellationException) throw it
+                    ensureActive()
+                    update = UpdateUi.Failed("检查失败：" + errorOf(it).message, prev)
+                    return@launch
+                }
+            ensureActive()
+            updateCheckedAtMs = System.currentTimeMillis()
+            val refreshed = checked(latest)
+            if (refreshed !is UpdateUi.Found) {
+                update = refreshed
+                return@launch
+            }
+            val u = refreshed.update
+            update = UpdateUi.Downloading(u, 0, 0)
             var d = runCatching { c.startUpdateDownload(u.asset) }
                 .getOrElse {
                     if (it is CancellationException) throw it
@@ -3603,6 +3625,8 @@ internal fun modeSupportsQrLogin(mode: Mode, info: ModeInfo? = null): Boolean {
     }
     return true
 }
+
+private const val UPDATE_STALE_MS = 2 * 60 * 1000L
 
 internal enum class ImageTrimAction { NONE, HALF, CLEAR }
 
