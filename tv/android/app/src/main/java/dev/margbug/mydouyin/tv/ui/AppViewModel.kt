@@ -2749,8 +2749,10 @@ class AppViewModel internal constructor(
         update = UpdateUi.Checking
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
-            update = runCatching { c.checkUpdate(Build.SUPPORTED_ABIS.toList()) }
-                .fold(::checked) { UpdateUi.Failed("检查失败：" + errorOf(it).message) }
+            val res = runCatching { c.checkUpdate(Build.SUPPORTED_ABIS.toList()) }
+                .onFailure { if (it is CancellationException) throw it }
+            ensureActive()
+            update = res.fold(::checked) { UpdateUi.Failed("检查失败：" + errorOf(it).message) }
         }
     }
 
@@ -2763,14 +2765,26 @@ class AppViewModel internal constructor(
         updateJob?.cancel()
         updateJob = viewModelScope.launch {
             var d = runCatching { c.startUpdateDownload(u.asset) }
-                .getOrElse { update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u); return@launch }
+                .getOrElse {
+                    if (it is CancellationException) throw it
+                    ensureActive()
+                    update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u)
+                    return@launch
+                }
             while (true) {
+                ensureActive()
                 update = downloadStep(u, d)
                 if (d.state != "downloading") break
                 delay(500)
                 d = runCatching { c.updateDownload() }
-                    .getOrElse { update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u); return@launch }
+                    .getOrElse {
+                        if (it is CancellationException) throw it
+                        ensureActive()
+                        update = UpdateUi.Failed("下载失败：" + errorOf(it).message, u)
+                        return@launch
+                    }
             }
+            ensureActive()
             installUpdate()
         }
     }
