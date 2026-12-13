@@ -1448,12 +1448,17 @@ func (a *app) topBar(c *ui.Context, p *page) {
 			if !a.isTikTok() && p.isLiveOnly() {
 				hint = "搜索直播间"
 			}
-			in := ui.TextInputBase(c.Key("search"), &a.query).Bind(&a.searchBox).Grow(1).
+			in := ui.TextInputBase(c.Key("search"), &a.query).Bind(&a.searchBox).Grow(1).MinWidth(0).
 				Placeholder(tl(hint)).FontSize(13.5).Label(tl("搜索"))
 			if in.Submitted() {
 				a.search(a.query)
 			} else if in.Changed() {
 				a.suggest()
+			}
+			if a.query != "" && iconButton(c.Key("search-clear"), iconClose, 12, pal.muted, "清空搜索").Tooltip(tl("清空搜索")).Clicked() {
+				a.query, a.sugFor, a.sugs = "", "", nil
+				a.sugSeq++
+				in.Focus()
 			}
 			ui.Box(c).Width(1).Height(16).Background(pal.hairline)
 			if searchButton(c, "go", fieldW).Clicked() {
@@ -3201,11 +3206,20 @@ func (a *app) pipView(c *ui.Context) {
 				return fly(w, h, late)
 			})
 		}
-		// Controls above the picture keep their own presses and scrubs.
-		ui.Box(c.Key("pip-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
-			return a.pipPictureInput(ev, toggle)
-		})
-		if !box.Hovered() && !paused {
+		canSpeed := hp != nil || bp != nil || shortVOD
+		speedOpen := ui.Local(box, "pip-speed-open", func() bool { return false })
+		if canSpeed {
+			a.boostBadge(c)
+		} else {
+			*speedOpen = false
+		}
+		// Popovers pass outside presses through. The first click should only dismiss the menu.
+		if !*speedOpen {
+			ui.Box(c.Key("pip-picture")).Absolute().Top(0).Left(0).Right(0).Bottom(0).HandleInput(func(ev ui.InputEvent) bool {
+				return a.pipPictureInput(ev, toggle)
+			})
+		}
+		if !box.Hovered() && !paused && !*speedOpen {
 			return
 		}
 		ui.Column(c).Absolute().Left(0).Right(0).Bottom(0).Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.6), 180).Children(func() {
@@ -3233,8 +3247,8 @@ func (a *app) pipView(c *ui.Context) {
 					stepButton("pip-next", iconNext, nextLabel, canNext, 1)
 				}
 				ui.Text(c, tl(title)).FontSize(12).TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine().Basis(0).Grow(1).MinWidth(0)
-				if hp != nil || bp != nil || shortVOD {
-					a.pipSpeedButton(c, bp)
+				if canSpeed {
+					a.pipSpeedButton(c, bp, speedOpen)
 				}
 				ui.Row(c).Wrap().GapX(4).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 					a.pipShapeButton(c)
@@ -3314,44 +3328,58 @@ func (a *app) pipShapeButton(c *ui.Context) {
 		}
 	}
 	label := pipShapes[i].label
-	if pipChip(c.Key("pip-shape"), label, "小窗方向："+label, "小窗方向：自动跟随视频 / 固定竖屏 / 固定横屏，点一下切换") {
+	if pipChip(c.Key("pip-shape"), label, "小窗方向："+label, "小窗方向：自动跟随视频 / 固定竖屏 / 固定横屏，点一下切换").Clicked() {
 		a.setPipShape(pipShapes[(i+1)%len(pipShapes)].value)
 	}
 }
 
-func (a *app) pipSpeedButton(c *ui.Context, bp *biliPlayer) {
-	speed := a.playSpeed()
+func (a *app) pipSpeedButton(c *ui.Context, bp *biliPlayer, open *bool) {
+	base := a.playSpeed()
 	if bp != nil {
-		speed = a.biliSpeedFor(bp)
+		base = a.biliSpeedFor(bp)
 	}
-	label := strings.TrimSuffix(fmt.Sprintf("%.2f", speed), "0") + "x"
-	if !pipChip(c.Key("pip-speed"), label, "倍速："+label, "倍速") {
-		return
+	label := strings.TrimSuffix(fmt.Sprintf("%.2f", base), "0") + "x"
+	if a.fwd.boosted {
+		label = fmt.Sprintf("%gx", a.boostRateValue())
 	}
-	next := 1.0
-	for _, rate := range []float64{1, 1.25, 1.5, 2} {
-		if rate > speed {
-			next = rate
-			break
-		}
+	b := pipChip(c.Key("pip-speed"), label, "倍速："+label, "倍速")
+	if a.fwd.boosted {
+		b.Background(vid.accent)
 	}
-	if bp != nil {
-		a.biliSetSpeedFor(bp, next)
-	} else {
-		a.setSpeed(a.mode, next)
+	if b.Clicked() {
+		*open = !*open
 	}
-	a.redraw()
+	// Fit both minimum shapes, 240×135 and 135×240.
+	w, _ := c.Size()
+	const cellW = 54
+	cols := onOff(w >= 240, 4, 2)
+	barMenu(c, "pip-speed-menu", b, open, float32(cols*cellW+12), func() {
+		ui.Row(c).Wrap().GapY(1).Children(func() {
+			for _, rate := range speeds {
+				item := choice(c, fmt.Sprintf("%gx", rate), rate == base).Size(cellW, 26).PaddingX(3)
+				if !item.Clicked() {
+					continue
+				}
+				*open = false
+				if bp != nil {
+					a.biliSetSpeedFor(bp, rate)
+				} else {
+					a.setSpeed(a.mode, rate)
+				}
+				a.redraw()
+			}
+		})
+	})
 }
 
-func pipChip(c *ui.Context, text, label, tip string) bool {
+func pipChip(c *ui.Context, text, label, tip string) ui.Element {
 	b := ui.ButtonBase(c).Height(22).PaddingX(7).Radius(6).Center().FocusRing(false).Label(tl(label)).Tooltip(tl(tip))
 	if b.Hovered() {
 		b.Background(ui.RGBA(255, 255, 255, 0.16))
 	}
-	b.Children(func() {
+	return b.Children(func() {
 		ui.Text(c, tl(text)).FontSize(11.5).FontWeight(600).TextColor(white).SingleLine()
 	})
-	return b.Clicked()
 }
 
 // redraw has both windows build again, after a change in the other one.
