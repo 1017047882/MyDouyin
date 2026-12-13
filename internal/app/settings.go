@@ -125,6 +125,7 @@ type settings struct {
 
 	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
 	BiliWindowMode  string `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
+	LiveWindowSize  [2]int `json:"liveWindowSize,omitzero"`
 	BiliWindowSize  [2]int `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
 	BiliRightClick  string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
 	BiliRightDouble string `json:"biliRightDouble,omitempty"` // a right double click on it
@@ -298,6 +299,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliDynamicGridDensity == other.BiliDynamicGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
+		s.LiveWindowSize == other.LiveWindowSize &&
 		s.BiliWindowSize == other.BiliWindowSize &&
 		s.BiliSponsor == other.BiliSponsor &&
 		s.BiliSponsorServer == other.BiliSponsorServer &&
@@ -712,6 +714,7 @@ func (a *app) loadSettings(file string) {
 	a.biliDynamicGridDensity = normalizeBiliDynamicGridDensity(s.BiliDynamicGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
+	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
 	a.fqFontSize = clampFQFontSize(s.FQFontSize)
@@ -911,6 +914,7 @@ func (a *app) current() settings {
 
 		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
 		BiliWindowMode:  a.biliWindowModeValue(),
+		LiveWindowSize:  a.settingsSave.liveWindowSize,
 		BiliWindowSize:  a.settingsSave.biliWindowSize,
 
 		BiliSponsor:       a.sponsor.on,
@@ -960,6 +964,7 @@ type settingsWriter struct {
 
 	// Bilibili video window mode persisted across restarts (#541).
 	biliWindowMode string
+	liveWindowSize [2]int
 	biliWindowSize [2]int
 }
 

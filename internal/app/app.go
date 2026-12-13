@@ -3593,6 +3593,7 @@ func (a *app) post(fn func()) {
 			a.splitWin.Invalidate()
 		}
 		a.biliInvalidateWindows()
+		a.liveInvalidateWindows()
 	})
 }
 
@@ -4555,6 +4556,7 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 			if ctx.Err() != nil {
 				return players{}, ctx.Err()
 			}
+			log.Printf("douyin live: room %s candidate %d/%d failed: %v", v.ID, i+1, len(candidates), err)
 		}
 		return players{}, lastErr
 	}
@@ -4635,6 +4637,10 @@ func (a *app) switchStream(s *slot) bool {
 				log.Printf("douyin: reconnect live room %s: %v", s.v.Live.WebRID, cause)
 				s.liveFreshAt, s.liveFrom = time.Time{}, 0
 			} else {
+				if cause == nil {
+					cause = errNoPicture
+				}
+				log.Printf("douyin live: room %s candidate %d playback error: %v", s.v.ID, s.stream+1, cause)
 				s.liveFrom = s.stream + 1
 			}
 			a.release(s)
@@ -4794,7 +4800,7 @@ func (a *app) syncAwake() {
 	if sp, ok := a.sidePlayback(); !on && ok && sp.vp != nil && sp.vp.Playing() { // 分屏's side plays on
 		on, display = true, true
 	}
-	if !on && a.biliAnyWindowPlaying() {
+	if (!on || !display) && (a.biliAnyWindowPlaying() || a.liveAnyWindowPlaying()) {
 		on, display = true, true
 	}
 	if on == (a.awake != nil) && (!on || display == a.awakeDisplay) {
@@ -5062,10 +5068,7 @@ func (a *app) windowAway() bool {
 	if a.splitWin != nil && (a.awaySideMin || a.awaySideOff || a.splitWin.IsMinimized()) {
 		return true
 	}
-	if a.biliAnyWindowAway() {
-		return true
-	}
-	return false
+	return a.biliAnyWindowAway() || a.liveAnyWindowAway()
 }
 
 // awayPlaybackActive reports whether any player is actively playing (or
@@ -5077,7 +5080,7 @@ func (a *app) awayPlaybackActive() bool {
 	if sp, ok := a.sidePlayback(); ok && !sp.paused {
 		return true
 	}
-	if a.biliAnyWindowPlaybackActive() {
+	if a.biliAnyWindowPlaybackActive() || a.liveAnyWindowPlaybackActive() {
 		return true
 	}
 	switch {
@@ -5152,6 +5155,7 @@ func (a *app) followVideo() {
 		sp.tick()
 	}
 	a.biliFollowWindows(follow)
+	a.liveFollowWindows(follow)
 	switch {
 	case a.hgPlaying():
 		if hp := a.hg.player; hp != nil && !hp.paused {

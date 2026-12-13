@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"douyin/internal/bili"
@@ -114,6 +115,7 @@ type stubLiveBackend struct {
 	statuses      map[string]livepkg.RoomStatus
 	plans         map[string]livepkg.StreamPlan
 	resolveCalls  map[string]int
+	lastRequest   livepkg.StreamRequest
 	dmFeeds       map[string][]livepkg.DanmakuMsg
 	dmActive      map[string]int
 	canSendBili   bool
@@ -178,6 +180,7 @@ func (s *stubLiveBackend) ResolveStream(_ context.Context, req livepkg.StreamReq
 	defer s.mu.Unlock()
 	k := s.key(req.Platform, req.RoomID)
 	s.resolveCalls[k]++
+	s.lastRequest = req
 	seq := s.resolveCalls[k]
 	if plan, ok := s.plans[k]; ok {
 		return plan, nil
@@ -943,6 +946,66 @@ func TestMyLiveBiliSelectedLineAndFailover(t *testing.T) {
 	env.advance(100 * time.Millisecond)
 	if cell.activeURL != backup || cell.errMsg != "" || cell.lineShown() != "线路 3" {
 		t.Fatalf("backup line = %q (%s), error = %q", cell.activeURL, cell.lineShown(), cell.errMsg)
+	}
+}
+
+func TestMyLiveCodecRequest(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	a := env.a
+	a.switchMode(modeLive)
+	a.liveOpenRoomInSlot(0, livepkg.PlatformHuya, "666", "", "", "", "")
+	env.settle()
+	check := func(want bool) {
+		t.Helper()
+		env.backend.mu.Lock()
+		defer env.backend.mu.Unlock()
+		req := env.backend.lastRequest
+		if req.RoomID != "666" || req.SupportsHEVC != want {
+			t.Fatalf("room %q HEVC=%v, want %v", req.RoomID, req.SupportsHEVC, want)
+		}
+	}
+	check(!media.PreferH264 && media.SupportsHEVCHardware())
+	a.ml.cells[0].forceFlvFallback = true
+	a.liveLoadCellStream(0, false)
+	env.settle()
+	check(false)
+}
+
+func TestMyLiveWaitingPictureKeepsCover(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	a := env.a
+	a.switchMode(modeLive)
+	l := a.ml
+	cell := l.cells[0]
+	cell.platform, cell.roomID, cell.state = livepkg.PlatformHuya, "666", livepkg.StateLive
+	// Suppress native placement in the headless renderer but keep the real readiness check.
+	cell.surface = nativeSurface{window: &mygo.Window{}, off: true}
+	cell.pl.vp = &streamPlayer{native: true, layer: &media.Layer{}}
+	cell.coverURL = "poster"
+	poster := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for i := 0; i < len(poster.Pix); i += 4 {
+		poster.Pix[i+1], poster.Pix[i+3] = 255, 255
+	}
+	l.img.m[cell.coverURL] = &picture{bmp: ui.NewBitmap(poster)}
+	tt := ui.NewTester(func(c *ui.Context) { ui.Column(c).Fill().Children(func() { a.liveCellStage(c, l, cell, "stage") }) }, 640, 360)
+	tt.Frame()
+	tt.Frame()
+	if px := tt.Image().RGBAAt(240, 100); px.G < 200 || px.R > 30 || px.B > 30 {
+		t.Fatalf("waiting for first frame lost cover: %v", px)
+	}
+	if !tt.HasText("正在缓冲直播画面…") {
+		t.Fatal("connected stream without a first frame lost its buffering hint")
+	}
+	cell.paused = true
+	tt.Frame()
+	if tt.HasText("正在缓冲直播画面…") {
+		t.Fatal("paused stream still shows buffering")
+	}
+	cell.paused = false
+	cell.pl.vp = &fakeLiveVideoPlayer{playing: true}
+	tt.Frame()
+	if tt.HasText("正在缓冲直播画面…") || tt.Image().RGBAAt(240, 100).G > 200 {
+		t.Fatal("first frame did not clear cover and buffering hint")
 	}
 }
 
