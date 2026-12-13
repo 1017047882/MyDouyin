@@ -3127,7 +3127,7 @@ func (a *app) pipView(c *ui.Context) {
 				canPrev, canNext = true, true
 				prevLabel, nextLabel = "上一格", "下一格"
 			}
-			if a.ml.danmakuOn && lcell.danmakuOn {
+			if a.ml.showsDanmaku(lcell) {
 				fly = func(w, h float32, late time.Duration) ([]dmFlying, time.Duration) {
 					return a.liveCellFly(lcell, w, h, late, dmPointer{})
 				}
@@ -3184,7 +3184,11 @@ func (a *app) pipView(c *ui.Context) {
 			})
 		}
 		if fly != nil && (hp != nil || lcell != nil || !a.clear) {
-			a.danmakuLayer(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
+			paint := a.danmakuLayer
+			if lcell != nil {
+				paint = a.paintDanmakuLayer
+			}
+			paint(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
 				return fly(w, h, late)
 			})
 		}
