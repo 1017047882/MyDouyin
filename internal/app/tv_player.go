@@ -830,6 +830,20 @@ func (a *app) tvSwitchFallback(tp *tvPlayer, route, ep int, resume time.Duration
 	tp.status = fmt.Sprintf("当前线路不可用，正在切换 %s…", tvFirst(tp.detail.Routes[route].Flag, fmt.Sprintf("线路 %d", route+1)))
 }
 
+// Keep season numbers when matching filenames, but allow EP02 and 第2集
+// on routes that omit the season. A duplicate episode number is ambiguous.
+func tvEpisodeNumbers(name string) (season, episode int) {
+	if m := tvEpSeasonEpRe.FindStringSubmatch(name); m != nil {
+		season, _ = strconv.Atoi(m[1])
+		episode, _ = strconv.Atoi(m[2])
+	} else if m := tvEpShortEpRe.FindStringSubmatch(name); m != nil {
+		episode, _ = strconv.Atoi(m[1])
+	} else if m := tvEpLeadNumRe.FindStringSubmatch(name); m != nil && len(m[1]) <= 3 {
+		episode, _ = strconv.Atoi(m[1])
+	}
+	return season, episode
+}
+
 // Transcoded episodes can arrive in a different order, or omit a file.
 func (tp *tvPlayer) transcodeEpisode(eps []tvbox.Episode) int {
 	current, ok := tp.episode()
@@ -847,7 +861,23 @@ func (tp *tvPlayer) transcodeEpisode(eps []tvbox.Episode) int {
 		}
 		match = i
 	}
-	if match < 0 && !tp.series() && len(eps) == 1 {
+	if match >= 0 {
+		return match
+	}
+	if season, number := tvEpisodeNumbers(name); number > 0 {
+		for i, ep := range eps {
+			s, n := tvEpisodeNumbers(tvCleanEpisodeRaw(ep.Name))
+			if n != number || season != 0 && s != 0 && season != s {
+				continue
+			}
+			if match >= 0 {
+				return -1
+			}
+			match = i
+		}
+		return match
+	}
+	if !tp.series() && len(eps) == 1 {
 		// A single movie may be labelled 正片 on one route and by title on the other.
 		for _, s := range []string{name, tvCleanEpisodeRaw(eps[0].Name)} {
 			if tvEpShortEpRe.MatchString(s) || tvEpSeasonEpRe.MatchString(s) || tvEpLeadNumRe.MatchString(s) {
@@ -859,25 +889,50 @@ func (tp *tvPlayer) transcodeEpisode(eps []tvbox.Episode) int {
 	return match
 }
 
+var tvOriginalRoute = regexp.MustCompile(`原[画畫]|直[链鏈连連]`)
+
+func tvTranscodeRoute(flag string) bool {
+	name, _, _ := strings.Cut(flag, "#")
+	return strings.Contains(name, "转码") || strings.Contains(name, "轉碼") || strings.HasSuffix(name, "智") && tvMatchesPanApp(name, "夸克")
+}
+
 func (a *app) tvTryTranscode(tp *tvPlayer, resume time.Duration) bool {
 	if tp.live || tp.remoteLib != nil || tp.movy4K || tp.cast != nil {
 		return false
 	}
 	src, ok := tp.route()
-	original := strings.Contains(src.Flag, "原画") || strings.Contains(src.Flag, "直链") || strings.Contains(src.Flag, "直连")
-	if !ok || !original || strings.Contains(src.Flag, "转码") {
+	if !ok || !tvOriginalRoute.MatchString(src.Flag) || tvTranscodeRoute(src.Flag) {
 		return false
 	}
+	name, group, _ := strings.Cut(src.Flag, "#")
+	bare := strings.Trim(tvOriginalRoute.ReplaceAllString(name, ""), " /、-_") == ""
+	route, episode := -1, -1
 	for i, r := range tp.detail.Routes {
-		if tp.triedRoutes[i] || !strings.Contains(r.Flag, "转码") || !tvMatchesPanApp(r.Flag, src.Flag) {
+		if tp.triedRoutes[i] || !tvTranscodeRoute(r.Flag) {
+			continue
+		}
+		target, otherGroup, _ := strings.Cut(r.Flag, "#")
+		if group != "" && otherGroup != "" && group != otherGroup {
+			continue
+		}
+		if !bare && !tvMatchesPanApp(target, name) {
 			continue
 		}
 		if match := tp.transcodeEpisode(r.Episodes); match >= 0 {
-			a.tvSwitchFallback(tp, i, match, resume)
-			return true
+			if route >= 0 { // A bare direct link must have a unique counterpart.
+				return false
+			}
+			route, episode = i, match
+			if !bare {
+				break
+			}
 		}
 	}
-	return false
+	if route < 0 {
+		return false
+	}
+	a.tvSwitchFallback(tp, route, episode, resume)
+	return true
 }
 
 // Try another direct route on the same site, then an untried 片源.
@@ -886,7 +941,7 @@ func (a *app) tvFallbackVOD(tp *tvPlayer, resume time.Duration) bool {
 		return false
 	}
 	for i, r := range tp.detail.Routes {
-		if i == tp.routeIdx || tp.triedRoutes[i] || strings.Contains(r.Flag, "转码") {
+		if i == tp.routeIdx || tp.triedRoutes[i] || tvTranscodeRoute(r.Flag) {
 			continue
 		}
 		if tp.epIdx < 0 || tp.epIdx >= len(r.Episodes) || !tvbox.IsDirectMediaURL(r.Episodes[tp.epIdx].URL) {
@@ -1206,6 +1261,9 @@ func (a *app) tvResolve(tp *tvPlayer) {
 				err = tvbox.ErrNoPlayableURL
 			}
 			if err != nil {
+				if a.tvTryTranscode(tp, tp.resume) {
+					return
+				}
 				tp.errMsg = tvErrorText(err)
 				return
 			}
@@ -1217,6 +1275,9 @@ func (a *app) tvResolve(tp *tvPlayer) {
 				a.tvLoadSubtitle(tp, tvPickSubtitle(res.Subs))
 			}
 			if tp.streamURL() == "" {
+				if a.tvTryTranscode(tp, tp.resume) {
+					return
+				}
 				tp.errMsg = tvErrorText(onOff(res.Parse || res.JX, tvbox.ErrNeedWebSniff, tvbox.ErrNoPlayableURL))
 				return
 			}
