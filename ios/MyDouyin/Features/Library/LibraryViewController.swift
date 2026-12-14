@@ -58,6 +58,9 @@ final class LibraryViewController: UIViewController {
     private var sections: [LibrarySection] = []
     private var shelfResults: [ModeID: ShelfResult] = [:]
     private var loadingTabs: Set<LibraryTab> = []
+    /// Typed in the search bar: the library shows what matches across its tabs instead of one tab.
+    private var libraryQuery = ""
+    private let searchController = UISearchController(searchResultsController: nil)
 
     private let segmentContainer = UIView()
     private let segmentControl = UISegmentedControl(items: LibraryTab.allCases.map(\.title))
@@ -84,6 +87,7 @@ final class LibraryViewController: UIViewController {
         setupSegmentHeader()
         setupCollectionView()
         setupEmptyState()
+        setupSearch()
         updateNavBarItems()
         rebuildSections()
 
@@ -200,6 +204,15 @@ final class LibraryViewController: UIViewController {
             collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
         ])
+    }
+
+    private func setupSearch() {
+        searchController.searchResultsUpdater = self
+        searchController.obscuresBackgroundDuringPresentation = false
+        searchController.searchBar.placeholder = "搜索片库：片名、作者、主播"
+        navigationItem.searchController = searchController
+        navigationItem.hidesSearchBarWhenScrolling = false
+        definesPresentationContext = true
     }
 
     private func setupEmptyState() {
@@ -415,6 +428,13 @@ final class LibraryViewController: UIViewController {
     }
 
     private func rebuildSections() {
+        segmentControl.isEnabled = libraryQuery.isEmpty
+        guard libraryQuery.isEmpty else {
+            sections = searchSections(matching: libraryQuery)
+            collectionView.reloadData()
+            updateEmptyState()
+            return
+        }
         var built: [LibrarySection] = []
 
         switch selectedTab {
@@ -467,6 +487,39 @@ final class LibraryViewController: UIViewController {
         updateEmptyState()
     }
 
+    /// What matches `query` in history, every platform shelf and the downloads, each under its own heading.
+    private func searchSections(matching query: String) -> [LibrarySection] {
+        func matches(_ fields: String...) -> Bool {
+            fields.contains { $0.localizedStandardContains(query) }
+        }
+        func matching(_ cards: [MediaCard]) -> [MediaCard] {
+            cards.filter { matches($0.title, $0.subtitle, $0.author) }
+        }
+        var built: [LibrarySection] = []
+        let history = matching(store.watchHistory)
+        if !history.isEmpty { built.append(.history(history)) }
+        for tab in [LibraryTab.collections, .bookshelf] {
+            for shelf in Self.remoteShelves[tab] ?? [] {
+                let items = matching(shelfResults[shelf.mode]?.items ?? [])
+                guard !items.isEmpty else { continue }
+                switch shelf.style {
+                case .poster: built.append(.posterCollection(title: shelf.title, items: items))
+                case .landscape: built.append(.landscapeCollection(title: shelf.title, items: items))
+                case .books: built.append(.books(title: shelf.title, items: items))
+                case .audio: built.append(.audio(title: shelf.title, items: items))
+                }
+            }
+        }
+        let downloads = store.downloads.filter { matches($0.title, $0.subtitle, $0.author) }
+        if !downloads.isEmpty {
+            built.append(.downloads(title: "离线下载", subtitle: "\(downloads.count) 个", items: downloads))
+        }
+        if !loadingTabs.isEmpty {
+            built.append(.hints([LibraryHint(mode: nil, message: "正在同步各平台的收藏，结果还会增加…", action: .none)]))
+        }
+        return built
+    }
+
     /// Fetches the tab's platform shelves in parallel; a signed-out or failing platform leaves a hint instead.
     private func loadRemoteShelves(for tab: LibraryTab) {
         guard let shelves = Self.remoteShelves[tab], !loadingTabs.contains(tab) else { return }
@@ -511,6 +564,15 @@ final class LibraryViewController: UIViewController {
         let isEmpty = sections.isEmpty
         emptyStateView.isHidden = !isEmpty
         guard isEmpty else { return }
+
+        guard libraryQuery.isEmpty else {
+            emptyStateView.configure(
+                symbol: "magnifyingglass",
+                title: "片库里没有「\(libraryQuery)」",
+                subtitle: "搜的是继续观看、收藏追剧、书架订阅和离线下载；想找新内容请用「搜索」页"
+            )
+            return
+        }
 
         switch selectedTab {
         case .history:
@@ -1038,7 +1100,7 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
              .audio(_, let items):
             guard items.indices.contains(indexPath.item) else { return nil }
             let card = items[indexPath.item]
-            let isInCollectionsTab = selectedTab == .collections || selectedTab == .bookshelf
+            let isInCollectionsTab = !libraryQuery.isEmpty || selectedTab == .collections || selectedTab == .bookshelf
 
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
                 guard let self else { return nil }
@@ -1753,5 +1815,28 @@ private final class LibraryHintCell: UICollectionViewCell {
         default: actionLabel.text = nil
         }
         actionLabel.isHidden = actionLabel.text == nil
+    }
+}
+
+// MARK: - UISearchResultsUpdating
+
+extension LibraryViewController: UISearchResultsUpdating {
+    /// The first letter typed loads what the search reads from: every platform shelf, the history and the downloads.
+    func updateSearchResults(for searchController: UISearchController) {
+        let query = (searchController.searchBar.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard query != libraryQuery else { return }
+        let starting = libraryQuery.isEmpty && !query.isEmpty
+        libraryQuery = query
+        if starting {
+            for tab in [LibraryTab.collections, .bookshelf]
+            where (Self.remoteShelves[tab] ?? []).contains(where: { shelfResults[$0.mode] == nil }) {
+                loadRemoteShelves(for: tab)
+            }
+            Task { [weak self] in
+                await self?.store.refreshHistory()
+                await self?.store.refreshDownloads()
+            }
+        }
+        rebuildSections()
     }
 }
