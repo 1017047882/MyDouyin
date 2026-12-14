@@ -212,6 +212,7 @@ type page struct {
 	grid         bool
 	playing      bool   // a grid page playing its idx
 	liveOnly     bool   // dedicated 直播 page: never filtered by skipLive
+	watchHistory bool   // newest first, with any local live history at the front
 	allowLive    bool   // keep live rooms even when skipLive is on (e.g. 观看历史)
 	sheetAway    *sheet // the panel the live room at idx put away: the next video opens it again (#29)
 	gridList     ui.ListState
@@ -869,11 +870,34 @@ type dms struct {
 	tab       dy.StickerTab
 	stickers  [4]dmStickerPage
 	pending   map[string][]dmItem
+	pictures  map[string]*images // memory-only, one loader per photo in the open chat
+	picSlots  chan struct{}
+	picDecode chan struct{}
 	preparing bool
 	progress  int
 	sending   bool
 	sendChat  string
 	sendError string
+}
+
+// Share the download and decode limits across the chat without putting private
+// media in the public cover cache. A viewer retains only its own picture.
+func (a *app) dmPictureImages(d *dms, pic *dy.DMPicture) *images {
+	if im := d.pictures[pic.ID]; im != nil {
+		return im
+	}
+	client := a.c
+	im := newImages(func(size string) ([]byte, error) {
+		return pic.Load(client.Image, size == "full")
+	}, a.post)
+	if d.pictures == nil {
+		d.pictures = make(map[string]*images)
+		d.picSlots, d.picDecode = im.slots, im.decoding
+	} else {
+		im.slots, im.decoding = d.picSlots, d.picDecode
+	}
+	d.pictures[pic.ID] = im
+	return im
 }
 
 func (a *app) saveDMDraft(d *dms) {
@@ -894,6 +918,7 @@ func (a *app) saveDMDraft(d *dms) {
 func (a *app) closeChat(d *dms) {
 	a.readDMs("")
 	a.saveDMDraft(d)
+	clear(d.pictures)
 	d.open, d.draft, d.sendError = -1, "", ""
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
 }
@@ -1011,6 +1036,13 @@ func (a *app) sendDirectMessage(d *dms) {
 				return
 			}
 			msg.Mine = true
+			if len(queue) > 0 && msg.Picture == nil {
+				msg.Picture = queue[0].file.LocalPicture()
+				if msg.Picture != nil && viewingSentChat && queue[0].thumb != nil {
+					im := a.dmPictureImages(d, msg.Picture)
+					im.m["thumb"] = &picture{bmp: queue[0].thumb}
+				}
+			}
 			if msg.Text == "" && len(queue) == 0 {
 				msg.Text = text
 			}
@@ -1182,7 +1214,7 @@ func (a *app) findInHistory(query string) {
 	if h == nil || h.restart == nil || len(words) == 0 {
 		return
 	}
-	q := &page{title: "观看历史里的「" + strings.Join(strings.Fields(query), " ") + "」", grid: true, allowLive: true, covers: h.covers}
+	q := &page{title: "观看历史里的「" + strings.Join(strings.Fields(query), " ") + "」", grid: true, watchHistory: true, allowLive: true, covers: h.covers}
 	q.next = historyMatches(h.restart(), words, func(n int) {
 		a.post(func() {
 			if q.fetching {
@@ -3480,9 +3512,17 @@ const mixTitle = "合集："
 // (#229); a feed has none to turn around.
 func (p *page) ordered() bool { return p.authorID != "" || strings.HasPrefix(p.title, mixTitle) }
 
-// autoStep is where 连播 goes from p's video: up the list with 倒序连播
-// in an ordered page, else down it.
-func (a *app) autoStep(p *page) int { return onOff(a.reverseNext && p.ordered(), -1, 1) }
+func (p *page) isWatchHistory() bool {
+	return p.watchHistory || p.from != nil && p.from.watchHistory
+}
+
+// History plays in watch order, while manual navigation follows the visible rows.
+func (a *app) autoStep(p *page) int {
+	if p.isWatchHistory() {
+		return -1
+	}
+	return onOff(a.reverseNext && p.ordered(), -1, 1)
+}
 
 // hasAutoNext reports whether p has a video for 连播 to go to next.
 func (a *app) hasAutoNext(p *page) bool {
@@ -3490,7 +3530,7 @@ func (a *app) hasAutoNext(p *page) bool {
 	if i < 0 && p.worksFeed != nil && p.worksFeed.page == p && p.worksFeed.canLoadNewer() {
 		return true
 	}
-	return i >= 0 && i < len(p.list)
+	return i >= 0 && i < len(p.list) && (!p.isWatchHistory() || p.list[i].v.Live == nil)
 }
 
 // isLiveOnly reports whether p (or its orbit source) is a dedicated live tab.
@@ -4139,7 +4179,7 @@ func (a *app) loadAccount() {
 					posts := list("作品", func() dy.Pager[dy.Video] { return a.c.MyPosts(me.ID) })
 					posts.authorID = me.ID
 					hist := list("观看历史", a.douyinHistoryPager)
-					hist.allowLive = true
+					hist.watchHistory, hist.allowLive = true, true
 					a.dySnap.mine = map[string]*page{
 						"作品":   posts,
 						"喜欢":   list("喜欢", func() dy.Pager[dy.Video] { return a.c.Liked(me.ID) }),
@@ -4187,7 +4227,7 @@ func (a *app) loadAccount() {
 				posts := list("作品", func() dy.Pager[dy.Video] { return a.c.MyPosts(me.ID) })
 				posts.authorID = me.ID
 				hist := list("观看历史", a.douyinHistoryPager)
-				hist.allowLive = true
+				hist.watchHistory, hist.allowLive = true, true
 				a.mine = map[string]*page{
 					"作品":   posts,
 					"喜欢":   list("喜欢", func() dy.Pager[dy.Video] { return a.c.Liked(me.ID) }),
@@ -5313,6 +5353,9 @@ func (a *app) followVideo() {
 func (a *app) advanceAfterFrame(p *page, s *slot) {
 	a.post(func() {
 		if !a.autoNext || a.paused || !a.isShortVideo() || a.cur() != p || !p.plays() || p.idx >= len(p.list) || p.list[p.idx] != s {
+			return
+		}
+		if p.isWatchHistory() && !a.hasAutoNext(p) {
 			return
 		}
 		d := a.autoStep(p)

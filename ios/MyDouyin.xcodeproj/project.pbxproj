@@ -9,12 +9,17 @@
 /* Begin PBXBuildFile section */
 		022FF21DB2C5F5788FBF53D2 /* CompanionViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2CC89A4EEBFD8A37743A3F10 /* CompanionViewController.swift */; };
 		0D1D5AAC1C5DC884DEB5B30C /* MediaDetailViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2E93A335161075E76A9AA8B4 /* MediaDetailViewController.swift */; };
+		1D220FBC54F3CFF6616C829A /* CoreEventStream.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8072097D5DDD0120FDD6FC48 /* CoreEventStream.swift */; };
 		1EDE070CB32857E79DEEFC70 /* SettingsSubpages.swift in Sources */ = {isa = PBXBuildFile; fileRef = F0A13861A76AA35A5D92B84C /* SettingsSubpages.swift */; };
+		1F4AE3D5E65D908919F2ADE7 /* ImagePipeline.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9AB47796B0E12CFECD26C8B8 /* ImagePipeline.swift */; };
 		23D0E89ACE1FB5D97C0BEB7D /* NovelReaderViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = BDC053F009EA1F37AF527B40 /* NovelReaderViewController.swift */; };
 		28053C609F7D15CDEFC0E819 /* Models.swift in Sources */ = {isa = PBXBuildFile; fileRef = D63D862F2CF54AF71F835FCF /* Models.swift */; };
+		3249E555F0E0AE9D7CA79A05 /* CoreWireModels.swift in Sources */ = {isa = PBXBuildFile; fileRef = F9D745D8A9919115B6D0887C /* CoreWireModels.swift */; };
 		431E62886DBF078780AB4995 /* LongPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = CFBCE2F59325F28791B89CEE /* LongPlayerViewController.swift */; };
+		436840611A5FBA2F5269793C /* CoreMediaRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40CC06D683B1DCE5C14F7A0A /* CoreMediaRepository.swift */; };
 		45B47D0217922854FE884397 /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6B17CE2AE22A9D911BA3E6 /* AppRouter.swift */; };
 		5371C8F78F77D2228CEF71CB /* AppPlatformChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3093BCD141465863B7F2812F /* AppPlatformChrome.swift */; };
+		5417D7834C06078F41233CFF /* MyDouyinCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA6AF1ACBD4D34EFEF234940 /* MyDouyinCore.xcframework */; };
 		603C5149E08C7987F374B1A3 /* MiniAudioBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7278BB5839C2D6D1D4452DE8 /* MiniAudioBarView.swift */; };
 		664988320755747159CB9D3A /* AudioPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55B37C5153590502C776B1B5 /* AudioPlayerViewController.swift */; };
 		6E21C7D71AE58FDB45CDC9D7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 746424753E8BE47B71860B3A /* Assets.xcassets */; };
@@ -23,19 +28,34 @@
 		A291933C9F661040361CB5FD /* Theme.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98C8920D97CB0103C2D56BE0 /* Theme.swift */; };
 		A54E89A47682CA98D2477E9B /* SettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8059599E119040E6B74B4048 /* SettingsViewController.swift */; };
 		A9A8A93AC3D960FAFC8045FF /* MediaCardCells.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2182137CAD1114F1175C43C9 /* MediaCardCells.swift */; };
+		B43B5FB17281A19CF76178FD /* NativeReverseBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4CD663D75F851893F201DEBB /* NativeReverseBridge.swift */; };
+		B550BE3B6AFE6C66BCE9D043 /* CoreRuntime.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3C4EA6BF6CCDB39260580CE0 /* CoreRuntime.swift */; };
 		B6BB16D46580DD9B84D25401 /* MockMediaRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = E3B4F2B6912A553DA8CDE04A /* MockMediaRepository.swift */; };
 		BF79B05DE3DCA1314D5B99BD /* CreatorProfileViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = B84DD6F7C8EE0560E87597C8 /* CreatorProfileViewController.swift */; };
 		CB6745BE953F51F4FC22D2CD /* LibraryViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 780CD72B8C088C667D647C1A /* LibraryViewController.swift */; };
 		CE71869FBB96C90FFA933D78 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30EC0C57243C53ABD899B1CA /* AppDelegate.swift */; };
 		CE80394D8726D4F9D5BFB1AF /* ModeDeckSheetController.swift in Sources */ = {isa = PBXBuildFile; fileRef = EAC75A841E5C0254DA83A5D0 /* ModeDeckSheetController.swift */; };
+		CF2A81AEC8E101568FA534D4 /* CoreClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 988204B46600FDD004D832B7 /* CoreClient.swift */; };
 		CF4F739B2B94B7C684BCECAA /* SearchViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 42A278713CC8B0AD85F41EF2 /* SearchViewController.swift */; };
 		DE93145A6A33C92E7344E3C8 /* SharedViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B6808237D962560F6AB97295 /* SharedViews.swift */; };
 		E583D77E29E1CC53B6371D48 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E91ABCFB6722B793CB067366 /* SceneDelegate.swift */; };
+		E6C10E6557206BC50A660738 /* contract_fixtures.json in Resources */ = {isa = PBXBuildFile; fileRef = F926A2D8F14110FEDA12B52E /* contract_fixtures.json */; };
 		EBD32DA0AD97AE1A184084B1 /* ShortFeedViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 38F038C2CCA3921980999755 /* ShortFeedViewController.swift */; };
 		EF82801820B177CF0ABBEF7E /* MainShellController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 037B2773C41AB722ADF5ED25 /* MainShellController.swift */; };
 		F6BCAF54E0E89645C5D98907 /* AppStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4299BEF4C8E70E89F50A9C2C /* AppStore.swift */; };
 		FD35B2E8FBA9D8445D0C0699 /* BrowseViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5484FC7A33DB3609F82CD2D /* BrowseViewController.swift */; };
+		FE7C922E5A56F7D4C00535CB /* CoreContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D82BB3B1F2569140B03E86AD /* CoreContractTests.swift */; };
 /* End PBXBuildFile section */
+
+/* Begin PBXContainerItemProxy section */
+		A652B0F4F73A698598113E7B /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 6D6FEBD92E8B95421DC2CB03 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = C3081A533AAC23828EEFCB65;
+			remoteInfo = MyDouyin;
+		};
+/* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
 		037B2773C41AB722ADF5ED25 /* MainShellController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainShellController.swift; sourceTree = "<group>"; };
@@ -48,15 +68,23 @@
 		30EC0C57243C53ABD899B1CA /* AppDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		35AEF4C0E630A90221A3EDEA /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		38F038C2CCA3921980999755 /* ShortFeedViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ShortFeedViewController.swift; sourceTree = "<group>"; };
+		3C4EA6BF6CCDB39260580CE0 /* CoreRuntime.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreRuntime.swift; sourceTree = "<group>"; };
+		40CC06D683B1DCE5C14F7A0A /* CoreMediaRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreMediaRepository.swift; sourceTree = "<group>"; };
 		4299BEF4C8E70E89F50A9C2C /* AppStore.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppStore.swift; sourceTree = "<group>"; };
 		42A278713CC8B0AD85F41EF2 /* SearchViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SearchViewController.swift; sourceTree = "<group>"; };
 		45DEA00360F71D8623450E5D /* CommentsSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CommentsSheetController.swift; sourceTree = "<group>"; };
+		4CD663D75F851893F201DEBB /* NativeReverseBridge.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeReverseBridge.swift; sourceTree = "<group>"; };
 		55B37C5153590502C776B1B5 /* AudioPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AudioPlayerViewController.swift; sourceTree = "<group>"; };
 		7278BB5839C2D6D1D4452DE8 /* MiniAudioBarView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MiniAudioBarView.swift; sourceTree = "<group>"; };
 		746424753E8BE47B71860B3A /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		780CD72B8C088C667D647C1A /* LibraryViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LibraryViewController.swift; sourceTree = "<group>"; };
+		7A648A58572EF7038678A051 /* MyDouyinTests.xctest */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.cfbundle; path = MyDouyinTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		8059599E119040E6B74B4048 /* SettingsViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsViewController.swift; sourceTree = "<group>"; };
+		8072097D5DDD0120FDD6FC48 /* CoreEventStream.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreEventStream.swift; sourceTree = "<group>"; };
+		988204B46600FDD004D832B7 /* CoreClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreClient.swift; sourceTree = "<group>"; };
 		98C8920D97CB0103C2D56BE0 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
+		9AB47796B0E12CFECD26C8B8 /* ImagePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePipeline.swift; sourceTree = "<group>"; };
+		AA6AF1ACBD4D34EFEF234940 /* MyDouyinCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = MyDouyinCore.xcframework; path = Frameworks/MyDouyinCore.xcframework; sourceTree = "<group>"; };
 		B6808237D962560F6AB97295 /* SharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedViews.swift; sourceTree = "<group>"; };
 		B84DD6F7C8EE0560E87597C8 /* CreatorProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorProfileViewController.swift; sourceTree = "<group>"; };
 		BC6B17CE2AE22A9D911BA3E6 /* AppRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRouter.swift; sourceTree = "<group>"; };
@@ -64,11 +92,25 @@
 		C5484FC7A33DB3609F82CD2D /* BrowseViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BrowseViewController.swift; sourceTree = "<group>"; };
 		CFBCE2F59325F28791B89CEE /* LongPlayerViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = LongPlayerViewController.swift; sourceTree = "<group>"; };
 		D63D862F2CF54AF71F835FCF /* Models.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Models.swift; sourceTree = "<group>"; };
+		D82BB3B1F2569140B03E86AD /* CoreContractTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreContractTests.swift; sourceTree = "<group>"; };
 		E3B4F2B6912A553DA8CDE04A /* MockMediaRepository.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MockMediaRepository.swift; sourceTree = "<group>"; };
 		E91ABCFB6722B793CB067366 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		EAC75A841E5C0254DA83A5D0 /* ModeDeckSheetController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ModeDeckSheetController.swift; sourceTree = "<group>"; };
 		F0A13861A76AA35A5D92B84C /* SettingsSubpages.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SettingsSubpages.swift; sourceTree = "<group>"; };
+		F926A2D8F14110FEDA12B52E /* contract_fixtures.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = contract_fixtures.json; sourceTree = "<group>"; };
+		F9D745D8A9919115B6D0887C /* CoreWireModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreWireModels.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E2B611FCC013691EA661DD6B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5417D7834C06078F41233CFF /* MyDouyinCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		0CD1F712520D43B055DFECA2 /* DesignSystem */ = {
@@ -144,8 +186,15 @@
 			isa = PBXGroup;
 			children = (
 				4299BEF4C8E70E89F50A9C2C /* AppStore.swift */,
+				988204B46600FDD004D832B7 /* CoreClient.swift */,
+				8072097D5DDD0120FDD6FC48 /* CoreEventStream.swift */,
+				40CC06D683B1DCE5C14F7A0A /* CoreMediaRepository.swift */,
+				3C4EA6BF6CCDB39260580CE0 /* CoreRuntime.swift */,
+				F9D745D8A9919115B6D0887C /* CoreWireModels.swift */,
+				9AB47796B0E12CFECD26C8B8 /* ImagePipeline.swift */,
 				E3B4F2B6912A553DA8CDE04A /* MockMediaRepository.swift */,
 				D63D862F2CF54AF71F835FCF /* Models.swift */,
+				4CD663D75F851893F201DEBB /* NativeReverseBridge.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -187,6 +236,14 @@
 			path = Reader;
 			sourceTree = "<group>";
 		};
+		96C4BB834908E1AD3333AD24 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				AA6AF1ACBD4D34EFEF234940 /* MyDouyinCore.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		990BCA580640AF095B263E14 /* Library */ = {
 			isa = PBXGroup;
 			children = (
@@ -199,6 +256,7 @@
 			isa = PBXGroup;
 			children = (
 				0E5EEDE914FD190400982E05 /* MyDouyin.app */,
+				7A648A58572EF7038678A051 /* MyDouyinTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -223,6 +281,9 @@
 			isa = PBXGroup;
 			children = (
 				3D89A19E6C06D20AB7348609 /* MyDouyin */,
+				EA9058CE010202E0E5D6C39E /* MyDouyinTests */,
+				F67A7586ED4413575C14DF3C /* testdata */,
+				96C4BB834908E1AD3333AD24 /* Frameworks */,
 				A1232D54E3B0855739ACAA51 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -235,15 +296,52 @@
 			path = Companion;
 			sourceTree = "<group>";
 		};
+		EA9058CE010202E0E5D6C39E /* MyDouyinTests */ = {
+			isa = PBXGroup;
+			children = (
+				D82BB3B1F2569140B03E86AD /* CoreContractTests.swift */,
+			);
+			path = MyDouyinTests;
+			sourceTree = "<group>";
+		};
+		F67A7586ED4413575C14DF3C /* testdata */ = {
+			isa = PBXGroup;
+			children = (
+				F926A2D8F14110FEDA12B52E /* contract_fixtures.json */,
+			);
+			name = testdata;
+			path = ../internal/core/testdata;
+			sourceTree = "<group>";
+		};
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
+		65AE243DEE5757BE99365CFC /* MyDouyinTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 481ABF7982631EDCB514C737 /* Build configuration list for PBXNativeTarget "MyDouyinTests" */;
+			buildPhases = (
+				46501D6AB894A46E687E034D /* Sources */,
+				B94209D647F47BF4F9E59E9F /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				598F23F0B2EE525E80C989AC /* PBXTargetDependency */,
+			);
+			name = MyDouyinTests;
+			packageProductDependencies = (
+			);
+			productName = MyDouyinTests;
+			productReference = 7A648A58572EF7038678A051 /* MyDouyinTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
 		C3081A533AAC23828EEFCB65 /* MyDouyin */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = E430E691F730506D60939AC0 /* Build configuration list for PBXNativeTarget "MyDouyin" */;
 			buildPhases = (
 				F9DF18844EAA317A9FBCD08C /* Sources */,
 				E8FE97128DE9B9788BE483D9 /* Resources */,
+				E2B611FCC013691EA661DD6B /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -285,11 +383,20 @@
 			projectRoot = "";
 			targets = (
 				C3081A533AAC23828EEFCB65 /* MyDouyin */,
+				65AE243DEE5757BE99365CFC /* MyDouyinTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		B94209D647F47BF4F9E59E9F /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				E6C10E6557206BC50A660738 /* contract_fixtures.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		E8FE97128DE9B9788BE483D9 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -301,6 +408,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		46501D6AB894A46E687E034D /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				FE7C922E5A56F7D4C00535CB /* CoreContractTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		F9DF18844EAA317A9FBCD08C /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -314,7 +429,13 @@
 				FD35B2E8FBA9D8445D0C0699 /* BrowseViewController.swift in Sources */,
 				8E975B60602C9A2F98825BD2 /* CommentsSheetController.swift in Sources */,
 				022FF21DB2C5F5788FBF53D2 /* CompanionViewController.swift in Sources */,
+				CF2A81AEC8E101568FA534D4 /* CoreClient.swift in Sources */,
+				1D220FBC54F3CFF6616C829A /* CoreEventStream.swift in Sources */,
+				436840611A5FBA2F5269793C /* CoreMediaRepository.swift in Sources */,
+				B550BE3B6AFE6C66BCE9D043 /* CoreRuntime.swift in Sources */,
+				3249E555F0E0AE9D7CA79A05 /* CoreWireModels.swift in Sources */,
 				BF79B05DE3DCA1314D5B99BD /* CreatorProfileViewController.swift in Sources */,
+				1F4AE3D5E65D908919F2ADE7 /* ImagePipeline.swift in Sources */,
 				CB6745BE953F51F4FC22D2CD /* LibraryViewController.swift in Sources */,
 				431E62886DBF078780AB4995 /* LongPlayerViewController.swift in Sources */,
 				EF82801820B177CF0ABBEF7E /* MainShellController.swift in Sources */,
@@ -324,6 +445,7 @@
 				B6BB16D46580DD9B84D25401 /* MockMediaRepository.swift in Sources */,
 				CE80394D8726D4F9D5BFB1AF /* ModeDeckSheetController.swift in Sources */,
 				28053C609F7D15CDEFC0E819 /* Models.swift in Sources */,
+				B43B5FB17281A19CF76178FD /* NativeReverseBridge.swift in Sources */,
 				23D0E89ACE1FB5D97C0BEB7D /* NovelReaderViewController.swift in Sources */,
 				E583D77E29E1CC53B6371D48 /* SceneDelegate.swift in Sources */,
 				CF4F739B2B94B7C684BCECAA /* SearchViewController.swift in Sources */,
@@ -336,6 +458,14 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXSourcesBuildPhase section */
+
+/* Begin PBXTargetDependency section */
+		598F23F0B2EE525E80C989AC /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = C3081A533AAC23828EEFCB65 /* MyDouyin */;
+			targetProxy = A652B0F4F73A698598113E7B /* PBXContainerItemProxy */;
+		};
+/* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
 		375A1CD3E9D2B2DF80E84875 /* Release */ = {
@@ -413,6 +543,10 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = "";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Frameworks\"",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MyDouyin/Resources/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
@@ -425,6 +559,50 @@
 				TARGETED_DEVICE_FAMILY = "1,2";
 			};
 			name = Debug;
+		};
+		89F1E103B3406E95B54FF3E2 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.margbug.mydouyin.ios.tests;
+				PRODUCT_NAME = MyDouyinTests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MyDouyin.app/MyDouyin";
+			};
+			name = Debug;
+		};
+		C51B684F0939F1B3D2F5DA78 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGNING_ALLOWED = NO;
+				CODE_SIGNING_REQUIRED = NO;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.margbug.mydouyin.ios.tests;
+				PRODUCT_NAME = MyDouyinTests;
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/MyDouyin.app/MyDouyin";
+			};
+			name = Release;
 		};
 		DB5FAA357E8E5BFA9A62DA2A /* Debug */ = {
 			isa = XCBuildConfiguration;
@@ -508,6 +686,10 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = "";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Frameworks\"",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MyDouyin/Resources/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
@@ -524,6 +706,15 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		481ABF7982631EDCB514C737 /* Build configuration list for PBXNativeTarget "MyDouyinTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				89F1E103B3406E95B54FF3E2 /* Debug */,
+				C51B684F0939F1B3D2F5DA78 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Debug;
+		};
 		7E34FE35553510CD96BE699B /* Build configuration list for PBXProject "MyDouyin" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (

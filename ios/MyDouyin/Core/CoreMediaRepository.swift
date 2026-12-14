@@ -1,0 +1,568 @@
+import Foundation
+import UIKit
+
+/// The app's data, fetched from the Go core: the async counterpart of `MediaRepository`.
+protocol AsyncMediaRepository: Sendable {
+    func modeStatuses() async throws -> [ModeID: ModeStatusInfo]
+    func channels(for mode: ModeID) async throws -> [ChannelTab]
+    func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult
+    func detail(for card: MediaCard) async throws -> MediaDetailData
+    func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult
+    /// An empty `itemId` opens where the book was left.
+    func chapter(bookId: String, itemId: String) async throws -> ReadChapterData
+    func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
+    func hotKeywords(for mode: ModeID) async throws -> [String]
+    func history(limit: Int) async throws -> [MediaCard]
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, keepLive: Bool) async throws -> PlaySessionData
+    func tvboxSources() async throws -> [TvboxSourceItem]
+    func liveGroups() async throws -> [LiveGroupItem]
+    func diskList(sourceId: String, path: String) async throws -> [DiskEntryItem]
+    func companionStatus() async throws -> CompanionStatusSnapshot
+    /// The core's settings over `local`, which keeps what only the iOS app has (appearance, reader).
+    func settings(local: AppSettings) async throws -> AppSettings
+    func saveSettings(_ settings: AppSettings) async throws -> AppSettings
+}
+
+/// `AsyncMediaRepository` over `CoreClient`: wire DTOs in, domain models out.
+final class CoreMediaRepository: AsyncMediaRepository {
+    let client: CoreClient
+
+    init(client: CoreClient) {
+        self.client = client
+    }
+
+    // MARK: - Fetching
+
+    func modeStatuses() async throws -> [ModeID: ModeStatusInfo] {
+        async let modes = client.modes()
+        async let auth = client.authStatus()
+        return mapModeStatuses(try await modes, auth: try await auth)
+    }
+
+    func channels(for mode: ModeID) async throws -> [ChannelTab] {
+        try await client.channels(mode: CoreModeID(mode)).map { Self.channelTab($0, mode: mode) }
+    }
+
+    func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult {
+        let page = try await client.feed(mode: CoreModeID(mode), channel: channelId, cursor: cursor, filter: filter)
+        return feedResult(page, mode: mode, channelId: channelId)
+    }
+
+    func detail(for card: MediaCard) async throws -> MediaDetailData {
+        detail(try await client.detail(card: wireCard(card)))
+    }
+
+    func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult {
+        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
+        return commentResult(try await client.comments(mode: source, id: card.id, cursor: cursor), source: source)
+    }
+
+    func chapter(bookId: String, itemId: String) async throws -> ReadChapterData {
+        Self.chapter(try await client.readChapter(book: bookId, item: itemId))
+    }
+
+    func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData] {
+        let response = try await client.search(query: query, mode: mode.map(CoreModeID.init), cursor: cursor)
+        return searchSections(response)
+    }
+
+    func hotKeywords(for mode: ModeID) async throws -> [String] {
+        try await client.suggest(query: "", mode: CoreModeID(mode)).hot
+    }
+
+    func history(limit: Int) async throws -> [MediaCard] {
+        try await client.history(limit: limit).map(card)
+    }
+
+    func play(
+        _ card: MediaCard,
+        routeId: String = "",
+        episodeIndex: Int = 0,
+        episodeId: String = "",
+        quality: String = "",
+        audioQuality: String = "",
+        keepLive: Bool = false
+    ) async throws -> PlaySessionData {
+        let wire = wireCard(card)
+        let request = CorePlayRequest(
+            source: wire.source, id: card.id, routeId: routeId, episodeIndex: episodeIndex,
+            episodeId: episodeId, quality: quality, audioQuality: audioQuality, extra: card.extra,
+            keepLive: keepLive ? true : nil
+        )
+        return playSession(try await client.play(request: request))
+    }
+
+    func tvboxSources() async throws -> [TvboxSourceItem] {
+        Self.tvboxSources(try await client.tvboxSources())
+    }
+
+    func liveGroups() async throws -> [LiveGroupItem] {
+        try await client.liveGroups().map { group in
+            LiveGroupItem(name: group.name, channels: group.channels.map { channel in
+                LiveChannelItem(
+                    id: channel.id, name: channel.name,
+                    logoURL: client.imageURL(for: channel.logo, source: ModeID.tvbox.rawValue),
+                    streamURLs: channel.urls
+                )
+            })
+        }
+    }
+
+    func diskList(sourceId: String, path: String) async throws -> [DiskEntryItem] {
+        try await client.diskList(sourceId: sourceId, path: path).map { entry in
+            DiskEntryItem(
+                id: entry.id, name: entry.name, path: entry.path, isDirectory: entry.isDir, isVideo: entry.isVideo,
+                sizeBytes: entry.size, coverURL: client.imageURL(for: entry.cover, source: ModeID.tvbox.rawValue)
+            )
+        }
+    }
+
+    func companionStatus() async throws -> CompanionStatusSnapshot {
+        Self.companionSnapshot(try await client.companionStatus())
+    }
+
+    func settings(local: AppSettings) async throws -> AppSettings {
+        Self.appSettings(from: try await client.settings(), local: local)
+    }
+
+    func saveSettings(_ settings: AppSettings) async throws -> AppSettings {
+        let base = try await client.settings()
+        let saved = try await client.saveSettings(Self.coreSettings(from: settings, base: base))
+        return Self.appSettings(from: saved, local: settings)
+    }
+
+    // MARK: - Cards
+
+    /// A plugin mode outside `ModeID` shows as the plugin mode; `rawSourceID` keeps its id.
+    static func mode(_ id: CoreModeID) -> ModeID {
+        id.known ?? .dongpian
+    }
+
+    func card(_ wire: CoreMediaCard) -> MediaCard {
+        MediaCard(
+            id: wire.id,
+            source: Self.mode(wire.source),
+            title: wire.title,
+            subtitle: wire.subtitle,
+            author: wire.author,
+            authorId: wire.authorId,
+            aspect: MediaAspect(rawValue: wire.aspect) ?? (wire.isVertical ? .vertical : .landscape),
+            badge: wire.badge,
+            categoryTag: "",
+            score: wire.score,
+            durationSec: wire.durationSec,
+            progressSec: wire.progressSec,
+            episode: wire.episode,
+            totalEpisodes: wire.totalEpisodes,
+            isLive: wire.isLive,
+            isVertical: wire.isVertical,
+            viewerCountText: "",
+            likeCountText: "",
+            commentCountText: "",
+            publishedText: "",
+            artworkMood: Self.mood(seed: wire.source.rawValue + "/" + wire.id),
+            artworkMonogram: Self.monogram(wire.title),
+            coverURL: client.imageURL(for: wire.cover, source: wire.source.rawValue),
+            ref: wire.ref,
+            extra: wire.extra,
+            authorAvatarURL: nil,
+            rawSourceID: wire.source.rawValue
+        )
+    }
+
+    /// The card as the core reads it back in a detail, play or progress request.
+    func wireCard(_ card: MediaCard) -> CoreMediaCard {
+        CoreMediaCard(
+            source: CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue),
+            id: card.id,
+            title: card.title,
+            subtitle: card.subtitle,
+            author: card.author,
+            authorId: card.authorId,
+            cover: card.coverURL?.absoluteString ?? "",
+            aspect: card.aspect.rawValue,
+            badge: card.badge,
+            score: card.score,
+            durationSec: card.durationSec,
+            progressSec: card.progressSec,
+            episode: card.episode,
+            totalEpisodes: card.totalEpisodes,
+            ref: card.ref,
+            isLive: card.isLive,
+            isVertical: card.isVertical,
+            extra: card.extra
+        )
+    }
+
+    /// The same mood for the same card on every launch (FNV-1a, not the per-process `hashValue`),
+    /// so placeholder art never changes under a card.
+    static func mood(seed: String) -> ArtworkMood {
+        var hash: UInt64 = 0xcbf2_9ce4_8422_2325
+        for byte in seed.utf8 {
+            hash ^= UInt64(byte)
+            hash = hash &* 0x0000_0100_0000_01b3
+        }
+        let all = ArtworkMood.allCases
+        return all[Int(hash % UInt64(all.count))]
+    }
+
+    static func monogram(_ title: String) -> String {
+        title.trimmingCharacters(in: .whitespacesAndNewlines).first.map(String.init) ?? "M"
+    }
+
+    // MARK: - Browsing
+
+    static func channelTab(_ wire: CoreChannelTab, mode: ModeID) -> ChannelTab {
+        ChannelTab(id: wire.id, title: wire.title, kind: channelKind(wire.kind, mode: mode))
+    }
+
+    static func channelKind(_ kind: String, mode: ModeID) -> ChannelKind {
+        switch kind {
+        case "short_feed": return mode == .hongguo ? .dramaFeed : .shortFeed
+        case "live": return .live
+        case "sources", "disk": return .sources
+        default:
+            switch mode {
+            case .fanqie: return .books
+            case .ximalaya: return .audio
+            default: return kind == "grid" || kind == "mine" ? .grid : .shelves
+            }
+        }
+    }
+
+    func feedResult(_ page: CoreFeedPage, mode: ModeID, channelId: String) -> PagedFeedResult {
+        let filters = page.filters.map { group in
+            FilterGroupItem(key: group.key, label: group.label, options: group.options.map {
+                FilterOptionItem(value: $0.value, label: $0.label)
+            })
+        }
+        let shelves = page.shelves.map { shelf in
+            let items = shelf.items.map(card)
+            return MediaShelf(
+                id: shelf.id, title: shelf.title, subtitle: "",
+                aspect: MediaAspect(rawValue: shelf.aspect) ?? items.first?.aspect ?? .landscape,
+                items: items
+            )
+        }
+        let snapshot = FeedSnapshot(
+            mode: mode,
+            channelId: channelId,
+            hero: page.hero.map(card),
+            filterChips: filters.first?.options.map(\.label) ?? [],
+            shelves: shelves,
+            gridItems: page.items.map(card)
+        )
+        return PagedFeedResult(snapshot: snapshot, filters: filters, nextCursor: page.nextCursor, hasMore: page.hasMore)
+    }
+
+    func detail(_ wire: CoreDetail) -> MediaDetailData {
+        let main = card(wire.card)
+        let routes = wire.routes.map { route in
+            MediaRoute(id: route.id, name: route.name, qualityHint: "", episodes: route.episodes.map { episode in
+                EpisodeItem(
+                    index: episode.index, id: episode.id, title: episode.title, durationSec: episode.durationSec,
+                    isCurrent: route.id == wire.resumeRouteId && episode.index == wire.resumeEpisodeIndex, badge: ""
+                )
+            })
+        }
+        let meta = ([wire.year, wire.area] + wire.tags.prefix(2)).filter { !$0.isEmpty }.joined(separator: " · ")
+        return MediaDetailData(
+            card: main,
+            seriesTitle: main.title,
+            seriesMeta: meta,
+            studioName: main.author,
+            description: wire.description,
+            year: wire.year,
+            area: wire.area,
+            tags: wire.tags,
+            actors: wire.actors,
+            castMembers: wire.actors.enumerated().map { index, name in
+                CastMember(id: "\(main.id)-cast-\(index)", name: name, role: "演员", mood: Self.mood(seed: name), followed: false)
+            },
+            seasons: [],
+            activeSeasonIndex: 0,
+            originalNovelCard: nil,
+            routes: routes,
+            resumeRouteId: wire.resumeRouteId,
+            resumeEpisodeIndex: wire.resumeEpisodeIndex,
+            resumePositionSec: wire.resumePositionSec,
+            collected: wire.collected,
+            followed: wire.followed,
+            related: wire.related.map(card),
+            comments: []
+        )
+    }
+
+    func commentResult(_ page: CoreCommentPage, source: CoreModeID) -> PagedCommentResult {
+        let items = page.items.map { comment in
+            CommentItem(
+                id: comment.id,
+                author: comment.author,
+                location: "",
+                text: comment.text,
+                timeText: comment.timeText,
+                likeCount: Int(clamping: comment.likeCount),
+                liked: false,
+                isPinned: false,
+                replies: comment.replies.enumerated().map { index, reply in
+                    CommentReplyItem(id: "\(comment.id)-\(index)", author: reply.author, text: reply.text, timeText: "")
+                },
+                avatarMood: Self.mood(seed: comment.author),
+                avatarURL: client.imageURL(for: comment.avatar, source: source.rawValue),
+                imageURLs: comment.images.compactMap { client.imageURL(for: $0, source: source.rawValue) },
+                replyCount: Int(clamping: comment.replyCount)
+            )
+        }
+        return PagedCommentResult(items: items, nextCursor: page.nextCursor, hasMore: page.hasMore)
+    }
+
+    static func chapter(_ wire: CoreReadChapter) -> ReadChapterData {
+        ReadChapterData(
+            bookId: wire.bookId,
+            bookTitle: wire.bookTitle,
+            author: "",
+            chapterIndex: wire.index,
+            totalChapters: wire.total,
+            title: wire.title,
+            wordCount: wire.paragraphs.reduce(0) { $0 + $1.count },
+            paragraphs: wire.paragraphs,
+            tocTitles: [],
+            itemId: wire.itemId,
+            prevItemId: wire.prevId,
+            nextItemId: wire.nextId,
+            resumeParagraph: wire.paragraph,
+            locked: wire.locked,
+            notice: wire.notice
+        )
+    }
+
+    func searchSections(_ response: CoreSearchResponse) -> [SearchSectionData] {
+        response.sections.enumerated().map { index, section in
+            SearchSectionData(
+                id: "\(section.source.rawValue)#\(section.kind)#\(index)",
+                source: Self.mode(section.source),
+                title: section.label,
+                items: section.items.map(card),
+                errorMessage: section.error,
+                errorCode: section.errorCode,
+                nextCursor: section.nextCursor
+            )
+        }
+    }
+
+    func mapModeStatuses(_ modes: [CoreModeInfo], auth: CoreAuthStatus) -> [ModeID: ModeStatusInfo] {
+        var out: [ModeID: ModeStatusInfo] = [:]
+        for info in modes {
+            guard let mode = info.id.known else { continue }
+            let state = auth.modes[info.id.rawValue]
+            out[mode] = ModeStatusInfo(
+                mode: mode,
+                signedIn: state?.signedIn ?? info.signedIn,
+                accountName: state?.account ?? "",
+                proxyReady: !info.needsProxy || info.ready
+            )
+        }
+        return out
+    }
+
+    // MARK: - Playback
+
+    func playSession(_ wire: CorePlaySession) -> PlaySessionData {
+        let source = wire.source.rawValue
+        let main = MediaCard(
+            id: wire.id, source: Self.mode(wire.source), title: wire.title, subtitle: wire.subtitle,
+            author: wire.author, authorId: wire.authorId,
+            aspect: wire.isVertical ? .vertical : .landscape, badge: "", categoryTag: "", score: "",
+            durationSec: wire.durationSec, progressSec: wire.resumePositionSec, episode: wire.currentEpisodeIndex + 1,
+            totalEpisodes: wire.episodes.count, isLive: wire.isLive, isVertical: wire.isVertical,
+            viewerCountText: "", likeCountText: MediaFormat.compactCount(Int(clamping: wire.actions.likeCount)),
+            commentCountText: MediaFormat.compactCount(Int(clamping: wire.actions.commentCount)), publishedText: "",
+            artworkMood: Self.mood(seed: source + "/" + wire.id), artworkMonogram: Self.monogram(wire.title),
+            coverURL: client.imageURL(for: wire.cover, source: source),
+            authorAvatarURL: client.imageURL(for: wire.authorAvatar, source: source),
+            rawSourceID: source
+        )
+        let options = { (list: [CoreQuality]) in list.map { PlayOptionItem(id: $0.id, label: $0.label, active: $0.active) } }
+        return PlaySessionData(
+            sessionId: wire.sessionId,
+            card: main,
+            authorAvatarURL: main.authorAvatarURL,
+            streamURL: URL(string: wire.streamUrl),
+            streamKind: PlayStreamKind(rawValue: wire.streamType) ?? .progressive,
+            headers: wire.headers,
+            audioURL: wire.audioUrl.isEmpty ? nil : URL(string: wire.audioUrl),
+            volumeGain: wire.volumeGain > 0 ? Float(wire.volumeGain) : 1,
+            aspectRatio: wire.aspectRatio > 0 ? CGFloat(wire.aspectRatio) : (wire.isVertical ? 9.0 / 16.0 : 16.0 / 9.0),
+            durationSec: wire.durationSec,
+            resumePositionSec: wire.resumePositionSec,
+            skipIntroSec: wire.skipIntroSec,
+            skipOutroSec: wire.skipOutroSec,
+            qualities: options(wire.qualities),
+            audioQualities: options(wire.audioQualities),
+            routes: wire.routes.map { PlayOptionItem(id: $0.id, label: $0.name, active: $0.active) },
+            episodes: wire.episodes.map { episode in
+                EpisodeItem(
+                    index: episode.index, id: episode.id, title: episode.title, durationSec: episode.durationSec,
+                    isCurrent: episode.index == wire.currentEpisodeIndex, badge: ""
+                )
+            },
+            currentEpisodeIndex: wire.currentEpisodeIndex,
+            chapters: wire.chapters.map { ChapterMarkerItem(title: $0.title, startSec: $0.startSec, endSec: $0.endSec) },
+            subtitles: wire.subtitles.map { subtitle in
+                SubtitleTrackItem(
+                    id: subtitle.id, label: subtitle.label, language: subtitle.lang,
+                    url: client.tokenizedURL(subtitle.url), isSRT: subtitle.format == "srt", bilingual: subtitle.bilingual
+                )
+            },
+            danmaku: DanmakuSourceInfo(
+                supported: wire.danmaku.supported, isLive: wire.danmaku.mode == "live",
+                endpoint: wire.danmaku.endpoint, wsEndpoint: wire.danmaku.wsEndpoint
+            ),
+            actions: PlayActionState(
+                canLike: wire.actions.canLike, liked: wire.actions.liked,
+                canCollect: wire.actions.canCollect, collected: wire.actions.collected,
+                canFollow: wire.actions.canFollow, followed: wire.actions.followed,
+                likeCount: Int(clamping: wire.actions.likeCount), commentCount: Int(clamping: wire.actions.commentCount)
+            ),
+            nextCard: wire.nextCard.map(card)
+        )
+    }
+
+    // MARK: - MyTV & companion
+
+    static func tvboxSources(_ wire: CoreTvboxSources) -> [TvboxSourceItem] {
+        let subscriptions = wire.subscriptions.map { entry in
+            TvboxSourceItem(
+                id: entry.id, name: entry.name, kindLabel: "订阅源", url: entry.url,
+                active: entry.active || (!wire.activeSubId.isEmpty && entry.id == wire.activeSubId)
+            )
+        }
+        let disks = wire.disks.map { entry in
+            TvboxSourceItem(
+                id: entry.id, name: entry.name, kindLabel: entry.kind.isEmpty ? "网盘" : "网盘 · \(entry.kind)",
+                url: entry.url, active: false
+            )
+        }
+        let lives = wire.lives.map { entry in
+            TvboxSourceItem(
+                id: entry.id, name: entry.name, kindLabel: entry.fromSub ? "直播 · 随订阅" : "直播源",
+                url: entry.url, active: false
+            )
+        }
+        return subscriptions + disks + lives
+    }
+
+    static func companionSnapshot(_ wire: CoreCompanionStatus) -> CompanionStatusSnapshot {
+        var devices = wire.saved.map { saved in
+            CompanionDevice(
+                id: saved.peerId, name: saved.peerName, host: saved.host, port: saved.port, version: saved.version,
+                online: saved.online, active: saved.active, capabilities: saved.capabilities,
+                lastSyncText: syncText(saved.lastSyncAt)
+            )
+        }
+        if devices.isEmpty, wire.paired {
+            devices = [CompanionDevice(
+                id: wire.peerId, name: wire.peerName, host: wire.host, port: wire.port, version: "",
+                online: wire.online, active: true, capabilities: wire.capabilities, lastSyncText: syncText(wire.lastSyncAt)
+            )]
+        }
+        return CompanionStatusSnapshot(
+            paired: wire.paired, online: wire.online, activePeerId: wire.peerId, activePeerName: wire.peerName,
+            capabilities: wire.capabilities, devices: devices
+        )
+    }
+
+    /// "12-03 18:00 同步" in the device's time zone, or "尚未同步".
+    static func syncText(_ rfc3339: String, timeZone: TimeZone = .current) -> String {
+        guard !rfc3339.isEmpty, let date = ISO8601DateFormatter().date(from: rfc3339) else { return "尚未同步" }
+        let formatter = DateFormatter()
+        formatter.locale = Locale(identifier: "zh_CN")
+        formatter.timeZone = timeZone
+        formatter.dateFormat = "MM-dd HH:mm"
+        return formatter.string(from: date) + " 同步"
+    }
+
+    // MARK: - Settings
+
+    private static let scaleIDs: [(VideoScaleOption, String)] = [
+        (.fitCenter, "fit_center"), (.fitTop, "fit_top"), (.cropZoom, "crop_zoom"), (.stretchFill, "stretch_fill"),
+    ]
+
+    /// Settings-page labels for the core's Bilibili audio tiers; a wire tier reads as its first label.
+    private static let biliAudioTiers: [(label: String, wire: String)] = [
+        ("无损（跳过杜比）", "flac"),
+        ("杜比全景声优先", ""),
+        ("Hi-Res 无损", "flac"),
+        ("192K 高品质", "192k"),
+        ("128K 省流", "132k"),
+        ("128K 省流", "64k"),
+    ]
+
+    private static let automaticQuality = "智能"
+
+    static func appSettings(from core: CoreSettings, local: AppSettings) -> AppSettings {
+        var app = local
+        app.oledAmbientGlow = !core.oledBlack
+        app.shortVideoScale = scaleIDs.first { $0.1 == core.shortVideoScale }?.0 ?? .fitCenter
+        app.defaultMode = core.defaultMode.known ?? local.defaultMode
+        app.autoplayNext = core.autoNext
+        app.skipIntroOutro = core.skipIntroOutro
+        app.loudnessNorm = core.loudnessNorm
+        app.defaultSpeed = Float(core.defaultSpeed)
+        app.danmakuEnabled = core.danmaku
+        app.danmakuDensity = Float(core.danmakuDensity)
+        app.danmakuFontScale = Float(core.danmakuSize)
+        app.danmakuOpacity = Float(core.danmakuOpacity)
+        app.danmakuArea = Float(core.danmakuArea)
+        app.subtitlesEnabled = core.subtitles
+        app.subtitlesBilingual = core.subtitleBilingual
+        app.subtitleFontScale = Float(core.subtitleSize)
+        app.preferredQuality = core.preferredQuality.isEmpty ? automaticQuality : core.preferredQuality
+        app.biliAudioTier = biliAudioTiers.first { $0.wire == core.biliAudioQuality }?.label ?? biliAudioTiers[0].label
+        app.skipLiveInShortFeed = core.skipLive
+        app.tiktokRegion = core.tiktokRegion
+        app.overseasProxyURL = core.proxyUrl
+        app.tvboxUseProxy = core.tvboxUseProxy
+        app.hiddenModes = Set(core.hiddenModes.compactMap(\.known))
+        app.newModesDisabled = core.newModesDisabled
+        return app
+    }
+
+    /// `app` written over `base`, keeping what the app does not show (theme, danmaku
+    /// block list, plugin modes' visibility) and the core's exact value where the app's
+    /// Float matches it.
+    static func coreSettings(from app: AppSettings, base: CoreSettings) -> CoreSettings {
+        func keep(_ old: Double, _ new: Float) -> Double {
+            Float(old) == new ? old : Double(new)
+        }
+        var core = base
+        core.oledBlack = !app.oledAmbientGlow
+        core.shortVideoScale = scaleIDs.first { $0.0 == app.shortVideoScale }?.1 ?? "fit_center"
+        core.defaultMode = CoreModeID(app.defaultMode)
+        core.autoNext = app.autoplayNext
+        core.skipIntroOutro = app.skipIntroOutro
+        core.loudnessNorm = app.loudnessNorm
+        core.defaultSpeed = keep(base.defaultSpeed, app.defaultSpeed)
+        core.danmaku = app.danmakuEnabled
+        core.danmakuDensity = keep(base.danmakuDensity, app.danmakuDensity)
+        core.danmakuSize = keep(base.danmakuSize, app.danmakuFontScale)
+        core.danmakuOpacity = keep(base.danmakuOpacity, app.danmakuOpacity)
+        core.danmakuArea = keep(base.danmakuArea, app.danmakuArea)
+        core.subtitles = app.subtitlesEnabled
+        core.subtitleBilingual = app.subtitlesBilingual
+        core.subtitleSize = keep(base.subtitleSize, app.subtitleFontScale)
+        core.preferredQuality = app.preferredQuality == automaticQuality ? "" : app.preferredQuality
+        if let tier = biliAudioTiers.first(where: { $0.label == app.biliAudioTier }),
+           biliAudioTiers.first(where: { $0.wire == base.biliAudioQuality })?.label != app.biliAudioTier {
+            core.biliAudioQuality = tier.wire
+        }
+        core.skipLive = app.skipLiveInShortFeed
+        core.tiktokRegion = app.tiktokRegion
+        core.proxyUrl = app.overseasProxyURL
+        core.tvboxUseProxy = app.tvboxUseProxy
+        let pluginHidden = base.hiddenModes.filter { $0.known == nil }
+        core.hiddenModes = pluginHidden + ModeID.allCases.filter(app.hiddenModes.contains).map(CoreModeID.init)
+        core.newModesDisabled = app.newModesDisabled
+        return core
+    }
+}

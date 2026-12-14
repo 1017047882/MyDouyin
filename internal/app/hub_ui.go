@@ -681,7 +681,7 @@ func (a *app) hubOpenItem(it hub.Item) {
 
 func (a *app) hubOpenShort(it hub.Item, fetch func(string) (dy.Video, error)) {
 	if a.hubUI.mode == hubPanelHistory {
-		p := &page{title: "观看历史", idx: -1, done: true}
+		p := &page{title: "观看历史", watchHistory: it.Source == hub.Douyin, idx: -1, done: true}
 		for _, row := range a.hubUI.items {
 			if row.Source != it.Source || row.Live || row.ID == "" || a.hubUI.unfinished && !row.Unfinished() {
 				continue

@@ -1,0 +1,820 @@
+import Foundation
+
+// Wire JSON types of the Go core's loopback API (internal/core/model.go and the
+// handlers in internal/core/server.go). Field names match the Go json tags one
+// for one; CoreContractTests decodes internal/core/testdata/contract_fixtures.json
+// into these types, so a renamed Go field fails the iOS tests.
+//
+// Go writes a nil slice or map as `null` and drops `omitempty` fields, so every
+// field that can arrive empty is @Lenient: `null` or a missing key decodes as
+// the type's empty value.
+
+// MARK: - Lenient decoding
+
+protocol WireDefaultable: Codable, Hashable {
+    init()
+}
+
+extension String: WireDefaultable {}
+extension Int: WireDefaultable {}
+extension Int64: WireDefaultable {}
+extension Double: WireDefaultable {}
+extension Bool: WireDefaultable {}
+extension Array: WireDefaultable where Element: Codable & Hashable {}
+extension Dictionary: WireDefaultable where Key == String, Value: Codable & Hashable {}
+
+/// A field that decodes `null` or a missing key as its type's empty value.
+@propertyWrapper
+struct Lenient<Value: WireDefaultable & Sendable>: Codable, Sendable, Hashable {
+    var wrappedValue: Value
+
+    init(wrappedValue: Value) {
+        self.wrappedValue = wrappedValue
+    }
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        wrappedValue = container.decodeNil() ? Value() : try container.decode(Value.self)
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        try container.encode(wrappedValue)
+    }
+}
+
+extension KeyedDecodingContainer {
+    func decode<Value: WireDefaultable & Sendable>(_ type: Lenient<Value>.Type, forKey key: Key) throws -> Lenient<Value> {
+        try decodeIfPresent(type, forKey: key) ?? Lenient(wrappedValue: Value())
+    }
+}
+
+// MARK: - JSON values
+
+/// Any JSON value: `extra` maps, event payloads and bridge params.
+enum JSONValue: Codable, Sendable, Hashable {
+    case string(String)
+    case int(Int)
+    case double(Double)
+    case bool(Bool)
+    case array([JSONValue])
+    case object([String: JSONValue])
+    case null
+
+    init(from decoder: any Decoder) throws {
+        let container = try decoder.singleValueContainer()
+        if container.decodeNil() {
+            self = .null
+        } else if let value = try? container.decode(Bool.self) {
+            self = .bool(value)
+        } else if let value = try? container.decode(Int.self) {
+            self = .int(value)
+        } else if let value = try? container.decode(Double.self) {
+            self = .double(value)
+        } else if let value = try? container.decode(String.self) {
+            self = .string(value)
+        } else if let value = try? container.decode([JSONValue].self) {
+            self = .array(value)
+        } else {
+            self = .object(try container.decode([String: JSONValue].self))
+        }
+    }
+
+    func encode(to encoder: any Encoder) throws {
+        var container = encoder.singleValueContainer()
+        switch self {
+        case .string(let value): try container.encode(value)
+        case .int(let value): try container.encode(value)
+        case .double(let value): try container.encode(value)
+        case .bool(let value): try container.encode(value)
+        case .array(let value): try container.encode(value)
+        case .object(let value): try container.encode(value)
+        case .null: try container.encodeNil()
+        }
+    }
+
+    var stringValue: String? {
+        if case .string(let value) = self { return value }
+        return nil
+    }
+
+    subscript(key: String) -> JSONValue? {
+        if case .object(let object) = self { return object[key] }
+        return nil
+    }
+}
+
+// MARK: - Open string enums
+
+/// A mode id as the core sends it. Plugin modes are not in `ModeID`, so the
+/// wire keeps the raw string.
+struct CoreModeID: RawRepresentable, WireDefaultable, Sendable, ExpressibleByStringLiteral, CustomStringConvertible {
+    let rawValue: String
+
+    init(rawValue: String) { self.rawValue = rawValue }
+    init() { self.init(rawValue: "") }
+    init(stringLiteral value: String) { self.init(rawValue: value) }
+    init(_ mode: ModeID) { self.init(rawValue: mode.rawValue) }
+
+    var description: String { rawValue }
+    var known: ModeID? { ModeID(rawValue: rawValue) }
+}
+
+/// What an error asks of the app (internal/core/errors.go). Unknown actions decode as themselves.
+struct CoreErrorAction: RawRepresentable, WireDefaultable, Sendable, ExpressibleByStringLiteral {
+    let rawValue: String
+
+    init(rawValue: String) { self.rawValue = rawValue }
+    init() { self.init(rawValue: "none") }
+    init(stringLiteral value: String) { self.init(rawValue: value) }
+
+    static let none: CoreErrorAction = "none"
+    static let login: CoreErrorAction = "login"
+    static let proxy: CoreErrorAction = "proxy"
+    static let companion: CoreErrorAction = "companion"
+    static let retry: CoreErrorAction = "retry"
+}
+
+// MARK: - Errors (internal/core/errors.go)
+
+struct CoreErrorDetail: Codable, Sendable, Hashable {
+    @Lenient var code: String = ""
+    @Lenient var message: String = ""
+    @Lenient var action: CoreErrorAction = .none
+}
+
+struct CoreErrorEnvelope: Codable, Sendable, Hashable {
+    var error: CoreErrorDetail
+}
+
+// MARK: - Lifecycle (internal/core/core.go Config and Info)
+
+struct CoreStartConfig: Codable, Sendable, Hashable {
+    var deviceId: String
+    var deviceName: String
+    var appVersion: String
+    var systemProxy: String = ""
+    var enableRemoteWeb: Bool = false
+    var apiPort: Int = 0
+    var remotePort: Int = 0
+}
+
+/// What `MyDouyinCoreStart` returns: where the API listens and its token.
+struct CoreEndpoint: Codable, Sendable, Hashable {
+    @Lenient var apiBaseUrl: String = ""
+    @Lenient var mediaBaseUrl: String = ""
+    @Lenient var remoteWebUrl: String = ""
+    @Lenient var token: String = ""
+    @Lenient var error: String = ""
+}
+
+struct CoreHealth: Codable, Sendable, Hashable {
+    @Lenient var ok: Bool = false
+    @Lenient var version: String = ""
+    @Lenient var remoteWebUrl: String = ""
+    @Lenient var companionOnline: Bool = false
+}
+
+struct CoreOK: Codable, Sendable, Hashable {
+    @Lenient var ok: Bool = false
+}
+
+// MARK: - Modes & browsing
+
+struct CoreModeInfo: Codable, Sendable, Hashable {
+    var id: CoreModeID
+    @Lenient var name: String = ""
+    @Lenient var label: String = ""
+    @Lenient var group: String = ""
+    @Lenient var accentColor: String = ""
+    @Lenient var isVertical: Bool = false
+    @Lenient var ready: Bool = false
+    @Lenient var signedIn: Bool = false
+    @Lenient var needsLogin: Bool = false
+    @Lenient var needsProxy: Bool = false
+    @Lenient var capabilities: [String] = []
+    @Lenient var iconUrl: String = ""
+    @Lenient var isPlugin: Bool = false
+}
+
+struct CoreModesResponse: Codable, Sendable, Hashable {
+    @Lenient var modes: [CoreModeInfo] = []
+}
+
+struct CoreMediaCard: Codable, Sendable, Hashable {
+    var source: CoreModeID
+    var id: String
+    @Lenient var title: String = ""
+    @Lenient var subtitle: String = ""
+    @Lenient var author: String = ""
+    @Lenient var authorId: String = ""
+    @Lenient var cover: String = ""
+    /// "auto" or "heic".
+    @Lenient var coverFormat: String = ""
+    /// "16:9", "2:3", "3:4" or "9:16".
+    @Lenient var aspect: String = ""
+    @Lenient var badge: String = ""
+    @Lenient var score: String = ""
+    @Lenient var durationSec: Int = 0
+    @Lenient var progressSec: Int = 0
+    @Lenient var episode: Int = 0
+    @Lenient var totalEpisodes: Int = 0
+    @Lenient var ref: Int64 = 0
+    @Lenient var isLive: Bool = false
+    @Lenient var isVertical: Bool = false
+    /// RFC 3339 time, possibly with fractional seconds; nil when never watched.
+    var watchedAt: String? = nil
+    @Lenient var extra: [String: JSONValue] = [:]
+}
+
+struct CoreChannelTab: Codable, Sendable, Hashable {
+    var id: String
+    @Lenient var title: String = ""
+    /// shelves grid short_feed live mine sources disk
+    @Lenient var kind: String = "shelves"
+}
+
+struct CoreChannelsResponse: Codable, Sendable, Hashable {
+    @Lenient var channels: [CoreChannelTab] = []
+}
+
+struct CoreFilterOption: Codable, Sendable, Hashable {
+    @Lenient var value: String = ""
+    @Lenient var label: String = ""
+}
+
+struct CoreFilterGroup: Codable, Sendable, Hashable {
+    @Lenient var key: String = ""
+    @Lenient var label: String = ""
+    @Lenient var options: [CoreFilterOption] = []
+}
+
+struct CoreShelf: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+    @Lenient var aspect: String = ""
+    @Lenient var items: [CoreMediaCard] = []
+    @Lenient var hasMore: Bool = false
+    @Lenient var cursor: String = ""
+}
+
+struct CoreFeedPage: Codable, Sendable, Hashable {
+    var hero: CoreMediaCard? = nil
+    @Lenient var shelves: [CoreShelf] = []
+    @Lenient var items: [CoreMediaCard] = []
+    @Lenient var filters: [CoreFilterGroup] = []
+    @Lenient var nextCursor: String = ""
+    @Lenient var hasMore: Bool = false
+}
+
+struct CoreEpisode: Codable, Sendable, Hashable {
+    @Lenient var index: Int = 0
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+    @Lenient var ref: Int64 = 0
+    @Lenient var durationSec: Int = 0
+    @Lenient var url: String = ""
+    @Lenient var extra: [String: JSONValue] = [:]
+}
+
+struct CoreRoute: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var episodes: [CoreEpisode] = []
+}
+
+struct CoreDetail: Codable, Sendable, Hashable {
+    var card: CoreMediaCard
+    @Lenient var description: String = ""
+    @Lenient var tags: [String] = []
+    @Lenient var year: String = ""
+    @Lenient var area: String = ""
+    @Lenient var actors: [String] = []
+    @Lenient var routes: [CoreRoute] = []
+    @Lenient var resumeRouteId: String = ""
+    @Lenient var resumeEpisodeIndex: Int = 0
+    @Lenient var resumePositionSec: Int = 0
+    @Lenient var related: [CoreMediaCard] = []
+    @Lenient var canCollect: Bool = false
+    @Lenient var collected: Bool = false
+    @Lenient var canFollow: Bool = false
+    @Lenient var followed: Bool = false
+}
+
+struct CoreCommentReply: Codable, Sendable, Hashable {
+    @Lenient var author: String = ""
+    @Lenient var text: String = ""
+    @Lenient var images: [String] = []
+}
+
+struct CoreComment: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var author: String = ""
+    @Lenient var avatar: String = ""
+    @Lenient var text: String = ""
+    @Lenient var timeText: String = ""
+    @Lenient var likeCount: Int64 = 0
+    @Lenient var replyCount: Int64 = 0
+    @Lenient var images: [String] = []
+    @Lenient var replies: [CoreCommentReply] = []
+}
+
+struct CoreCommentPage: Codable, Sendable, Hashable {
+    @Lenient var items: [CoreComment] = []
+    @Lenient var nextCursor: String = ""
+    @Lenient var hasMore: Bool = false
+}
+
+// MARK: - Search
+
+struct CoreSearchSection: Codable, Sendable, Hashable {
+    var source: CoreModeID
+    @Lenient var kind: String = ""
+    @Lenient var label: String = ""
+    @Lenient var items: [CoreMediaCard] = []
+    @Lenient var error: String = ""
+    @Lenient var errorCode: String = ""
+    @Lenient var nextCursor: String = ""
+    @Lenient var localType3: [String] = []
+    @Lenient var skippedType3: [String] = []
+}
+
+struct CoreSearchResponse: Codable, Sendable, Hashable {
+    @Lenient var sections: [CoreSearchSection] = []
+}
+
+struct CoreSuggestResponse: Codable, Sendable, Hashable {
+    @Lenient var suggestions: [String] = []
+    @Lenient var hot: [String] = []
+    @Lenient var recent: [String] = []
+}
+
+// MARK: - Playback
+
+struct CorePlayRequest: Codable, Sendable, Hashable {
+    var source: CoreModeID
+    var id: String
+    @Lenient var routeId: String = ""
+    @Lenient var episodeIndex: Int = 0
+    @Lenient var episodeId: String = ""
+    @Lenient var quality: String = ""
+    @Lenient var audioQuality: String = ""
+    @Lenient var extra: [String: JSONValue] = [:]
+    /// Keeps an earlier live session open alongside this one (multi-live grid).
+    var keepLive: Bool? = nil
+}
+
+struct CoreQuality: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var label: String = ""
+    @Lenient var active: Bool = false
+}
+
+struct CoreRouteRef: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var active: Bool = false
+}
+
+struct CoreSubtitle: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var label: String = ""
+    @Lenient var lang: String = ""
+    @Lenient var url: String = ""
+    /// "vtt" or "srt".
+    @Lenient var format: String = ""
+    @Lenient var bilingual: Bool = false
+}
+
+struct CoreDanmakuInfo: Codable, Sendable, Hashable {
+    @Lenient var supported: Bool = false
+    /// "vod" or "live".
+    @Lenient var mode: String = ""
+    @Lenient var endpoint: String = ""
+    @Lenient var wsEndpoint: String = ""
+}
+
+struct CorePlayActions: Codable, Sendable, Hashable {
+    @Lenient var canLike: Bool = false
+    @Lenient var liked: Bool = false
+    @Lenient var canCollect: Bool = false
+    @Lenient var collected: Bool = false
+    @Lenient var canFollow: Bool = false
+    @Lenient var followed: Bool = false
+    @Lenient var likeCount: Int64 = 0
+    @Lenient var commentCount: Int64 = 0
+}
+
+struct CoreChapter: Codable, Sendable, Hashable {
+    @Lenient var title: String = ""
+    @Lenient var startSec: Int = 0
+    @Lenient var endSec: Int = 0
+    @Lenient var cover: String = ""
+}
+
+struct CorePlaySession: Codable, Sendable, Hashable {
+    @Lenient var sessionId: String = ""
+    var source: CoreModeID
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+    @Lenient var subtitle: String = ""
+    @Lenient var author: String = ""
+    @Lenient var authorId: String = ""
+    @Lenient var authorAvatar: String = ""
+    @Lenient var cover: String = ""
+    @Lenient var isLive: Bool = false
+    @Lenient var isVertical: Bool = false
+    @Lenient var aspectRatio: Double = 0
+    @Lenient var streamUrl: String = ""
+    /// "hls", "dash" or "progressive".
+    @Lenient var streamType: String = ""
+    @Lenient var headers: [String: String] = [:]
+    @Lenient var audioUrl: String = ""
+    @Lenient var volumeGain: Double = 0
+    @Lenient var durationSec: Int = 0
+    @Lenient var resumePositionSec: Int = 0
+    @Lenient var skipIntroSec: Int = 0
+    @Lenient var skipOutroSec: Int = 0
+    @Lenient var qualities: [CoreQuality] = []
+    @Lenient var audioQualities: [CoreQuality] = []
+    @Lenient var routes: [CoreRouteRef] = []
+    @Lenient var episodes: [CoreEpisode] = []
+    @Lenient var currentEpisodeIndex: Int = 0
+    @Lenient var chapters: [CoreChapter] = []
+    @Lenient var subtitles: [CoreSubtitle] = []
+    var danmaku: CoreDanmakuInfo = CoreDanmakuInfo()
+    var actions: CorePlayActions = CorePlayActions()
+    var nextCard: CoreMediaCard? = nil
+}
+
+struct CoreProgressReport: Codable, Sendable, Hashable {
+    @Lenient var sessionId: String = ""
+    var source: CoreModeID
+    var id: String
+    @Lenient var episodeIndex: Int = 0
+    @Lenient var ref: Int64 = 0
+    @Lenient var positionSec: Int = 0
+    @Lenient var durationSec: Int = 0
+    @Lenient var finished: Bool = false
+    @Lenient var flush: Bool = false
+    var card: CoreMediaCard
+}
+
+struct CoreInteraction: Codable, Sendable, Hashable {
+    var source: CoreModeID
+    var id: String
+    @Lenient var authorId: String = ""
+    /// like collect follow coin triple dislike
+    var action: String
+    var on: Bool
+}
+
+struct CoreDanmakuItem: Codable, Sendable, Hashable {
+    @Lenient var timeSec: Double = 0
+    @Lenient var text: String = ""
+    @Lenient var color: String = ""
+    /// 1 scroll, 4 bottom, 5 top.
+    @Lenient var mode: Int = 1
+    @Lenient var size: Int = 25
+}
+
+struct CoreDanmakuPage: Codable, Sendable, Hashable {
+    @Lenient var items: [CoreDanmakuItem] = []
+}
+
+struct CoreHistoryResponse: Codable, Sendable, Hashable {
+    @Lenient var items: [CoreMediaCard] = []
+}
+
+// MARK: - MyTV sources, disks and live (internal/core/tvbox_api.go)
+
+struct CoreTvboxSourceEntry: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var url: String = ""
+    @Lenient var kind: String = ""
+    @Lenient var userAgent: String = ""
+    @Lenient var username: String = ""
+    @Lenient var rootPath: String = ""
+    @Lenient var active: Bool = false
+    @Lenient var fromSub: Bool = false
+}
+
+struct CoreTvboxSite: Codable, Sendable, Hashable {
+    @Lenient var key: String = ""
+    @Lenient var name: String = ""
+    @Lenient var type: String = ""
+    @Lenient var searchable: Bool = false
+    @Lenient var active: Bool = false
+}
+
+struct CoreTvboxSources: Codable, Sendable, Hashable {
+    @Lenient var subscriptions: [CoreTvboxSourceEntry] = []
+    @Lenient var disks: [CoreTvboxSourceEntry] = []
+    @Lenient var lives: [CoreTvboxSourceEntry] = []
+    @Lenient var activeSubId: String = ""
+    @Lenient var tmdbKey: String = ""
+    @Lenient var sites: [CoreTvboxSite] = []
+    @Lenient var skippedType3: [String] = []
+    @Lenient var localType3: [String] = []
+    @Lenient var engineUrl: String = ""
+    @Lenient var filterAds: Bool = false
+}
+
+struct CoreTvboxSourceInput: Codable, Sendable, Hashable {
+    /// sub disk live tmdb
+    var kind: String
+    @Lenient var name: String = ""
+    var url: String
+    @Lenient var userAgent: String = ""
+    /// For disks: openlist or webdav.
+    @Lenient var type: String = ""
+    @Lenient var username: String = ""
+    @Lenient var password: String = ""
+    @Lenient var token: String = ""
+}
+
+struct CoreTvboxSourceAdded: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var kind: String = ""
+    @Lenient var name: String = ""
+}
+
+struct CoreDiskEntry: Codable, Sendable, Hashable {
+    /// A playable MyTV id (`remote:<disk>` + path).
+    @Lenient var id: String = ""
+    @Lenient var cover: String = ""
+    @Lenient var name: String = ""
+    @Lenient var path: String = ""
+    @Lenient var isDir: Bool = false
+    @Lenient var size: Int64 = 0
+    @Lenient var isVideo: Bool = false
+    @Lenient var url: String = ""
+}
+
+struct CoreDiskListing: Codable, Sendable, Hashable {
+    @Lenient var entries: [CoreDiskEntry] = []
+}
+
+struct CoreLiveChannel: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var logo: String = ""
+    @Lenient var urls: [String] = []
+    @Lenient var group: String = ""
+}
+
+struct CoreLiveGroup: Codable, Sendable, Hashable {
+    @Lenient var name: String = ""
+    @Lenient var channels: [CoreLiveChannel] = []
+}
+
+struct CoreLiveGroups: Codable, Sendable, Hashable {
+    @Lenient var groups: [CoreLiveGroup] = []
+}
+
+// MARK: - Fanqie (internal/core/mode_fanqie.go)
+
+struct CoreReadChapter: Codable, Sendable, Hashable {
+    @Lenient var bookId: String = ""
+    @Lenient var bookTitle: String = ""
+    @Lenient var itemId: String = ""
+    @Lenient var title: String = ""
+    @Lenient var index: Int = 0
+    @Lenient var total: Int = 0
+    @Lenient var prevId: String = ""
+    @Lenient var nextId: String = ""
+    @Lenient var paragraphs: [String] = []
+    /// Where to resume within this chapter.
+    @Lenient var paragraph: Int = 0
+    @Lenient var locked: Bool = false
+    @Lenient var notice: String = ""
+}
+
+struct CoreReadProgress: Codable, Sendable, Hashable {
+    var bookId: String
+    var itemId: String
+    var paragraph: Int
+}
+
+// MARK: - Accounts
+
+struct CoreAuthState: Codable, Sendable, Hashable {
+    @Lenient var signedIn: Bool = false
+    @Lenient var account: String = ""
+    @Lenient var canQr: Bool = false
+    @Lenient var canImport: Bool = false
+}
+
+struct CoreAuthStatus: Codable, Sendable, Hashable {
+    @Lenient var modes: [String: CoreAuthState] = [:]
+}
+
+struct CoreQRStart: Codable, Sendable, Hashable {
+    @Lenient var sessionId: String = ""
+    @Lenient var qrUrl: String = ""
+    @Lenient var userCode: String = ""
+    @Lenient var verificationUrl: String = ""
+    @Lenient var expiresInSec: Int = 180
+    @Lenient var pollIntervalSec: Int = 2
+    @Lenient var hint: String = ""
+}
+
+struct CoreQRPoll: Codable, Sendable, Hashable {
+    @Lenient var qrUrl: String = ""
+    @Lenient var slowDown: Bool = false
+    /// waiting scanned confirmed expired failed
+    @Lenient var status: String = "waiting"
+    @Lenient var account: String = ""
+    @Lenient var message: String = ""
+}
+
+/// One cookie as the core reads and writes them (internal/dy/write.go Cookie).
+struct CoreCookie: Codable, Sendable, Hashable {
+    var name: String
+    var value: String
+    @Lenient var domain: String = ""
+    @Lenient var path: String = "/"
+    /// Unix seconds; 0 for a session cookie.
+    @Lenient var expires: Int64 = 0
+    @Lenient var secure: Bool = false
+    @Lenient var httpOnly: Bool = false
+    var localWeb: Bool? = nil
+}
+
+// MARK: - Settings (internal/core/settings.go)
+
+struct CoreSettings: Codable, Sendable, Hashable {
+    /// "dark" or "oled".
+    @Lenient var theme: String = "dark"
+    @Lenient var proxyUrl: String = ""
+    @Lenient var tvboxUseProxy: Bool = false
+    @Lenient var tvboxLocalT3: Bool = false
+    @Lenient var skipLive: Bool = false
+    @Lenient var hideDouyinPicks: Bool = false
+    @Lenient var autoNext: Bool = true
+    @Lenient var danmaku: Bool = true
+    @Lenient var danmakuDensity: Double = 1
+    @Lenient var danmakuSize: Double = 1
+    @Lenient var danmakuOpacity: Double = 0.85
+    @Lenient var danmakuArea: Double = 0.35
+    @Lenient var danmakuBlock: [String] = []
+    @Lenient var subtitles: Bool = true
+    @Lenient var subtitleBilingual: Bool = true
+    @Lenient var subtitleSize: Double = 1
+    @Lenient var oledBlack: Bool = false
+    /// fit_center fit_top crop_zoom stretch_fill
+    @Lenient var shortVideoScale: String = "fit_center"
+    @Lenient var skipIntroOutro: Bool = true
+    @Lenient var loudnessNorm: Bool = true
+    @Lenient var defaultSpeed: Double = 1
+    @Lenient var tiktokRegion: String = "US"
+    @Lenient var defaultMode: CoreModeID = "tvbox"
+    /// A quality name, or "" for automatic.
+    @Lenient var preferredQuality: String = ""
+    /// "" (Dolby first), flac, 192k, 132k or 64k.
+    @Lenient var biliAudioQuality: String = ""
+    @Lenient var hiddenModes: [CoreModeID] = []
+    @Lenient var newModesDisabled: Bool = false
+    @Lenient var knownModes: [CoreModeID] = []
+}
+
+struct CoreProxyUpdate: Codable, Sendable, Hashable {
+    var proxyUrl: String
+}
+
+// MARK: - Companion (internal/core/companion.go)
+
+struct CoreCompanionPeer: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var name: String = ""
+    @Lenient var host: String = ""
+    @Lenient var port: Int = 0
+    @Lenient var version: String = ""
+
+    private enum CodingKeys: String, CodingKey {
+        case id, name, host, port
+        case version = "ver"
+    }
+}
+
+struct CoreCompanionPeers: Codable, Sendable, Hashable {
+    @Lenient var peers: [CoreCompanionPeer] = []
+}
+
+struct CorePairRequest: Codable, Sendable, Hashable {
+    var host: String
+    /// 0 asks the core to probe the desktop's port.
+    var port: Int
+    var code: String
+}
+
+struct CorePairResult: Codable, Sendable, Hashable {
+    @Lenient var paired: Bool = false
+    @Lenient var peerId: String = ""
+    @Lenient var peerName: String = ""
+}
+
+struct CoreSavedCompanion: Codable, Sendable, Hashable {
+    @Lenient var peerId: String = ""
+    @Lenient var peerName: String = ""
+    @Lenient var host: String = ""
+    @Lenient var port: Int = 0
+    @Lenient var version: String = ""
+    @Lenient var active: Bool = false
+    @Lenient var online: Bool = false
+    @Lenient var capabilities: [String] = []
+    @Lenient var lastSyncAt: String = ""
+    @Lenient var hasSnapshot: Bool = false
+    @Lenient var snapshotFiles: Int = 0
+}
+
+struct CoreCompanionStatus: Codable, Sendable, Hashable {
+    @Lenient var paired: Bool = false
+    @Lenient var online: Bool = false
+    @Lenient var peerId: String = ""
+    @Lenient var peerName: String = ""
+    @Lenient var host: String = ""
+    @Lenient var port: Int = 0
+    @Lenient var capabilities: [String] = []
+    @Lenient var lastSyncAt: String = ""
+    @Lenient var saved: [CoreSavedCompanion] = []
+}
+
+struct CoreCompanionSyncResult: Codable, Sendable, Hashable {
+    @Lenient var files: Int = 0
+    @Lenient var history: Int = 0
+}
+
+struct CoreActivateCompanionRequest: Codable, Sendable, Hashable {
+    var peerId: String
+}
+
+struct CoreActivateCompanionResult: Codable, Sendable, Hashable {
+    @Lenient var ok: Bool = false
+    @Lenient var peerId: String = ""
+    @Lenient var peerName: String = ""
+    @Lenient var online: Bool = false
+    @Lenient var appliedSnapshot: Bool = false
+    @Lenient var lastSyncAt: String = ""
+}
+
+// MARK: - Events and the native bridge (internal/core/events.go, bridge.go, web.go)
+
+/// One frame of WS /api/v1/events.
+struct CoreEvent: Codable, Sendable, Hashable {
+    var type: String
+    var payload: JSONValue = .null
+
+    static let remoteSearch = "remote.search"
+    static let remoteOpen = "remote.open"
+    static let remoteSourceAdded = "remote.source_added"
+    static let remoteProxyUpdated = "remote.proxy_updated"
+    static let remoteKey = "remote.key"
+    static let companionHandoff = "companion.handoff"
+    static let companionStatus = "companion.status"
+    static let authUpdated = "auth.updated"
+    static let toast = "toast"
+}
+
+/// A request the core sends down WS /api/v1/native/bridge.
+struct CoreBridgeRequest: Codable, Sendable, Hashable {
+    var id: String
+    var method: String
+    var params: JSONValue = .null
+}
+
+/// The app's answer to a bridge request of the same id: a result or an error.
+struct CoreBridgeReply: Codable, Sendable, Hashable {
+    var id: String
+    var result: JSONValue? = nil
+    @Lenient var error: String = ""
+}
+
+/// `webview.eval` params: `js` is an expression whose value is a Promise of a JSON string.
+struct CoreWebEvalParams: Codable, Sendable, Hashable {
+    var url: String
+    var js: String
+    @Lenient var timeoutMs: Int = 15_000
+    @Lenient var blank: Bool = false
+    @Lenient var seedCookies: [CoreCookie] = []
+}
+
+struct CoreWebEvalResult: Codable, Sendable, Hashable {
+    var value: String
+    var cookies: [CoreCookie]
+}
+
+// MARK: - Coding
+
+enum CoreJSON {
+    static func decoder() -> JSONDecoder {
+        JSONDecoder()
+    }
+
+    static func encoder() -> JSONEncoder {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        return encoder
+    }
+}
