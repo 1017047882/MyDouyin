@@ -857,6 +857,7 @@ type dms struct {
 	account   string
 	jump      string // notification target, resolved by ID when the inbox arrives
 	open      int
+	scroll    ui.ScrollState
 	loading   bool
 	msg       string
 	works     map[string]dy.Video
@@ -905,6 +906,7 @@ func (a *app) openChat(d *dms, i int) {
 	a.saveDMDraft(d)
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
 	d.open = i
+	d.scroll = ui.ScrollState{}
 	d.draft, d.sendError = d.drafts[d.chats[i].ID], ""
 	if d.works == nil {
 		d.works = map[string]dy.Video{}
