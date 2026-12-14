@@ -518,9 +518,10 @@ type HotWord struct {
 
 // --- Phase 3 Types: Dynamic, Library, Space, Live, and PGC ---
 
-// DynamicPost holds the full body, pictures, and forwarded content of one
-// Bilibili dynamic feed post.
+// DynamicPost holds the feed preview. BodyRef addresses the original work
+// even when ID and the comment thread belong to a forward.
 type DynamicPost struct {
+	BodyRef      PostRef
 	ID           string
 	Kind         string // "draw", "word", "article", "forward"
 	CommentOID   int64
