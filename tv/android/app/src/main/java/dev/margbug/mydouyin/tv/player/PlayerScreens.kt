@@ -306,6 +306,17 @@ internal fun shortStageOverlay(
     }
 }
 
+/** The choices for [TvSettings.danmakuLines]: 0 fills the area, the rest hold a big screen to a few rows (#748). */
+internal val DANMAKU_LINES = listOf(0, 2, 3, 4, 5, 6)
+
+internal fun danmakuLinesLabel(lines: Int) = if (lines == 0) "自动" else "$lines 行"
+
+/** The rows that fit in [heightPx], at most [maxLines] when it is set. */
+internal fun danmakuLanes(heightPx: Float, lineHeightPx: Float, maxLines: Int): Int {
+    val fit = (heightPx / lineHeightPx).toInt().coerceAtLeast(1)
+    return if (maxLines > 0) minOf(fit, maxLines) else fit
+}
+
 /** Canvas danmaku in the top [TvSettings.danmakuArea] of the video; only draw invalidates per frame. */
 @Composable
 fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, modifier: Modifier = Modifier) {
@@ -326,7 +337,7 @@ fun DanmakuLayer(pb: PlaybackController, settings: TvSettings, live: Boolean, mo
     val baseSp = 22f * settings.danmakuFontScale
     Canvas(modifier.fillMaxWidth().fillMaxHeight(settings.danmakuArea).clipToBounds()) {
         val lineH = baseSp.sp.toPx() * 1.45f
-        pb.danmaku.laneCount = (size.height / lineH).toInt().coerceAtLeast(1)
+        pb.danmaku.laneCount = danmakuLanes(size.height, lineH, settings.danmakuLines)
         bullets.forEach { b ->
             val layout: TextLayoutResult = measurer.measure(
                 b.text,
@@ -1331,6 +1342,9 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                         }
                         items(listOf(0.25f, 0.35f, 0.5f, 1f)) { a ->
                             PillButton("区域 ${(a * 100).toInt()}%", { vm.updateSettings { it.copy(danmakuArea = a) } }, selected = vm.settings.danmakuArea == a)
+                        }
+                        items(DANMAKU_LINES) { n ->
+                            PillButton("行数 ${danmakuLinesLabel(n)}", { vm.updateSettings { it.copy(danmakuLines = n) } }, selected = vm.settings.danmakuLines == n)
                         }
                     }
                     DrawerTab.SKIP -> item {

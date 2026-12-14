@@ -31,8 +31,12 @@ import okhttp3.Response
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
 
+// Pre-N TV decoders fall behind on 1080p HEVC whatever the SoC (Amlogic #734, HiSilicon #735).
+internal val legacyHevcDecoder: Boolean
+    get() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.M
+
 internal val legacyAmlogic: Boolean
-    get() = Build.VERSION.SDK_INT <= Build.VERSION_CODES.M && Build.HARDWARE.equals("amlogic", ignoreCase = true)
+    get() = legacyHevcDecoder && Build.HARDWARE.equals("amlogic", ignoreCase = true)
 
 /** A non-2xx reply from the core, carrying the contract's error body (§4). */
 class CoreException(val status: Int, val detail: ErrorDetail) :
@@ -139,7 +143,7 @@ class CoreClient(
     // --- playback ---
 
     suspend fun play(request: PlayRequest): PlaySession {
-        val body = if (request.source == Mode.HONGGUO && legacyAmlogic) {
+        val body = if (request.source == Mode.HONGGUO && legacyHevcDecoder) {
             request.copy(extra = JsonObject(request.extra + ("legacyHevc" to JsonPrimitive(true))))
         } else request
         return post(v1("play"), body)

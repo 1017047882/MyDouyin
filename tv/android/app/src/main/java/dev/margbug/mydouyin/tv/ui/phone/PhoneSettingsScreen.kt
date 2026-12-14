@@ -68,7 +68,9 @@ import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvUpdate
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.WebLoginSite
+import dev.margbug.mydouyin.tv.player.DANMAKU_LINES
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.danmakuLinesLabel
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.ModeGroup
 import dev.margbug.mydouyin.tv.ui.ModeIcon
@@ -516,6 +518,16 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                                 if (abs(next - s.danmakuArea) >= 0.001f) {
                                     set { it.copy(danmakuArea = next) }
                                 }
+                            },
+                        )
+                        SettingsSliderRow(
+                            title = "最多行数",
+                            valueLabel = danmakuLinesLabel(s.danmakuLines),
+                            normalizedValue = DANMAKU_LINES.indexOf(s.danmakuLines).coerceAtLeast(0).toFloat() / DANMAKU_LINES.lastIndex,
+                            enabled = s.danmakuEnabled,
+                            onNormalizedChange = { norm ->
+                                val next = DANMAKU_LINES[(norm * DANMAKU_LINES.lastIndex).roundToInt()]
+                                if (next != s.danmakuLines) set { it.copy(danmakuLines = next) }
                             },
                         )
 
@@ -1257,12 +1269,13 @@ private val SAMPLE_DANMAKU_LINES = listOf(
 private fun DanmakuCinemaPreview(settings: TvSettings) {
     val areaFraction = settings.danmakuArea.coerceIn(0.25f, 1f)
     val opacity = settings.danmakuOpacity.coerceIn(0.2f, 1f)
-    val maxTracks = when {
+    val areaTracks = when {
         areaFraction <= 0.30f -> 2
         areaFraction <= 0.45f -> 3
         areaFraction <= 0.72f -> 4
         else -> 5
     }
+    val maxTracks = if (settings.danmakuLines > 0) minOf(areaTracks, settings.danmakuLines) else areaTracks
     val visibleCount = (maxTracks * settings.danmakuDensity.coerceIn(0.1f, 1f))
         .roundToInt()
         .coerceIn(1, SAMPLE_DANMAKU_LINES.size)
