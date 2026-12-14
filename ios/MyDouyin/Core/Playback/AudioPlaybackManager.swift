@@ -73,7 +73,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
 
     // MARK: - AudioPlaybackControlling
 
-    func start(card: MediaCard, episodeIndex: Int) {
+    func start(card: MediaCard, episodeIndex: Int?) {
         installRemoteCommands()
         guard let repository = store.coreRepository else {
             // No core: the catalogue's sample track, without sound.
@@ -95,7 +95,12 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
             anchor = card.author
             loadArtwork(card.coverURL)
         }
-        currentIndex = max(0, episodeIndex)
+        if sameAlbum && episodeIndex == nil {
+            // Already this album: keep the episode on air.
+            if !isPlaying { togglePlayPause() }
+            return
+        }
+        currentIndex = max(0, episodeIndex ?? 0)
         isPlaying = true
         publish()
         if sameAlbum {
@@ -110,6 +115,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
             guard let self, token == self.generation else { return }
             if let detail {
                 self.playlist = detail.routes.first?.episodes ?? []
+                if episodeIndex == nil { self.currentIndex = max(0, detail.resumeEpisodeIndex) }
                 if !detail.seriesTitle.isEmpty { self.albumTitle = detail.seriesTitle }
                 if !detail.studioName.isEmpty { self.anchor = detail.studioName }
             }
@@ -403,9 +409,15 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
         guard let url else { return }
         Task { [weak self] in
             guard let image = try? await ImagePipeline.shared.image(for: url), let self, self.artworkURL == url else { return }
-            self.artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+            self.artwork = Self.nowPlayingArtwork(image)
             self.updateNowPlaying()
         }
+    }
+
+    /// MediaPlayer calls the image handler on its own queue: built here, outside the main actor,
+    /// the handler carries no main-actor isolation for Swift to trap on.
+    nonisolated private static func nowPlayingArtwork(_ image: UIImage) -> MPMediaItemArtwork {
+        MPMediaItemArtwork(boundsSize: image.size) { _ in image }
     }
 
     private func installRemoteCommands() {

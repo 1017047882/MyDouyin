@@ -298,9 +298,50 @@ struct MediaCard: Hashable, Sendable {
         return String(format: "%02d:%02d", m, s)
     }
 
-    var opensDirectlyInPlayer: Bool {
-        source == .douyin || source == .tiktok || source == .live
+    /// Where a tap on the card goes. Anything playable plays at once; the detail page is reached
+    /// from its long-press menu, and episodes and seasons are picked inside the player.
+    var destination: CardDestination {
+        let kind = extra["kind"]?.stringValue
+        if kind == "user" || id.hasPrefix("user:") { return .creator }
+        // A Bilibili post has no stream; only the detail page shows it.
+        if kind == "dynamic" || id.hasPrefix("dyn:") { return .post }
+        if extra["reservationOnly"]?.boolValue == true { return .upcoming }
+        return .player(player)
     }
+
+    var player: PlayerKind {
+        switch source {
+        case .douyin, .tiktok: return .shortFeed
+        case .hongguo: return .dramaBinge
+        case .fanqie: return .reader
+        case .ximalaya: return .audio
+        case .bili, .youtube, .renren, .tvbox, .dongpian, .live: return .longPlayer
+        }
+    }
+
+    /// The creator a user card stands for.
+    var creatorId: String {
+        authorId.isEmpty && id.hasPrefix("user:") ? String(id.dropFirst(5)) : authorId
+    }
+
+    /// The episode to open at when nobody picked one: the card's own (history keeps it); nil for a
+    /// series the core's detail must name the resume episode of; 0 for a single video.
+    var startEpisodeIndex: Int? {
+        if episode > 0 { return episode - 1 }
+        return totalEpisodes > 1 ? nil : 0
+    }
+}
+
+enum CardDestination: Equatable {
+    case player(PlayerKind)
+    case creator
+    case post
+    /// A drama announced but not out: nothing to play yet.
+    case upcoming
+}
+
+enum PlayerKind: Equatable {
+    case shortFeed, dramaBinge, longPlayer, reader, audio
 }
 
 struct MediaShelf: Hashable, Sendable {
@@ -387,6 +428,37 @@ struct MediaDetailData: Hashable, Sendable {
     let followed: Bool
     let related: [MediaCard]
     let comments: [CommentItem]
+
+    /// The card that plays `season`: this detail's own when the season is the one it describes.
+    func card(for season: SeasonItem) -> MediaCard {
+        guard !season.seriesId.isEmpty, season.seriesId != card.id else { return card }
+        return MediaCard(
+            id: season.seriesId,
+            source: card.source,
+            title: season.title.isEmpty ? card.title : season.title,
+            subtitle: season.statusText,
+            author: card.author,
+            authorId: card.authorId,
+            aspect: card.aspect,
+            badge: season.label,
+            categoryTag: card.categoryTag,
+            score: season.score.isEmpty ? card.score : season.score,
+            durationSec: card.durationSec,
+            progressSec: 0,
+            episode: 1,
+            totalEpisodes: max(season.episodeCount, 1),
+            isLive: false,
+            isVertical: card.isVertical,
+            viewerCountText: "",
+            likeCountText: "",
+            commentCountText: "",
+            publishedText: "",
+            artworkMood: season.mood,
+            artworkMonogram: season.monogram,
+            coverURL: season.coverURL ?? card.coverURL,
+            rawSourceID: card.rawSourceID
+        )
+    }
 }
 
 struct CreatorProfile: Hashable, Sendable {

@@ -1007,8 +1007,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             }
             cell.onTapDramaBarPrimary = { [weak self] in
                 guard let self else { return }
-                let startEp = max(0, card.episode - 1)
-                self.router.openDramaBinge(card: card, episodeIndex: startEp, from: self)
+                self.router.openDramaBinge(card: card, episodeIndex: card.startEpisodeIndex, from: self)
             }
             cell.onOpenDetail = { [weak self] in
                 guard let self else { return }

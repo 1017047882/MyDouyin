@@ -1618,26 +1618,6 @@ final class BrowseViewController: UIViewController {
 
     // MARK: - Hero Actions & Live Collection Sync
 
-    private func playDirectlyFromHero(_ card: MediaCard, playlist: [MediaCard], index: Int) {
-        store.recordHistory(card)
-        let episodeIndex = max(0, card.episode - 1)
-        switch card.source {
-        case .hongguo:
-            router.openDramaBinge(card: card, episodeIndex: episodeIndex, from: self)
-        case .douyin, .tiktok:
-            let items = playlist.isEmpty ? [card] : playlist
-            let startIdx = items.indices.contains(index) ? index : (items.firstIndex(of: card) ?? 0)
-            router.openShortFeed(items: items, startIndex: startIdx, from: self)
-        case .bili, .youtube, .renren, .tvbox, .dongpian, .live:
-            router.openLongPlayer(card: card, episodeIndex: episodeIndex, multiLive: false, from: self)
-        case .fanqie:
-            router.openNovelReader(book: card, chapterIndex: episodeIndex, from: self)
-        case .ximalaya:
-            store.startAudio(from: card)
-            router.openAudioPlayer(from: self)
-        }
-    }
-
     /// Collects in the card's platform account; the mark shows at once and rolls back on a refusal.
     private func toggleCollection(_ card: MediaCard) {
         let wanted = !store.isCollected(card)
@@ -1700,7 +1680,7 @@ final class BrowseViewController: UIViewController {
                 store.selectChannel(swipeTab.id, for: .hongguo)
                 reloadFeedContent(scrollToTop: true)
             } else if let swipeCard = sections.lazy.compactMap({ $0.card(at: 0) }).first(where: { $0.source == .hongguo }) {
-                router.openDramaBinge(card: swipeCard, episodeIndex: max(0, swipeCard.episode - 1), from: self)
+                router.openDramaBinge(card: swipeCard, episodeIndex: swipeCard.startEpisodeIndex, from: self)
             } else {
                 ToastPresenter.show("暂无可刷剧集", in: self)
             }
@@ -1850,7 +1830,8 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 pageIndex: indexPath.item,
                 pageCount: items.count,
                 onPlay: { [weak self] in
-                    self?.playDirectlyFromHero(card, playlist: items, index: indexPath.item)
+                    guard let self else { return }
+                    self.router.openCard(card, playlist: items, from: self)
                 },
                 onCollect: { [weak self] in
                     self?.toggleCollection(card)
@@ -2097,10 +2078,10 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             return
         case .cinematicHero(let items):
             guard items.indices.contains(indexPath.item) else { return }
-            router.openDetail(for: items[indexPath.item], from: self)
+            router.openCard(items[indexPath.item], playlist: items, from: self)
             return
         case .continueResume(let card):
-            playDirectlyFromHero(card, playlist: [card], index: 0)
+            router.openCard(card, playlist: [card], from: self)
             return
         default:
             guard let card = section.card(at: indexPath.item) else { return }

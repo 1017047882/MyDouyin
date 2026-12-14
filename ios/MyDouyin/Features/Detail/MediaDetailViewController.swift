@@ -108,40 +108,8 @@ final class MediaDetailViewController: UIViewController {
     }
 
     private var activeSeasonCard: MediaCard {
-        if let season = activeSeason, !season.seriesId.isEmpty {
-            if let cached = loadedSeasonDetails[season.seriesId] {
-                return cached.card
-            }
-            if season.seriesId != card.id {
-                return MediaCard(
-                    id: season.seriesId,
-                    source: card.source,
-                    title: season.title.isEmpty ? card.title : season.title,
-                    subtitle: season.statusText,
-                    author: card.author,
-                    authorId: card.authorId,
-                    aspect: card.aspect,
-                    badge: season.label,
-                    categoryTag: card.categoryTag,
-                    score: season.score.isEmpty ? card.score : season.score,
-                    durationSec: card.durationSec,
-                    progressSec: 0,
-                    episode: 1,
-                    totalEpisodes: max(season.episodeCount, 1),
-                    isLive: false,
-                    isVertical: card.isVertical,
-                    viewerCountText: "",
-                    likeCountText: "",
-                    commentCountText: "",
-                    publishedText: "",
-                    artworkMood: season.mood,
-                    artworkMonogram: season.monogram,
-                    coverURL: season.coverURL ?? card.coverURL,
-                    rawSourceID: card.rawSourceID
-                )
-            }
-        }
-        return detail.card
+        guard let season = activeSeason else { return detail.card }
+        return loadedSeasonDetails[season.seriesId]?.card ?? detail.card(for: season)
     }
 
     private var activeMood: ArtworkMood {
@@ -2194,26 +2162,10 @@ final class MediaDetailViewController: UIViewController {
             return
         }
         let targetCard = activeSeasonCard
-        let targetDetail = activeSeasonDetail
-        store.recordHistory(targetCard)
-        switch targetCard.source {
-        case .hongguo:
-            if isDetailLoaded, !(targetDetail.routes.first?.episodes.isEmpty ?? true) {
-                router.openDramaBinge(card: targetCard, detail: targetDetail, episodeIndex: index, from: self)
-            } else {
-                router.openDramaBinge(card: targetCard, episodeIndex: index, from: self)
-            }
-        case .fanqie:
-            router.openNovelReader(book: targetCard, chapterIndex: index, from: self)
-        case .ximalaya:
-            store.startAudio(from: targetCard, episodeIndex: index)
-            router.openAudioPlayer(from: self)
-        case .douyin, .tiktok:
-            let feed = [targetCard] + detail.related
-            router.openShortFeed(items: feed, startIndex: 0, from: self)
-        default:
-            router.openLongPlayer(card: targetCard, episodeIndex: index, multiLive: targetCard.isLive, from: self)
-        }
+        router.play(
+            targetCard, episodeIndex: index, playlist: [targetCard] + detail.related,
+            detail: isDetailLoaded ? activeSeasonDetail : nil, from: self
+        )
     }
 
     private func selectSeason(at index: Int, scrollToTop: Bool) {
@@ -2399,7 +2351,7 @@ final class MediaDetailViewController: UIViewController {
         case .season(let idx, _):
             selectSeason(at: idx, scrollToTop: true)
         case .relatedCard(let relatedCard):
-            router.openDetail(for: relatedCard, from: self)
+            router.openCard(relatedCard, playlist: [], from: self)
         }
     }
 

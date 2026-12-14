@@ -16,7 +16,8 @@ extension Notification.Name {
 /// Bridge from AppStore / MiniAudioBar / AppRouter into the native audio player engine.
 @MainActor
 protocol AudioPlaybackControlling: AnyObject {
-    func start(card: MediaCard, episodeIndex: Int)
+    /// `episodeIndex` nil plays the episode the album was left off at.
+    func start(card: MediaCard, episodeIndex: Int?)
     /// Plays a finished download's local session; no core play session, no network.
     func startOffline(card: MediaCard, session: PlaySessionData)
     func togglePlayPause()
@@ -660,7 +661,7 @@ final class AppStore {
 
     // MARK: - Audio Bar State (Ximalaya)
 
-    func startAudio(from card: MediaCard, episodeIndex: Int = 0) {
+    func startAudio(from card: MediaCard, episodeIndex: Int? = nil) {
         recordHistory(card)
         if let delegate = audioPlaybackDelegate {
             delegate.start(card: card, episodeIndex: episodeIndex)

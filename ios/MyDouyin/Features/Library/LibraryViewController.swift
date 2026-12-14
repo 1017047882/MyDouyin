@@ -797,19 +797,6 @@ final class LibraryViewController: UIViewController {
         }
     }
 
-    private func routeCardFromLibrary(_ card: MediaCard, playlist: [MediaCard]) {
-        switch card.source {
-        case .fanqie:
-            store.recordHistory(card)
-            router.openNovelReader(book: card, chapterIndex: max(0, card.episode - 1), from: self)
-        case .ximalaya:
-            store.startAudio(from: card)
-            router.openAudioPlayer(from: self)
-        default:
-            router.openCard(card, playlist: playlist, from: self)
-        }
-    }
-
     private func handleAudioPlayAction(for card: MediaCard) {
         if store.activeAudio?.card.id == card.id {
             store.toggleAudioPlayPause()
@@ -963,14 +950,14 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
         switch sections[indexPath.section] {
         case .history(let items):
             guard items.indices.contains(indexPath.item) else { return }
-            routeCardFromLibrary(items[indexPath.item], playlist: items)
+            router.openCard(items[indexPath.item], playlist: items, from: self)
 
         case .posterCollection(_, let items),
              .landscapeCollection(_, let items),
              .books(_, let items),
              .audio(_, let items):
             guard items.indices.contains(indexPath.item) else { return }
-            routeCardFromLibrary(items[indexPath.item], playlist: items)
+            router.openCard(items[indexPath.item], playlist: items, from: self)
 
         case .sources(let items):
             guard items.indices.contains(indexPath.item) else { return }

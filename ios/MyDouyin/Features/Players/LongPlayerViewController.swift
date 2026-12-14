@@ -6,6 +6,8 @@ final class LongPlayerViewController: UIViewController {
 
     private var card: MediaCard
     private var episodeIndex: Int
+    /// Opened without an episode: the stream waits for the detail's resume episode.
+    private let startsAtResume: Bool
     private let store: AppStore
     private let router: AppRouting
     private var detail: MediaDetailData
@@ -141,9 +143,10 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Init
 
-    init(card: MediaCard, episodeIndex: Int, multiLive: Bool, store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil) {
+    init(card: MediaCard, episodeIndex: Int?, multiLive: Bool, store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil) {
         self.card = card
-        self.episodeIndex = max(0, episodeIndex)
+        self.episodeIndex = max(0, episodeIndex ?? 0)
+        self.startsAtResume = episodeIndex == nil && offlineDownload == nil
         self.store = store
         self.router = router
         self.offlineDownload = offlineDownload
@@ -176,10 +179,11 @@ final class LongPlayerViewController: UIViewController {
         hudHideTimer?.invalidate()
     }
 
-    private static func emptyDetail(for card: MediaCard) -> MediaDetailData {
+    /// What the card alone tells; `seasons` keeps the season row up while a season switch loads.
+    private static func emptyDetail(for card: MediaCard, seasons: [SeasonItem] = []) -> MediaDetailData {
         MediaDetailData(
             card: card, seriesTitle: card.title, seriesMeta: "", studioName: card.author, description: card.subtitle,
-            year: "", area: "", tags: [], actors: [], castMembers: [], seasons: [], activeSeasonIndex: 0,
+            year: "", area: "", tags: [], actors: [], castMembers: [], seasons: seasons, activeSeasonIndex: 0,
             originalNovelCard: nil, routes: [], resumeRouteId: "", resumeEpisodeIndex: 0, resumePositionSec: 0,
             collected: false, followed: false, related: [], comments: []
         )
@@ -224,8 +228,12 @@ final class LongPlayerViewController: UIViewController {
             object: store
         )
 
-        startStream()
-        if offlineDownload == nil { loadDetail() }
+        if startsAtResume && !isLiveMode {
+            loadDetail(thenPlay: true)
+        } else {
+            startStream()
+            if offlineDownload == nil { loadDetail() }
+        }
         if isLiveMode { loadLiveRooms() }
     }
 
@@ -1361,7 +1369,14 @@ final class LongPlayerViewController: UIViewController {
             }
         }
 
-        // 5. Compact Episode Strip (non-live, multi-episode only)
+        // 5. Season Strip (multi-season series only)
+        if !isLiveMode && detail.seasons.count > 1 {
+            let seasonStrip = makeSeasonStrip()
+            detailContentStack.addArrangedSubview(seasonStrip)
+            detailContentStack.setCustomSpacing(14, after: seasonStrip)
+        }
+
+        // 6. Compact Episode Strip (non-live, multi-episode only)
         if !isLiveMode && currentEpisodes.count > 1 {
             let epBlock = UIStackView()
             epBlock.axis = .vertical
@@ -1444,7 +1459,7 @@ final class LongPlayerViewController: UIViewController {
             }
         }
 
-        // 6. Hairline-Separated "接下来看" List (zero rounded row boxes)
+        // 7. Hairline-Separated "接下来看" List (zero rounded row boxes)
         if !detail.related.isEmpty {
             let relBlock = UIStackView()
             relBlock.axis = .vertical
@@ -1833,10 +1848,13 @@ final class LongPlayerViewController: UIViewController {
         }
     }
 
-    /// Puts another card on stage: its stream, detail and comments replace the current ones.
-    private func switchToCard(_ next: MediaCard) {
+    /// Puts another card on stage: its stream, detail and comments replace the current ones. It
+    /// starts where it was left off once its detail says where.
+    private func switchToCard(_ next: MediaCard, keepingSeasons seasons: [SeasonItem] = []) {
+        engine.close()
+        stopDanmaku()
         card = next
-        detail = store.coreRepository == nil ? store.repository.detail(for: next) : Self.emptyDetail(for: next)
+        detail = store.coreRepository == nil ? store.repository.detail(for: next) : Self.emptyDetail(for: next, seasons: seasons)
         comments = detail.comments
         commentsLoadedFor = ""
         commentsError = nil
@@ -1847,24 +1865,34 @@ final class LongPlayerViewController: UIViewController {
         episodeIndex = 0
         selectedRouteIndex = 0
         store.recordHistory(next)
-        startStream()
-        loadDetail()
+        loadDetail(thenPlay: true)
         refreshStageContent()
         updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
     }
 
-    private func loadDetail() {
-        guard let repository = store.coreRepository else { return }
+    /// Fetches the card's detail. With `thenPlay` the stream starts after it, at the episode and
+    /// route the detail resumes (episode 0 when the fetch fails).
+    private func loadDetail(thenPlay: Bool = false) {
+        guard let repository = store.coreRepository else {
+            if thenPlay { startStream() }
+            return
+        }
+        if thenPlay { stageSpinner.startAnimating() }
         let target = card
         Task { [weak self] in
-            guard let loaded = try? await repository.detail(for: target), let self, self.card == target else { return }
-            self.detail = loaded
-            if self.session?.routes.isEmpty ?? true, let index = loaded.routes.firstIndex(where: { $0.id == loaded.resumeRouteId }) {
-                self.selectedRouteIndex = index
+            let loaded = try? await repository.detail(for: target)
+            guard let self, self.card == target else { return }
+            if let loaded {
+                self.detail = loaded
+                if self.session?.routes.isEmpty ?? true, let index = loaded.routes.firstIndex(where: { $0.id == loaded.resumeRouteId }) {
+                    self.selectedRouteIndex = index
+                }
+                if thenPlay { self.episodeIndex = max(0, loaded.resumeEpisodeIndex) }
+                self.isFollowed = loaded.followed
             }
-            self.isFollowed = loaded.followed
+            if thenPlay { self.startStream() }
             self.refreshStageContent()
             self.rebuildPortraitTabContent()
         }
@@ -2302,6 +2330,63 @@ final class LongPlayerViewController: UIViewController {
     @objc private func didTapRelatedCard(_ sender: UIControl) {
         guard detail.related.indices.contains(sender.tag) else { return }
         switchToCard(detail.related[sender.tag])
+    }
+
+    /// The season on stage: the one whose series id is the card's, else the one the detail marks.
+    private var activeSeasonIndex: Int {
+        detail.seasons.firstIndex { $0.seriesId == card.id } ?? detail.activeSeasonIndex
+    }
+
+    private func makeSeasonStrip() -> UIView {
+        let scroll = UIScrollView()
+        scroll.showsHorizontalScrollIndicator = false
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        scroll.heightAnchor.constraint(equalToConstant: 34).isActive = true
+
+        let stack = UIStackView()
+        stack.axis = .horizontal
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor),
+            stack.leadingAnchor.constraint(equalTo: scroll.contentLayoutGuide.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: scroll.contentLayoutGuide.trailingAnchor),
+            stack.heightAnchor.constraint(equalTo: scroll.frameLayoutGuide.heightAnchor),
+        ])
+
+        let active = activeSeasonIndex
+        for (idx, season) in detail.seasons.enumerated() {
+            let selected = idx == active
+            var cfg = UIButton.Configuration.filled()
+            cfg.baseBackgroundColor = selected ? accentColor.withAlphaComponent(0.18) : UIColor(hex: 0x181A20)
+            cfg.baseForegroundColor = season.isUpcoming
+                ? UIColor(white: 1.0, alpha: 0.38)
+                : (selected ? accentColor : UIColor(white: 1.0, alpha: 0.86))
+            cfg.cornerStyle = .capsule
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 14)
+            cfg.attributedTitle = AttributedString(
+                season.label,
+                attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: selected ? .bold : .medium)])
+            )
+            let btn = UIButton(type: .system)
+            btn.configuration = cfg
+            btn.tag = idx
+            btn.addTarget(self, action: #selector(didTapSeason(_:)), for: .touchUpInside)
+            stack.addArrangedSubview(btn)
+        }
+        return scroll
+    }
+
+    @objc private func didTapSeason(_ sender: UIButton) {
+        guard detail.seasons.indices.contains(sender.tag), sender.tag != activeSeasonIndex else { return }
+        let season = detail.seasons[sender.tag]
+        guard !season.isUpcoming else {
+            ToastPresenter.show("「\(season.label)」暂未上线", in: self)
+            return
+        }
+        switchToCard(detail.card(for: season), keepingSeasons: detail.seasons)
     }
 
     @objc private func handleLibraryDidChange() {

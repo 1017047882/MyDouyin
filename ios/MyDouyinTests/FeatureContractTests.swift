@@ -50,6 +50,66 @@ final class FeatureContractTests: XCTestCase {
         }
     }
 
+    // MARK: - Opening a card
+
+    func testTappedCardsPlayAtOnce() {
+        XCTAssertEqual(card(.bili).destination, .player(.longPlayer))
+        XCTAssertEqual(card(.bili, id: "ugc_season:42", totalEpisodes: 30).destination, .player(.longPlayer), "a collection plays its first video")
+        XCTAssertEqual(card(.renren, totalEpisodes: 24).destination, .player(.longPlayer))
+        XCTAssertEqual(card(.tvbox).destination, .player(.longPlayer))
+        XCTAssertEqual(card(.hongguo, totalEpisodes: 80).destination, .player(.dramaBinge))
+        XCTAssertEqual(card(.douyin).destination, .player(.shortFeed))
+        XCTAssertEqual(card(.fanqie).destination, .player(.reader))
+        XCTAssertEqual(card(.ximalaya).destination, .player(.audio))
+    }
+
+    func testCardsWithNothingToPlayGoElsewhere() {
+        let user = card(.douyin, id: "user:MS4w")
+        XCTAssertEqual(user.destination, .creator)
+        XCTAssertEqual(user.creatorId, "MS4w")
+        XCTAssertEqual(card(.bili, extra: ["kind": .string("user")]).destination, .creator)
+        XCTAssertEqual(card(.bili, id: "dyn:9").destination, .post)
+        XCTAssertEqual(card(.hongguo, extra: ["reservationOnly": .bool(true)]).destination, .upcoming)
+    }
+
+    func testStartEpisodeLeavesASeriesToItsResumePoint() {
+        XCTAssertEqual(card(.bili).startEpisodeIndex, 0, "a single video starts at once")
+        XCTAssertNil(card(.renren, totalEpisodes: 24).startEpisodeIndex, "the detail names the episode left off at")
+        XCTAssertEqual(card(.renren, episode: 5, totalEpisodes: 24).startEpisodeIndex, 4, "a history card knows its episode")
+    }
+
+    func testSeasonCardPlaysThatSeason() {
+        let show = card(.renren, id: "s1", totalEpisodes: 10)
+        let detail = MediaDetailData(
+            card: show, seriesTitle: "", seriesMeta: "", studioName: "", description: "", year: "", area: "",
+            tags: [], actors: [], castMembers: [], seasons: [], activeSeasonIndex: 0, originalNovelCard: nil,
+            routes: [], resumeRouteId: "", resumeEpisodeIndex: 0, resumePositionSec: 0,
+            collected: false, followed: false, related: [], comments: []
+        )
+        let second = SeasonItem(
+            seasonNumber: 2, label: "第 2 季", title: "", episodeCount: 12, score: "", ratingCountText: "",
+            heatValueText: "", heatLabel: "", collectCountText: "", description: "", mood: .inkPorcelain,
+            monogram: "", episodes: [], seriesId: "s2"
+        )
+        XCTAssertEqual(detail.card(for: second).id, "s2")
+        XCTAssertEqual(detail.card(for: second).totalEpisodes, 12)
+        var first = second
+        first.seriesId = "s1"
+        XCTAssertEqual(detail.card(for: first), show, "the detail's own season is its own card")
+    }
+
+    private func card(
+        _ source: ModeID, id: String = "1", episode: Int = 0, totalEpisodes: Int = 0, extra: [String: JSONValue] = [:]
+    ) -> MediaCard {
+        MediaCard(
+            id: id, source: source, title: "标题", subtitle: "", author: "", authorId: "", aspect: .landscape,
+            badge: "", categoryTag: "", score: "", durationSec: 0, progressSec: 0, episode: episode,
+            totalEpisodes: totalEpisodes, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "",
+            commentCountText: "", publishedText: "", artworkMood: .inkPorcelain, artworkMonogram: "", coverURL: nil,
+            extra: extra
+        )
+    }
+
     // MARK: - Comments
 
     func testCommentPageCanPostDefaultsToReadOnly() throws {
