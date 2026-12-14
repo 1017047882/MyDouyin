@@ -172,12 +172,14 @@ type Comment struct {
 	TimeText   string         `json:"timeText"`
 	LikeCount  int64          `json:"likeCount"`
 	ReplyCount int64          `json:"replyCount"`
+	Images     []string       `json:"images,omitempty"`
 	Replies    []CommentReply `json:"replies,omitempty"`
 }
 
 type CommentReply struct {
-	Author string `json:"author"`
-	Text   string `json:"text"`
+	Author string   `json:"author"`
+	Text   string   `json:"text"`
+	Images []string `json:"images,omitempty"`
 }
 
 type CommentPage struct {
@@ -236,6 +238,13 @@ type PlayActions struct {
 	CommentCount int64 `json:"commentCount"`
 }
 
+type Chapter struct {
+	Title    string `json:"title"`
+	StartSec int    `json:"startSec"`
+	EndSec   int    `json:"endSec"`
+	Cover    string `json:"cover,omitempty"`
+}
+
 type PlaySession struct {
 	SessionID           string            `json:"sessionId"`
 	Source              Mode              `json:"source"`
@@ -263,6 +272,7 @@ type PlaySession struct {
 	Routes              []RouteRef        `json:"routes"`
 	Episodes            []Episode         `json:"episodes"`
 	CurrentEpisodeIndex int               `json:"currentEpisodeIndex"`
+	Chapters            []Chapter         `json:"chapters,omitempty"`
 	Subtitles           []Subtitle        `json:"subtitles"`
 	Danmaku             DanmakuInfo       `json:"danmaku"`
 	Actions             PlayActions       `json:"actions"`

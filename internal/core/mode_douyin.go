@@ -2121,8 +2121,14 @@ func shortComments(e *env, mode Mode, cs []dy.Comment, next string) CommentPage 
 		if !c.Time.IsZero() {
 			when = c.Time.Format("01-02")
 		}
+		var images []string
+		for _, pic := range c.Pics {
+			if raw := pic.Full(); raw != "" {
+				images = append(images, e.ImageURL(mode, raw))
+			}
+		}
 		out.Items = append(out.Items, Comment{
-			ID: c.ID, Author: c.Author, Avatar: e.ImageURL(mode, c.Avatar), Text: c.Text,
+			ID: c.ID, Author: c.Author, Avatar: e.ImageURL(mode, c.Avatar), Text: c.Text, Images: images,
 			TimeText: joinNonEmpty(" · ", when, c.Place), LikeCount: int64(c.Likes), ReplyCount: int64(c.Replies),
 		})
 	}

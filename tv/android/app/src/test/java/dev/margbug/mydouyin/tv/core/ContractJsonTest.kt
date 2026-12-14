@@ -93,6 +93,7 @@ class ContractJsonTest {
         assertTrue(session.authorAvatar.contains("source=bili"))
         assertEquals(StreamType.HLS, session.streamKind)
         assertEquals(DanmakuMode.VOD, session.danmaku.mode)
+        assertEquals(Chapter("正文", 15, 90, "https://example.com/chapter.jpg"), session.chapters.single())
         assertTrue(session.subtitles.single().bilingual)
         assertEquals(SubtitleFormat.VTT, session.subtitles.single().format)
         val actions: PlayActions = session.actions
@@ -110,6 +111,8 @@ class ContractJsonTest {
 
         val comments = fixture("commentPage", CommentPage.serializer())
         assertEquals("c1", comments.items.single().id)
+        assertEquals("https://example.com/comment.jpg", comments.items.single().images.single())
+        assertEquals("https://example.com/reply.jpg", comments.items.single().replies.single().images.single())
         assertTrue(comments.hasMore)
 
         val search = fixture("searchResponse", SearchResponse.serializer())

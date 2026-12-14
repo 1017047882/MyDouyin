@@ -218,6 +218,20 @@ func TestPreferredQualityPlaysDouyinVideosOnly(t *testing.T) {
 	}
 }
 
+func TestShortCommentImages(t *testing.T) {
+	e := &env{apiBase: "http://127.0.0.1:43210"}
+	pics := []dy.CommentPic{
+		{Thumb: "https://cdn/thumb", Origin: "https://cdn/full"}, {}, {Thumb: "https://cdn/sticker", Sticker: true},
+	}
+	for _, mode := range []Mode{ModeDouyin, ModeTikTok} {
+		page := shortComments(e, mode, []dy.Comment{{ID: "1", Pics: pics}}, "")
+		want := []string{e.ImageURL(mode, "https://cdn/full"), e.ImageURL(mode, "https://cdn/sticker")}
+		if len(page.Items) != 1 || !slices.Equal(page.Items[0].Images, want) {
+			t.Errorf("%s: expected full-size photo followed by sticker fallback", mode)
+		}
+	}
+}
+
 type fakeDYAPI struct {
 	recommend       []dy.Video
 	picksPages      map[int][][]dy.Video

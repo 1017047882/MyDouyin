@@ -67,7 +67,19 @@
         "text": "不错",
         "timeText": "刚刚",
         "likeCount": 3,
-        "replyCount": 1
+        "replyCount": 1,
+        "images": [
+          "https://example.com/comment.jpg"
+        ],
+        "replies": [
+          {
+            "author": "作者",
+            "text": "",
+            "images": [
+              "https://example.com/reply.jpg"
+            ]
+          }
+        ]
       }
     ],
     "nextCursor": "p2",
@@ -451,6 +463,14 @@
     ],
     "episodes": [],
     "currentEpisodeIndex": 0,
+    "chapters": [
+      {
+        "title": "正文",
+        "startSec": 15,
+        "endSec": 90,
+        "cover": "https://example.com/chapter.jpg"
+      }
+    ],
     "subtitles": [
       {
         "id": "zh-en",

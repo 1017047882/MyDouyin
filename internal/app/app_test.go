@@ -2765,12 +2765,12 @@ func TestReplies(t *testing.T) {
 		t.Fatal(err)
 	}
 	pump()
-	if !tt.HasText("回复一") || !tt.HasText("展开更多") || !tt.HasText("收起") {
+	if !tt.HasText("回复一") || !tt.HasText("全部展开") || !tt.HasText("收起") {
 		t.Fatalf("opened: %q", tt.Texts())
 	}
-	tt.Click("展开更多")
+	click(t, tt, "全部展开")
 	pump()
-	if !tt.HasText("丁 ▸ 丙") || !tt.HasText("回复二") || tt.HasText("展开更多") {
+	if !tt.HasText("丁 ▸ 丙") || !tt.HasText("回复二") || tt.HasText("全部展开") || tt.HasText("继续展开") {
 		t.Fatalf("all of them: %q", tt.Texts())
 	}
 	tt.Click("收起")
