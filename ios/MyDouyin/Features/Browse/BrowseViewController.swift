@@ -180,9 +180,9 @@ final class BrowseViewController: UIViewController {
     /// Modes whose compact resume strip the user dismissed for this session.
     private var dismissedResumeModes: Set<ModeID> = []
 
-    // Scroll-driven browse top bar elevation (0 = clean canvas at top, 1 = frosted bar + hairline while scrolled)
+    // Scroll-driven Apple TV browse top bar state (0 = transparent over full-bleed Hero, 1 = frosted canvas)
     private var headerSolidProgress: CGFloat = 0
-    private var lastAppliedStatusBarLight = false
+    private var lastAppliedStatusBarLight = true
 
     // Presentation B: Unified transparent-to-frosted floating browse header
     private let browseHeaderView = UIView()
@@ -238,7 +238,13 @@ final class BrowseViewController: UIViewController {
     }
 
     override var preferredStatusBarStyle: UIStatusBarStyle {
-        isShowingImmersiveSwipe ? .lightContent : .default
+        if isShowingImmersiveSwipe {
+            return .lightContent
+        }
+        if hasCinematicHero && headerSolidProgress < 0.55 {
+            return .lightContent
+        }
+        return .default
     }
 
     init(store: AppStore, router: AppRouting) {
@@ -525,8 +531,12 @@ final class BrowseViewController: UIViewController {
 
     private func syncBrowseHeaderWithScroll(force: Bool = false) {
         guard !isShowingImmersiveSwipe else { return }
-        let scrolled = collectionView.contentOffset.y + collectionView.contentInset.top
-        let progress = min(max(scrolled / 28.0, 0.0), 1.0)
+        if !hasCinematicHero {
+            updateBrowseHeaderAppearance(progress: 1.0, force: force)
+            return
+        }
+        let offsetY = collectionView.contentOffset.y
+        let progress = min(max((offsetY - 180.0) / 140.0, 0.0), 1.0)
         updateBrowseHeaderAppearance(progress: progress, force: force)
     }
 
@@ -537,26 +547,26 @@ final class BrowseViewController: UIViewController {
         }
         headerSolidProgress = clamped
 
-        // Header always sits cleanly above the framed hero on Theme.canvas; scrolling adds frosted glass + hairline.
-        browseHeaderTopScrim.alpha = 0
-        browseHeaderView.backgroundColor = Theme.canvas.withAlphaComponent(1.0 - clamped)
+        browseHeaderView.backgroundColor = .clear
+        browseHeaderTopScrim.alpha = 1.0 - clamped
         browseHeaderBlurView.alpha = clamped
         browseHeaderCanvasTint.alpha = clamped
         browseHeaderHairline.alpha = clamped
 
-        browseModePill.updateOverlayProgress(1.0)
-        browseQuickActionButton.updateOverlayProgress(1.0)
-        browseSearchButton.updateOverlayProgress(1.0)
-        refreshControl.tintColor = Theme.textSecondary
+        browseModePill.updateOverlayProgress(clamped)
+        browseQuickActionButton.updateOverlayProgress(clamped)
+        browseSearchButton.updateOverlayProgress(clamped)
+        refreshControl.tintColor = (hasCinematicHero && clamped < 0.5) ? .white : Theme.textSecondary
 
         for cell in channelCollectionView.visibleCells {
             if let tabCell = cell as? ChannelTabCell {
-                tabCell.updateOverlayProgress(1.0)
+                tabCell.updateOverlayProgress(clamped)
             }
         }
 
-        if force || lastAppliedStatusBarLight {
-            lastAppliedStatusBarLight = false
+        let wantsLightStatusBar = hasCinematicHero && clamped < 0.55
+        if force || wantsLightStatusBar != lastAppliedStatusBarLight {
+            lastAppliedStatusBarLight = wantsLightStatusBar
             setNeedsStatusBarAppearanceUpdate()
         }
     }
@@ -567,13 +577,13 @@ final class BrowseViewController: UIViewController {
             ? browseHeaderView.bounds.height
             : (view.safeAreaInsets.top + 80)
 
-        let topInset: CGFloat = headerHeight
+        let topInset: CGFloat = hasCinematicHero ? 0 : headerHeight
         let bottomInset = max(view.safeAreaInsets.bottom, mainShell?.compactTabBarClearance ?? 0) + 20
 
         if abs(collectionView.contentInset.top - topInset) > 0.5 || abs(collectionView.contentInset.bottom - bottomInset) > 0.5 {
             let wasAtTop = collectionView.contentOffset.y <= -collectionView.contentInset.top + 1
             collectionView.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottomInset, right: 0)
-            if wasAtTop {
+            if wasAtTop && !hasCinematicHero {
                 collectionView.setContentOffset(CGPoint(x: 0, y: -topInset), animated: false)
             }
         }
@@ -739,22 +749,18 @@ final class BrowseViewController: UIViewController {
         let horizontalInset = Theme.Space.lg
 
         switch section {
-        case .cinematicHero(let items):
-            let isLandscape = items.first?.aspect == .landscape
-            let heroHeight: CGFloat
-            if isLandscape {
-                let cardWidth = max(280, width - horizontalInset * 2)
-                heroHeight = min(310, max(206, round(cardWidth * 9.0 / 16.0))) + 10
-            } else {
-                heroHeight = width >= 700 ? 228 : 204
-            }
+        case .cinematicHero:
+            let viewportHeight = max(environment.container.effectiveContentSize.height, view.bounds.height, 812)
+            let heroHeight: CGFloat = width >= 700
+                ? min(475, max(415, viewportHeight * 0.48))
+                : min(515, max(465, viewportHeight * 0.56))
             let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(heroHeight))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
             let layoutSection = NSCollectionLayoutSection(group: group)
             layoutSection.orthogonalScrollingBehavior = .groupPaging
             layoutSection.interGroupSpacing = 0
-            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 0, bottom: 14, trailing: 0)
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 0, bottom: 12, trailing: 0)
             return layoutSection
 
         case .filterBar:
@@ -1820,7 +1826,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             let isSelected = tab.id == (activeChannel?.id ?? store.activeChannelId(for: store.activeMode))
             let style: ChannelTabCell.Style = collectionView === immersiveChannelCollectionView
                 ? .immersive
-                : .browseAdaptive(overlayProgress: 1.0)
+                : .browseAdaptive(overlayProgress: hasCinematicHero ? headerSolidProgress : 1.0)
             cell.configure(
                 title: tab.title,
                 selected: isSelected,
@@ -2668,11 +2674,11 @@ private final class TopGradientScrimView: UIView {
         super.init(frame: frame)
         backgroundColor = .clear
         gradientLayer.colors = [
-            UIColor.black.withAlphaComponent(0.56).cgColor,
-            UIColor.black.withAlphaComponent(0.24).cgColor,
+            UIColor.black.withAlphaComponent(0.64).cgColor,
+            UIColor.black.withAlphaComponent(0.32).cgColor,
             UIColor.clear.cgColor,
         ]
-        gradientLayer.locations = [0.0, 0.58, 1.0]
+        gradientLayer.locations = [0.0, 0.56, 1.0]
         layer.addSublayer(gradientLayer)
     }
 

@@ -273,7 +273,26 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 )
             })
         }
-        let meta = ([wire.year, wire.area] + wire.tags.prefix(2)).filter { !$0.isEmpty }.joined(separator: " · ")
+        let (seasons, activeSeasonIndex) = parseSeasons(wire: wire, main: main, activeEpisodes: routes.first?.episodes ?? [])
+        var metaParts: [String] = []
+        if seasons.count > 1 {
+            metaParts.append("更新至 \(seasons.count) 季")
+        }
+        metaParts.append(contentsOf: ([wire.year, wire.area] + wire.tags.prefix(2)).filter { !$0.isEmpty })
+        let meta = metaParts.joined(separator: " · ")
+
+        let relatedCards: [MediaCard]
+        if seasons.count > 1 {
+            let seasonIds = Set(seasons.map(\.seriesId).filter { !$0.isEmpty })
+            relatedCards = wire.related
+                .filter { rel in
+                    rel.extra["adaptationKind"]?.stringValue != "season" && !seasonIds.contains(rel.id)
+                }
+                .map(card)
+        } else {
+            relatedCards = wire.related.map(card)
+        }
+
         return MediaDetailData(
             card: main,
             seriesTitle: main.title,
@@ -287,8 +306,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
             castMembers: wire.actors.enumerated().map { index, name in
                 CastMember(id: "\(main.id)-cast-\(index)", name: name, role: "演员", mood: Self.mood(seed: name), followed: false)
             },
-            seasons: [],
-            activeSeasonIndex: 0,
+            seasons: seasons,
+            activeSeasonIndex: activeSeasonIndex,
             originalNovelCard: nil,
             routes: routes,
             resumeRouteId: wire.resumeRouteId,
@@ -296,9 +315,107 @@ final class CoreMediaRepository: AsyncMediaRepository {
             resumePositionSec: wire.resumePositionSec,
             collected: wire.collected,
             followed: wire.followed,
-            related: wire.related.map(card),
+            related: relatedCards,
             comments: []
         )
+    }
+
+    private func parseSeasons(wire: CoreDetail, main: MediaCard, activeEpisodes: [EpisodeItem]) -> ([SeasonItem], Int) {
+        if let rawSeasons = wire.card.extra["seasons"]?.arrayValue, rawSeasons.count >= 2 {
+            var activeIdx = 0
+            let items: [SeasonItem] = rawSeasons.enumerated().compactMap { idx, entry in
+                let sid = entry["id"]?.stringValue ?? ""
+                let title = entry["title"]?.stringValue ?? ""
+                let number = entry["seasonNumber"]?.intValue ?? (idx + 1)
+                let label = entry["label"]?.stringValue ?? "第 \(number) 季"
+                let isCurrent = (entry["current"]?.boolValue ?? false) || (!sid.isEmpty && sid == main.id)
+                if isCurrent { activeIdx = idx }
+                let epCount = entry["episodeCount"]?.intValue ?? (isCurrent ? max(activeEpisodes.count, main.totalEpisodes) : 0)
+                let rawCover = entry["cover"]?.stringValue ?? ""
+                let coverURL = rawCover.isEmpty ? (isCurrent ? main.coverURL : nil) : client.imageURL(for: rawCover, source: main.source.rawValue)
+                let upcoming = entry["upcoming"]?.boolValue ?? false
+                let statusText = entry["statusText"]?.stringValue ?? ""
+                return SeasonItem(
+                    seasonNumber: number,
+                    label: label,
+                    title: title.isEmpty ? main.title : title,
+                    episodeCount: epCount,
+                    score: isCurrent ? main.score : "",
+                    ratingCountText: "",
+                    heatValueText: "",
+                    heatLabel: "",
+                    collectCountText: "",
+                    description: isCurrent ? wire.description : statusText,
+                    mood: isCurrent ? main.artworkMood : Self.mood(seed: "\(main.source.rawValue)/\(sid)"),
+                    monogram: Self.monogram(title.isEmpty ? label : title),
+                    episodes: isCurrent ? activeEpisodes : [],
+                    seriesId: sid,
+                    coverURL: coverURL,
+                    isUpcoming: upcoming,
+                    statusText: statusText
+                )
+            }
+            if items.count >= 2 {
+                return (items, activeIdx)
+            }
+        }
+
+        // Fallback when core returns season adaptations only in `related`.
+        let seasonRelated = wire.related.filter { rel in
+            rel.extra["adaptationKind"]?.stringValue == "season"
+                || rel.badge.contains("季") && rel.subtitle.contains("同系列")
+        }
+        guard !seasonRelated.isEmpty else { return ([], 0) }
+
+        var allCards: [(card: CoreMediaCard, label: String, number: Int, current: Bool)] = [
+            (wire.card, Self.seasonNumber(from: wire.card.title).map { "第 \($0) 季" } ?? "第 1 季",
+             Self.seasonNumber(from: wire.card.title) ?? 1, true)
+        ]
+        for rel in seasonRelated {
+            let lbl = rel.extra["seasonLabel"]?.stringValue ?? rel.badge
+            let num = Self.seasonNumber(from: lbl) ?? Self.seasonNumber(from: rel.title) ?? (allCards.count + 1)
+            allCards.append((rel, lbl.isEmpty ? "第 \(num) 季" : lbl, num, false))
+        }
+        allCards.sort { $0.number < $1.number }
+        var activeIdx = 0
+        let items: [SeasonItem] = allCards.enumerated().map { idx, entry in
+            if entry.current { activeIdx = idx }
+            let mapped = card(entry.card)
+            let upcoming = entry.card.extra["reservationOnly"]?.boolValue ?? (entry.card.badge == "待上线")
+            return SeasonItem(
+                seasonNumber: entry.number,
+                label: entry.label,
+                title: mapped.title,
+                episodeCount: entry.current ? max(activeEpisodes.count, mapped.totalEpisodes) : mapped.totalEpisodes,
+                score: mapped.score,
+                ratingCountText: "",
+                heatValueText: "",
+                heatLabel: "",
+                collectCountText: "",
+                description: entry.current ? wire.description : mapped.subtitle,
+                mood: mapped.artworkMood,
+                monogram: mapped.artworkMonogram,
+                episodes: entry.current ? activeEpisodes : [],
+                seriesId: mapped.id,
+                coverURL: mapped.coverURL,
+                isUpcoming: upcoming,
+                statusText: mapped.subtitle
+            )
+        }
+        return (items, activeIdx)
+    }
+
+    private static func seasonNumber(from text: String) -> Int? {
+        guard let range = text.range(of: #"第\s*([0-9一二三四五六七八九十]+)\s*季"#, options: .regularExpression) else {
+            return nil
+        }
+        let token = text[range]
+            .replacingOccurrences(of: "第", with: "")
+            .replacingOccurrences(of: "季", with: "")
+            .trimmingCharacters(in: .whitespaces)
+        if let n = Int(token) { return n }
+        let cn: [String: Int] = ["一": 1, "二": 2, "三": 3, "四": 4, "五": 5, "六": 6, "七": 7, "八": 8, "九": 9, "十": 10]
+        return cn[token]
     }
 
     func commentResult(_ page: CoreCommentPage, source: CoreModeID) -> PagedCommentResult {

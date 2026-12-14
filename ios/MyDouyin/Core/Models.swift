@@ -350,6 +350,11 @@ struct SeasonItem: Hashable, Sendable {
     let mood: ArtworkMood
     let monogram: String
     let episodes: [EpisodeItem]
+    /// Upstream series id when backed by the live Go core; empty for bundled sample data.
+    var seriesId: String = ""
+    var coverURL: URL? = nil
+    var isUpcoming: Bool = false
+    var statusText: String = ""
 }
 
 struct CastMember: Hashable, Sendable {

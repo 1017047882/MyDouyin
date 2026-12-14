@@ -270,6 +270,7 @@ final class ShortFeedViewController: UIViewController {
             if sizeChanged {
                 layout.itemSize = targetSize
                 layout.invalidateLayout()
+                applyVideoGravity()
             }
             if sizeChanged || needsScrollToCurrentPage {
                 needsScrollToCurrentPage = false
@@ -564,6 +565,7 @@ final class ShortFeedViewController: UIViewController {
         let page = pages[currentIndex]
         let resume = page.initialElapsedSec > 0 ? page.initialElapsedSec : nil
         pausedByIndex[currentIndex] = false
+        applyVideoGravity()
         engine.open(playbackRequest(for: page), startAt: resume)
         mountPlayerInActiveCell()
         requestMoreIfNeeded()
@@ -589,6 +591,9 @@ final class ShortFeedViewController: UIViewController {
             loadSubtitlesIfNeeded(session)
         }
         if state.currentSec > 0 { elapsedByIndex[index] = Int(state.currentSec) }
+        if state.videoSize.width > 0, state.videoSize.height > 0 {
+            applyVideoGravity(videoSize: state.videoSize)
+        }
         guard index == currentIndex, let cell = activeCell else { return }
         let duration = state.durationSec > 0 ? Int(state.durationSec) : pages[index].durationSec
         cell.updatePlaybackTime(elapsed: Int(state.currentSec), duration: duration)
@@ -653,11 +658,27 @@ final class ShortFeedViewController: UIViewController {
         }
     }
 
-    private func applyVideoGravity() {
+    private func applyVideoGravity(videoSize: CGSize? = nil) {
         switch store.settings.shortVideoScale {
-        case .fitCenter, .fitTop: engine.setVideoGravity(.resizeAspect)
-        case .cropZoom: engine.setVideoGravity(.resizeAspectFill)
-        case .stretchFill: engine.setVideoGravity(.resize)
+        case .cropZoom:
+            engine.setVideoGravity(.resizeAspectFill)
+        case .stretchFill:
+            engine.setVideoGravity(.resize)
+        case .fitCenter, .fitTop:
+            // On portrait phones (19.5:9), vertical 9:16 short videos & dramas should fill edge-to-edge
+            // without thick top/bottom letterbox bars (matching Douyin & Hongguo); landscape clips stay fitted.
+            let isPortraitViewport = view.bounds.height == 0 || view.bounds.height >= view.bounds.width
+            let size = videoSize ?? engine.state.videoSize
+            let isVerticalVideo: Bool
+            if size.width > 0 && size.height > 0 {
+                isVerticalVideo = size.height > size.width
+            } else if pages.indices.contains(currentIndex) {
+                let card = pages[currentIndex].card
+                isVerticalVideo = card.isVertical || card.source == .hongguo || card.aspect == .vertical
+            } else {
+                isVerticalVideo = false
+            }
+            engine.setVideoGravity(isPortraitViewport && isVerticalVideo ? .resizeAspectFill : .resizeAspect)
         }
     }
 
@@ -1875,28 +1896,28 @@ private final class ShortFeedCell: UICollectionViewCell {
         episodesLabel.text = "选集"
         shareCountLabel.text = "分享"
 
-        // Meta visibility
+        // Meta visibility: avoid repeating total episode count across badge, subtitle and drama bar.
         authorButton.isHidden = true
-        dramaBadgePill.isHidden = false
+        dramaBadgePill.isHidden = card.categoryTag.isEmpty
         dramaTitleLabel.isHidden = false
-        captionLabel.isHidden = card.subtitle.isEmpty
         audioMetaLabel.isHidden = true
 
         let total = max(card.totalEpisodes, 1)
-        let tag = card.categoryTag.isEmpty ? "短剧" : card.categoryTag
         dramaBadgeDot.backgroundColor = currentAccent
-        dramaBadgeLabel.text = "\(tag) · 第 1 集 / 全 \(total) 集"
+        dramaBadgeLabel.text = card.categoryTag
 
         dramaTitleLabel.font = .systemFont(ofSize: 18, weight: .bold)
         dramaTitleLabel.text = card.title
 
+        let cleanSub = Self.nonRedundantDramaSubtitle(card.subtitle)
+        captionLabel.isHidden = cleanSub.isEmpty
         captionLabel.font = .systemFont(ofSize: 13, weight: .regular)
         captionLabel.textColor = UIColor(white: 1.0, alpha: 0.82)
         captionLabel.numberOfLines = 1
-        captionLabel.text = card.subtitle
+        captionLabel.text = cleanSub
 
         configureDramaBarPrimaryTitle(
-            primary: "选集 · 全 \(total) 集 · 点击连刷全集",
+            primary: "选集 · 全 \(total) 集",
             secondary: nil
         )
 
@@ -1937,34 +1958,53 @@ private final class ShortFeedCell: UICollectionViewCell {
         episodesLabel.text = "选集"
         shareCountLabel.text = "分享"
 
-        // Meta visibility
+        // Meta visibility: top bar already carries "第 X / Y 集", so keep bottom HUD quiet and non-redundant.
         authorButton.isHidden = true
-        dramaBadgePill.isHidden = false
+        dramaBadgePill.isHidden = true
         dramaTitleLabel.isHidden = false
-        captionLabel.isHidden = false
         audioMetaLabel.isHidden = true
 
-        let tag = card.categoryTag.isEmpty ? "连刷" : card.categoryTag
-        dramaBadgeDot.backgroundColor = currentAccent
-        dramaBadgeLabel.text = "\(tag) · 第 \(epNum) 集 / 全 \(totalEpisodes) 集"
+        dramaTitleLabel.font = .systemFont(ofSize: 16.5, weight: .bold)
+        let epTitle = episode.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        let isGenericEp = epTitle.isEmpty || epTitle == "第\(epNum)集" || epTitle == "第 \(epNum) 集" || epTitle == "\(epNum)"
+        dramaTitleLabel.text = isGenericEp ? card.title : "\(card.title) · \(epTitle)"
 
-        dramaTitleLabel.font = .systemFont(ofSize: 16, weight: .bold)
-        dramaTitleLabel.text = "\(card.title) · \(episode.title)"
-
+        var captionParts: [String] = []
+        let cleanQuality = routeQuality.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !cleanQuality.isEmpty {
+            captionParts.append(cleanQuality)
+        }
+        let cleanSub = Self.nonRedundantDramaSubtitle(card.subtitle)
+        if !cleanSub.isEmpty {
+            captionParts.append(cleanSub)
+        } else if !card.categoryTag.isEmpty {
+            captionParts.append(card.categoryTag)
+        }
         captionLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
         captionLabel.textColor = UIColor(white: 1.0, alpha: 0.76)
         captionLabel.numberOfLines = 1
-        captionLabel.text = card.subtitle.isEmpty ? "\(routeQuality) · 上滑连刷下一集" : "\(routeQuality) · \(card.subtitle)"
+        captionLabel.text = captionParts.joined(separator: " · ")
+        captionLabel.isHidden = captionParts.isEmpty
 
         configureDramaBarPrimaryTitle(
-            primary: "选集 · 全 \(totalEpisodes) 集",
-            secondary: "上滑切下集"
+            primary: "选集 · 共 \(totalEpisodes) 集",
+            secondary: nil
         )
 
         updatePlaybackTime(elapsed: elapsedSec, duration: totalDurationSec)
         updatePauseVisual(animated: false)
         setCleanScreen(isCleanScreen, animated: false)
         startAmbientMotionIfPlaying()
+    }
+
+    private static func nonRedundantDramaSubtitle(_ raw: String) -> String {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return "" }
+        // Strip pure episode-count / progress strings already shown in the top bar and drama bar.
+        if trimmed.range(of: #"^(全\s*\d+\s*集|共\s*\d+\s*集|更新至\s*\d+\s*集|已完结\s*·?\s*全\s*\d+\s*集|看到第\s*\d+\s*集)$"#, options: .regularExpression) != nil {
+            return ""
+        }
+        return trimmed
     }
 
     private func setBottomAnchors(usesDramaBar: Bool) {

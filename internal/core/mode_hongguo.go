@@ -847,11 +847,33 @@ func (h *hongguoMode) Detail(ctx context.Context, q DetailQuery) (Detail, error)
 		}
 		d.ResumePositionSec = int(e.Position.Seconds())
 	}
-	d.Related = h.relatedWorks(ctx, s)
+	var seasons []hg.Season
+	d.Related, seasons = h.relatedWorks(ctx, s)
+	if len(seasons) >= 2 {
+		items := make([]map[string]any, 0, len(seasons))
+		for i, sn := range seasons {
+			label := adaptFirst(sn.Label, "第"+strconv.Itoa(i+1)+"季")
+			items = append(items, map[string]any{
+				"id":           strings.TrimSpace(sn.SeriesID),
+				"title":        strings.TrimSpace(sn.Title),
+				"label":        label,
+				"seasonNumber": i + 1,
+				"cover":        h.e.ImageURL(ModeHongguo, sn.CoverURL),
+				"episodeCount": sn.EpisodeCount,
+				"upcoming":     sn.IsUpcoming(),
+				"statusText":   sn.DisplayStatus(),
+				"current":      sn.Current || strings.TrimSpace(sn.SeriesID) == s.ID,
+			})
+		}
+		if d.Card.Extra == nil {
+			d.Card.Extra = map[string]any{}
+		}
+		d.Card.Extra["seasons"] = items
+	}
 	return d, nil
 }
 
-func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) []MediaCard {
+func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) ([]MediaCard, []hg.Season) {
 	preloaded, _ := h.seasons.get(s.ID)
 	rel := hg.ResolveRelated(ctx, h.svc, s, hg.RelatedOptions{
 		PreloadedSeasons: preloaded,
@@ -871,13 +893,15 @@ func (h *hongguoMode) relatedWorks(ctx context.Context, s hg.Series) []MediaCard
 	for _, rec := range rel.Recommends {
 		out = append(out, h.card(rec))
 	}
-	return out
+	return out, rel.Seasons
 }
 
 func (h *hongguoMode) seasonAdaptationCard(ad hg.Adaptation) MediaCard {
 	series := ad.Series
 	c := h.card(series)
 	c.Badge = adaptFirst(ad.SeasonLabel, "同系列")
+	c.Extra["adaptationKind"] = "season"
+	c.Extra["seasonLabel"] = ad.SeasonLabel
 	if series.IsUpcoming() {
 		c.Badge = "待上线"
 		c.Extra["reservationOnly"] = true

@@ -80,6 +80,7 @@ struct PlaybackState: Equatable {
     var isReadyForDisplay = false
     var currentSec: Double = 0
     var durationSec: Double = 0
+    var videoSize: CGSize = .zero
     var errorMessage: String?
     var session: PlaySessionData?
 }
@@ -272,6 +273,13 @@ final class PlaybackEngine {
             item.observe(\.status) { [weak self] _, _ in
                 Task { @MainActor in self?.itemStatusChanged() }
             },
+            item.observe(\.presentationSize) { [weak self] item, _ in
+                let size = item.presentationSize
+                Task { @MainActor in
+                    guard let self, size.width > 0, size.height > 0, self.state.videoSize != size else { return }
+                    self.state.videoSize = size
+                }
+            },
         ]
         noteTokens.forEach(NotificationCenter.default.removeObserver)
         noteTokens = [
@@ -289,6 +297,9 @@ final class PlaybackEngine {
         switch item.status {
         case .readyToPlay:
             state.isLoading = false
+            if item.presentationSize.width > 0, item.presentationSize.height > 0 {
+                state.videoSize = item.presentationSize
+            }
             if let start = pendingStartSec, start > 0 {
                 player.seek(to: CMTime(seconds: Double(start), preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
             }

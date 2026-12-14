@@ -207,6 +207,7 @@ final class LongPlayerViewController: UIViewController {
         setupPortraitDetailPanel()
         applyOrientationLayout(for: view.bounds.size)
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
 
@@ -376,7 +377,7 @@ final class LongPlayerViewController: UIViewController {
         setupHUDBottomBar()
 
         stagePortraitTop = stageContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor)
-        stagePortraitHeight = stageContainer.heightAnchor.constraint(equalTo: stageContainer.widthAnchor, multiplier: 9.0 / 16.0)
+        stagePortraitHeight = stageContainer.heightAnchor.constraint(equalToConstant: 244)
         stagePortraitMultiHeight = stageContainer.heightAnchor.constraint(equalTo: stageContainer.widthAnchor, multiplier: 9.0 / 16.0, constant: 96)
         stageLandscapeTop = stageContainer.topAnchor.constraint(equalTo: view.topAnchor)
         stageLandscapeBottom = stageContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor)
@@ -709,8 +710,48 @@ final class LongPlayerViewController: UIViewController {
             stageLandscapeTop.isActive = false
             stageLandscapeBottom.isActive = false
             stagePortraitTop.isActive = true
+            updatePortraitStageHeight(for: size, animated: false)
             stagePortraitHeight.isActive = !useMultiGrid
             stagePortraitMultiHeight.isActive = useMultiGrid
+        }
+    }
+
+    /// Gives landscape 16:9 streams a comfortable cinema stage and expands smoothly for vertical or
+    /// square videos (such as vertical short dramas uploaded to Bilibili) instead of boxing them into 16:9.
+    private func updatePortraitStageHeight(for size: CGSize, animated: Bool) {
+        guard size.width > 0, size.height > 0, size.width <= size.height, !useGrid else { return }
+        let ratio: CGFloat
+        let vSize = engine.state.videoSize
+        if vSize.width > 0 && vSize.height > 0 {
+            ratio = vSize.height / vSize.width
+        } else if let s = session {
+            if s.card.isVertical {
+                ratio = 16.0 / 9.0
+            } else if s.aspectRatio > 0 {
+                ratio = 1.0 / CGFloat(s.aspectRatio)
+            } else {
+                ratio = 9.0 / 16.0
+            }
+        } else if card.isVertical || card.aspect == .vertical || card.aspect == .portrait {
+            ratio = 1.15
+        } else {
+            ratio = 9.0 / 16.0
+        }
+
+        let target: CGFloat
+        if ratio > 0.72 {
+            let maxPortrait = round(size.height * 0.56)
+            target = min(maxPortrait, max(280, round(size.width * min(ratio, 1.25))))
+        } else {
+            target = max(240, round(size.width * 9.0 / 16.0) + 18)
+        }
+
+        guard abs(stagePortraitHeight.constant - target) > 1.5 else { return }
+        stagePortraitHeight.constant = target
+        if animated && isViewLoaded && view.window != nil {
+            UIView.animate(withDuration: 0.24, delay: 0, options: [.curveEaseInOut, .allowUserInteraction]) {
+                self.view.layoutIfNeeded()
+            }
         }
     }
 
@@ -1701,6 +1742,9 @@ final class LongPlayerViewController: UIViewController {
         if let session = state.session, session.sessionId != loadedSessionId {
             sessionDidChange(session)
         }
+        if state.videoSize.width > 0 && state.videoSize.height > 0 {
+            updatePortraitStageHeight(for: view.bounds.size, animated: true)
+        }
         if (state.isLoading || state.isBuffering) && !useGrid {
             stageSpinner.startAnimating()
         } else {
@@ -1740,6 +1784,7 @@ final class LongPlayerViewController: UIViewController {
             selectSubtitle(item)
         }
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
         rebuildMoreMenu()
@@ -1805,6 +1850,7 @@ final class LongPlayerViewController: UIViewController {
         startStream()
         loadDetail()
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
     }
@@ -2063,6 +2109,7 @@ final class LongPlayerViewController: UIViewController {
         isDescriptionExpanded = false
         loadDetail()
         refreshStageContent()
+        updatePortraitStageHeight(for: view.bounds.size, animated: true)
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
         if !isHUDVisible {
