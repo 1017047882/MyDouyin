@@ -179,6 +179,10 @@ import dev.margbug.mydouyin.tv.ui.hasTouchscreen
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.tvPointerClick
 import dev.margbug.mydouyin.tv.ui.valueOrNull
+import dev.margbug.mydouyin.tv.ui.CompactTouchWidth
+import dev.margbug.mydouyin.tv.ui.phone.PhoneAudioPlayerScreen
+import dev.margbug.mydouyin.tv.ui.phone.PhoneShortActionRail
+import dev.margbug.mydouyin.tv.ui.phone.PhoneShortBottomSheet
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -598,6 +602,10 @@ private fun rememberPlaybackProgress(pb: PlaybackController, sessionId: String, 
 private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
     val pb = vm.playback
     val session = pb.session
+    if (session != null && session.source == Mode.XIMALAYA) {
+        PhoneAudioPlayerScreen(vm, session)
+        return
+    }
     val audio = audioStageInfo(session, vm.playOrigin, vm.sessionCoverUrl(session), pb.isPlaying, pb.buffering)
     val phase = state.phase
     val showPanel = phase == LongPhase.BottomDrawer || phase == LongPhase.ChannelList
@@ -1654,9 +1662,27 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                 )
             }
         }
+        val compactPhoneShort = portrait && maxWidth < CompactTouchWidth
         if (drawer) {
-            Box(Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(start = 12.dp, end = 12.dp, top = 64.dp, bottom = 12.dp).widthIn(max = 360.dp)) {
-                SideDrawer(vm, session)
+            if (compactPhoneShort) {
+                val sheetTitle = when {
+                    vm.shortDrawerTab == ShortDrawerTab.COMMENTS -> "评论"
+                    vm.shortDrawerTab == ShortDrawerTab.RELATED -> "相关推荐"
+                    session.episodes.size > 1 -> "选集"
+                    else -> "合集与评论"
+                }
+                PhoneShortBottomSheet(
+                    title = sheetTitle,
+                    onDismiss = { vm.intent(UiIntent.PickedFromList) },
+                ) {
+                    Box(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                        SideDrawer(vm, session)
+                    }
+                }
+            } else {
+                Box(Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(start = 12.dp, end = 12.dp, top = 64.dp, bottom = 12.dp).widthIn(max = 360.dp)) {
+                    SideDrawer(vm, session)
+                }
             }
         } else if (options) {
             Box(Modifier.matchParentSize().pointerInput(Unit) { detectTapGestures { vm.intent(UiIntent.PickedFromList) } })
@@ -1667,10 +1693,34 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     .padding(12.dp),
             )
         } else if (showControls) {
+            if (compactPhoneShort && session != null && !clean) {
+                PhoneShortActionRail(
+                    vm = vm,
+                    session = session,
+                    clean = clean,
+                    onToggleClean = {
+                        clean = !clean
+                        chrome = !clean
+                        if (state.phase == ShortPhase.ACTION_DOCK) vm.intent(UiIntent.PickedFromList)
+                    },
+                    onOpenComments = { vm.openShortDrawer(ShortDrawerTab.COMMENTS) },
+                    onOpenEpisodes = { vm.openShortDrawer(ShortDrawerTab.EPISODES) },
+                    onOpenOptions = { vm.intent(UiIntent.OpenPlaybackOptions) },
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(end = 10.dp, bottom = 78.dp),
+                )
+            }
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(BottomScrim)
                     .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(start = 16.dp, end = 16.dp, top = 28.dp, bottom = 12.dp),
+                    .padding(
+                        start = 16.dp,
+                        end = if (compactPhoneShort && session != null && !clean) 82.dp else 16.dp,
+                        top = 28.dp,
+                        bottom = 12.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 val canOpenCreator = canOpenCreatorPage(session, card)
@@ -1683,10 +1733,30 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
                     onFollowToggle = { vm.interact(InteractAction.FOLLOW) },
                 )
+                if (compactPhoneShort && session != null && !clean) {
+                    val optionsLabel = playbackOptionsText(session, pb.speed, vm.settings.shortVideoScale)
+                    if (optionsLabel != null) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = optionsLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = Color(0xD9FFFFFF),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .background(Color(0x55000000))
+                                    .border(1.dp, Color(0x28FFFFFF), CircleShape)
+                                    .clickable { vm.intent(UiIntent.OpenPlaybackOptions) }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp),
+                            )
+                        }
+                    }
+                }
                 if (hasProgress) {
                     TouchShortSeekBar(positionMs, durationMs, seekPreview, ::seekToPosition)
                 }
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (!compactPhoneShort) LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     item { PillButton(if (pb.isPlaying) "暂停" else "播放", pb::togglePlayPause, Modifier.heightIn(min = 48.dp)) }
                     if (session != null) {
                         item {

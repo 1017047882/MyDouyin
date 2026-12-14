@@ -283,7 +283,9 @@ class PlaybackStabilityAndDiagnosticsTest {
 
     private fun openDiagnosticsRow() {
         // Scrolling the lazy list removes the header used to identify it.
-        val list = compose.onNode(hasScrollToNodeAction() and hasAnyDescendant(hasText("启动与播放")))
+        val list = compose.onNode(
+            hasScrollToNodeAction() and (hasAnyDescendant(hasText("启动与播放")) or hasAnyDescendant(hasText("外观与体验"))),
+        )
         val id = list.fetchSemanticsNode().id
         compose.onNode(SemanticsMatcher("通用设置列表") { it.id == id }).performScrollToNode(hasText("诊断信息"))
         compose.onNodeWithText("诊断信息").performClick()

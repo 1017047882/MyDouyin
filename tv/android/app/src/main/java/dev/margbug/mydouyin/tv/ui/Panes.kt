@@ -89,6 +89,10 @@ import dev.margbug.mydouyin.tv.core.TvUpdate
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.isUserCard
+import dev.margbug.mydouyin.tv.ui.phone.PhoneCompanionScreen
+import dev.margbug.mydouyin.tv.ui.phone.PhoneLibraryScreen
+import dev.margbug.mydouyin.tv.ui.phone.PhoneSearchScreen
+import dev.margbug.mydouyin.tv.ui.phone.PhoneSettingsScreen
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 import dev.margbug.mydouyin.tv.ui.theme.TvDims
@@ -103,7 +107,7 @@ private val LETTER_KEYS = ("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789").map { it.toSt
 @Composable
 fun SearchPane(vm: AppViewModel) {
     if (!LocalIsTv.current) {
-        TouchSearchPane(vm)
+        if (LocalCompactTouch.current) PhoneSearchScreen(vm) else TouchSearchPane(vm)
         return
     }
     val s = vm.search
@@ -712,6 +716,10 @@ private fun SearchWords(title: String, words: List<String>, search: (String) -> 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun HistoryPane(vm: AppViewModel) {
+    if (LocalCompactTouch.current) {
+        PhoneLibraryScreen(vm)
+        return
+    }
     val isTv = LocalIsTv.current
     Column(Modifier.fillMaxSize().padding(top = 8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -835,6 +843,10 @@ internal fun nextDefaultMode(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SettingsPane(vm: AppViewModel) {
+    if (LocalCompactTouch.current) {
+        PhoneSettingsScreen(vm)
+        return
+    }
     val s = vm.settings
     val hidden = vm.hiddenModes
     val isTv = LocalIsTv.current
@@ -1280,6 +1292,10 @@ internal fun SettingRow(
 
 @Composable
 fun CompanionPane(vm: AppViewModel) {
+    if (LocalCompactTouch.current) {
+        PhoneCompanionScreen(vm)
+        return
+    }
     val isTv = LocalIsTv.current
     val accent = LocalAccent.current
     val c = vm.companion

@@ -57,6 +57,8 @@ import dev.margbug.mydouyin.tv.core.ModeInfo
 import dev.margbug.mydouyin.tv.core.Shelf
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
+import dev.margbug.mydouyin.tv.ui.phone.PhoneContinueResumeStrip
+import dev.margbug.mydouyin.tv.ui.phone.PhoneDockBottomClearance
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -202,7 +204,11 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
         StatusMessage("这里还没有内容")
         return
     }
+    val compact = LocalCompactTouch.current
     Column(Modifier.fillMaxSize()) {
+        if (compact) {
+            PhoneContinueResumeStrip(vm, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
         if (isTv && horizontal) {
             HeroHeader(
                 card = vm.hero ?: page.hero ?: shelves.firstOrNull()?.items?.firstOrNull(),
@@ -212,7 +218,12 @@ private fun ShelvesFeed(vm: AppViewModel, key: String, page: FeedPage) {
         CompositionLocalProvider(LocalBringIntoViewSpec provides ColumnPivot) {
             LazyColumn(
                 Modifier.fillMaxSize().focusRestorer(),
-                contentPadding = PaddingValues(top = 12.dp, bottom = if (isTv) 120.dp else 20.dp),
+                contentPadding = PaddingValues(
+                    top = 12.dp,
+                    bottom = if (isTv) 120.dp else if (compact) PhoneDockBottomClearance else 20.dp,
+                    start = if (compact) 12.dp else 0.dp,
+                    end = if (compact) 12.dp else 0.dp,
+                ),
                 verticalArrangement = Arrangement.spacedBy(20.dp),
             ) {
                 itemsIndexed(shelves, key = { i, s -> "${s.id}:$i" }) { row, shelf -> ShelfRow(vm, key, shelf, first = row == 0) }
@@ -347,7 +358,11 @@ private fun GridFeed(
     val aspect = gridFeedAspect(mode, vm.modeInfo().isVertical, tab, items)
     val hongguo = mode == Mode.HONGGUO
     val shortLandscape = hongguo && !isTv && !LocalCompactTouch.current && LocalConfiguration.current.screenHeightDp < 480
+    val compact = LocalCompactTouch.current
     Column(Modifier.fillMaxSize()) {
+        if (compact) {
+            PhoneContinueResumeStrip(vm, Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
+        }
         GridFilters(page.filters, state.filter, filtersExpanded, toggleFilters, sideBySide = shortLandscape, onSelect = vm::setFilter)
         if (mode == Mode.HONGGUO && tab.id == "track" && state.filter["track"] == "reservations" && items.isNotEmpty()) {
             Text(
@@ -400,7 +415,12 @@ private fun GridFeed(
                     columns = GridCells.Fixed(columns),
                     modifier = Modifier.fillMaxSize().focusRestorer(),
                     state = grid,
-                    contentPadding = PaddingValues(top = 10.dp, bottom = if (isTv) 120.dp else 20.dp, start = inset, end = inset),
+                    contentPadding = PaddingValues(
+                        top = 10.dp,
+                        bottom = if (isTv) 120.dp else if (compact) PhoneDockBottomClearance else 20.dp,
+                        start = if (compact) 12.dp else inset,
+                        end = if (compact) 12.dp else inset,
+                    ),
                     horizontalArrangement = Arrangement.spacedBy(spacing),
                     verticalArrangement = Arrangement.spacedBy(if (hongguo) 12.dp else 18.dp),
                 ) {

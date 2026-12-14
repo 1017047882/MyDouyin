@@ -270,9 +270,29 @@ internal fun loadTvPlayerClockMode(prefs: SharedPreferences): TvPlayerClockMode 
 internal fun loadThemeMode(prefs: SharedPreferences): AppThemeMode =
     AppThemeMode.fromId(prefs.getString(PREF_THEME_MODE, null))
 
+/** Phones default to SYSTEM (跟随系统) while TV boxes keep DARK default for dark-room viewing. */
+internal fun loadThemeMode(prefs: SharedPreferences, isTv: Boolean): AppThemeMode {
+    val saved = prefs.getString(PREF_THEME_MODE, null)
+    return if (saved != null) AppThemeMode.fromId(saved)
+    else if (isTv) AppThemeMode.DARK else AppThemeMode.SYSTEM
+}
+
 internal fun saveThemeMode(prefs: SharedPreferences, mode: AppThemeMode): AppThemeMode {
     prefs.edit().putString(PREF_THEME_MODE, mode.id).apply()
     return mode
+}
+
+internal const val READER_PREF_PAPER_THEME = "paperTheme"
+
+internal fun loadReaderPaperTheme(prefs: SharedPreferences): dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme? =
+    dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme.fromId(prefs.getString(READER_PREF_PAPER_THEME, null))
+
+internal fun saveReaderPaperTheme(
+    prefs: SharedPreferences,
+    theme: dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme,
+): dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme {
+    prefs.edit().putString(READER_PREF_PAPER_THEME, theme.id).apply()
+    return theme
 }
 
 internal const val READER_PREF_FONT_SP = "fontSp"
@@ -750,6 +770,7 @@ class AppViewModel internal constructor(
     private var lastBackAt = 0L
 
     // --- browsing ---
+    private val isTv: Boolean = isTvDevice(app)
     private val modePreferences = app.getSharedPreferences("browsing", Context.MODE_PRIVATE)
     private var channelsJob: Job? = null
 
@@ -761,7 +782,7 @@ class AppViewModel internal constructor(
         modePreferences.edit().putBoolean(PREF_HONGGUO_LIST, hongguoList).apply()
     }
 
-    var themeMode by mutableStateOf(loadThemeMode(modePreferences))
+    var themeMode by mutableStateOf(loadThemeMode(modePreferences, isTv))
         private set
 
     fun chooseThemeMode(mode: AppThemeMode) {
@@ -1103,6 +1124,7 @@ class AppViewModel internal constructor(
                 lastBackAt = now
             }
             Effect.ClosePlayer -> {
+                audioPlayerMinimized = false
                 resolveJob?.cancel()
                 relatedWorksJob?.cancel()
                 playback.close()
@@ -1827,8 +1849,38 @@ class AppViewModel internal constructor(
         }
     }
 
+    /** Phone audio player minimize: returns to browse while keeping background audio alive. */
+    var audioPlayerMinimized by mutableStateOf(false)
+        private set
+
+    val hasMinimizedAudio: Boolean
+        get() = audioPlayerMinimized && playback.session?.source == Mode.XIMALAYA
+
+    fun minimizeAudioPlayer() {
+        if (playback.session?.source != Mode.XIMALAYA) {
+            onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN))
+            return
+        }
+        audioPlayerMinimized = true
+        remote = RemoteState.BrowseContent
+    }
+
+    fun reopenAudioPlayer() {
+        val s = playback.session ?: return
+        if (s.source != Mode.XIMALAYA) return
+        audioPlayerMinimized = false
+        if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live = false))
+    }
+
+    fun stopBackgroundAudio() {
+        audioPlayerMinimized = false
+        resolveJob?.cancel()
+        playback.close()
+    }
+
     /** Resolves [request] and opens it; the player layer shows right away with a spinner. */
     fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null) {
+        audioPlayerMinimized = false
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live))
         resolve(request, startAtSec)
     }
@@ -2935,6 +2987,19 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- settings & accounts
 
+    fun saveProxyUrl(raw: String) {
+        val trimmed = raw.trim()
+        val c = client ?: return
+        updateSettings { it.copy(proxyUrl = trimmed) }
+        viewModelScope.launch {
+            runCatching { c.reportProxy(trimmed) }
+                .onSuccess {
+                    showToast(if (trimmed.isEmpty()) "已清除代理，恢复跟随系统" else "代理已保存：$trimmed")
+                }
+                .onFailure(::showError)
+        }
+    }
+
     fun updateSettings(transform: (TvSettings) -> TvSettings) {
         val c = client ?: return
         val prev = settings
@@ -3279,12 +3344,17 @@ class AppViewModel internal constructor(
 
     // ---------------------------------------------------------------- MyFanqie reader
 
-    private val isTv: Boolean = isTvDevice(app)
     var reader by mutableStateOf<ReaderUi?>(null)
         private set
     var readerToc by mutableStateOf<ReaderTocUi?>(null)
         private set
     private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
+    var readerPaperTheme by mutableStateOf(loadReaderPaperTheme(readerPrefs))
+        private set
+
+    fun selectReaderPaperTheme(theme: dev.margbug.mydouyin.tv.ui.designsystem.ReaderPaperTheme) {
+        readerPaperTheme = saveReaderPaperTheme(readerPrefs, theme)
+    }
     var readerFontSp by mutableIntStateOf(loadReaderFontSp(readerPrefs, isTv))
         private set
     var readerWidth by mutableStateOf(loadReaderWidth(readerPrefs))
