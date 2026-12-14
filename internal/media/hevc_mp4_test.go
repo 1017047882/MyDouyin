@@ -1,4 +1,4 @@
-//go:build windows || darwin || (linux && !android)
+//go:build windows || (darwin && !ios) || (linux && !android)
 
 package media
 
