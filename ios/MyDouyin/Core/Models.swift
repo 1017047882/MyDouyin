@@ -809,6 +809,7 @@ struct AppSettings: Hashable, Sendable {
     var preferredQuality: String = "智能"
     var biliAudioTier: String = "无损（跳过杜比）"
     var skipLiveInShortFeed: Bool = false
+    var hideDouyinPicks: Bool = false
     var tiktokRegion: String = "US"
     var overseasProxyURL: String = "http://127.0.0.1:7890"
     var tvboxUseProxy: Bool = false

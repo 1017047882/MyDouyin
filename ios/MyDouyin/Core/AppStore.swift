@@ -425,7 +425,12 @@ final class AppStore {
         let wanted = CoreMediaRepository.coreSettings(from: settings, base: base)
         guard wanted != base else { return }
         do {
-            applyCoreSettings(try await coreClient.saveSettings(wanted))
+            let saved = try await coreClient.saveSettings(wanted)
+            applyCoreSettings(saved)
+            if saved.hideDouyinPicks != base.hideDouyinPicks {
+                _ = try? await loadChannels(for: .douyin)
+                NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+            }
         } catch {
             applyCoreSettings(base)
             throw error

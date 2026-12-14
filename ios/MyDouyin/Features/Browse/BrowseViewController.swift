@@ -1785,6 +1785,11 @@ final class BrowseViewController: UIViewController {
 
     @objc private func handleSettingsDidChange() {
         updateBrowseHeaderActions()
+        let tabs = store.channels(for: store.activeMode)
+        if !tabs.isEmpty, tabs != channels {
+            channels = tabs
+            reloadFeedContent(scrollToTop: false)
+        }
     }
 
     @objc private func handleHongguoDidSync() {
