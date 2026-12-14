@@ -6,10 +6,11 @@
 # four MyDouyinCore C functions.
 #
 # Usage:
-#   ./scripts/build-ios-core.sh [--out DIR] [--slice device|simulator]... [--copy-to DIR]
+#   ./scripts/build-ios-core.sh [--out DIR] [--slice device|simulator|maccatalyst]... [--copy-to DIR]
 #
 # device is iphoneos/arm64 (ios-arm64), simulator is iphonesimulator/arm64
-# (ios-arm64-simulator); both by default. The framework is written to
+# (ios-arm64-simulator), maccatalyst is the macOS SDK's iOS-on-Mac arm64
+# (ios-arm64-maccatalyst); all three by default. The framework is written to
 # DIR/MyDouyinCore.xcframework (default build.noindex/ios-core); --copy-to
 # also copies it into that directory (e.g. ios/Frameworks).
 #
@@ -31,7 +32,7 @@ while [[ $# -gt 0 ]]; do
 	*) echo "unknown option: $1" >&2; exit 2 ;;
 	esac
 done
-[[ ${#SLICES[@]} -gt 0 ]] || SLICES=(device simulator)
+[[ ${#SLICES[@]} -gt 0 ]] || SLICES=(device simulator maccatalyst)
 mkdir -p "$OUT"
 OUT="$(cd "$OUT" && pwd)"
 
@@ -88,14 +89,19 @@ XCF_ARGS=()
 WANT_IDS=()
 for slice in "${SLICES[@]}"; do
 	case "$slice" in
-	device) sdk=iphoneos; minflag="-miphoneos-version-min=$MIN_IOS"; id=ios-arm64 ;;
-	simulator) sdk=iphonesimulator; minflag="-mios-simulator-version-min=$MIN_IOS"; id=ios-arm64-simulator ;;
-	*) echo "unsupported slice $slice (device or simulator)" >&2; exit 2 ;;
+	device) sdk=iphoneos; id=ios-arm64 ;;
+	simulator) sdk=iphonesimulator; id=ios-arm64-simulator ;;
+	maccatalyst) sdk=macosx; id=ios-arm64-maccatalyst ;;
+	*) echo "unsupported slice $slice (device, simulator or maccatalyst)" >&2; exit 2 ;;
 	esac
 	dir="$OUT/$slice"
 	lib="$dir/libmydouyin_core.a"
 	sysroot="$(xcrun --sdk "$sdk" --show-sdk-path)"
-	flags="-arch arm64 -isysroot $sysroot $minflag"
+	case "$slice" in
+	device) flags="-arch arm64 -isysroot $sysroot -miphoneos-version-min=$MIN_IOS" ;;
+	simulator) flags="-arch arm64 -isysroot $sysroot -mios-simulator-version-min=$MIN_IOS" ;;
+	maccatalyst) flags="-target arm64-apple-ios$MIN_IOS-macabi -isysroot $sysroot -iframework $sysroot/System/iOSSupport/System/Library/Frameworks" ;;
+	esac
 	mkdir -p "$dir"
 	echo "==> $slice ($sdk/arm64, iOS $MIN_IOS)"
 	CGO_ENABLED=1 GOOS=ios GOARCH=arm64 \

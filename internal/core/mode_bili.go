@@ -119,6 +119,9 @@ func biliPartitionFilter(key, label string, ps []bili.Partition) FilterGroup {
 func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	svc := b.service()
 	page := max(1, adaptAtoi(q.Cursor))
+	if id, ok := strings.CutPrefix(q.Channel, "author:"); ok {
+		return b.authorFeed(ctx, svc, strings.TrimSpace(id), page)
+	}
 	var (
 		vs   []bili.Video
 		more bool
@@ -232,6 +235,59 @@ func (b *biliMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		out.NextCursor, out.HasMore = strconv.Itoa(page+1), true
 	}
 	return out, nil
+}
+
+// authorFeed is an uploader's page: page 1 with their card as the hero
+// (kept when the card fails but the videos come), later pages by number.
+func (b *biliMode) authorFeed(ctx context.Context, svc bili.CollectionService, id string, page int) (FeedPage, error) {
+	mid, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || mid <= 0 {
+		return FeedPage{}, errBadRequest("缺少作者 ID")
+	}
+	var (
+		prof    bili.SpaceProfile
+		profErr error
+		wg      sync.WaitGroup
+	)
+	if page == 1 {
+		wg.Add(1)
+		go func() { defer wg.Done(); prof, profErr = svc.SpaceProfile(ctx, mid) }()
+	}
+	vs, more, _, err := svc.SpaceVideos(ctx, mid, page, "pubdate", "")
+	wg.Wait()
+	out := FeedPage{Items: b.videoCards(vs)}
+	if more {
+		out.NextCursor, out.HasMore = strconv.Itoa(page+1), true
+	}
+	if page > 1 {
+		return out, err
+	}
+	switch {
+	case profErr == nil && prof.Name != "":
+		sub := strings.TrimSpace(prof.Sign)
+		if sub == "" {
+			sub = joinNonEmpty(" · ", biliCount(prof.Fans, "粉丝"), biliCount(prof.ArchiveCount, "投稿"))
+		}
+		out.Hero = authorHero(b.e, ModeBili, id, prof.Name, bili.NormalizeImageURL(prof.Avatar), sub,
+			creatorExtra(prof.IsFollowing, svc.LoggedIn(), prof.Sign, prof.Fans, prof.Likes, prof.ArchiveCount))
+	case err == nil && len(vs) > 0:
+		o := vs[0].Owner
+		out.Hero = authorHero(b.e, ModeBili, id, o.Name, bili.NormalizeImageURL(o.Avatar), "",
+			creatorExtra(false, svc.LoggedIn(), "", 0, 0, 0))
+	case err == nil:
+		err = profErr
+	}
+	if err != nil && out.Hero == nil {
+		return FeedPage{}, err
+	}
+	return out, nil
+}
+
+func biliCount(n int64, unit string) string {
+	if n <= 0 {
+		return ""
+	}
+	return adaptCount(n) + unit
 }
 
 func (b *biliMode) mine(ctx context.Context, svc bili.CollectionService, tab string) (FeedPage, error) {
@@ -856,23 +912,25 @@ func (b *biliMode) commentImages(pictures []bili.CommentPicture) []string {
 	return b.proxyBiliImages(urls)
 }
 
-func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
+// commentAID is the aid whose comment thread id (a video, a season or an
+// episode) shows.
+func (b *biliMode) commentAID(ctx context.Context, id string) (int64, error) {
 	t, err := parseBiliID(id)
 	if err != nil {
-		return CommentPage{}, err
+		return 0, err
 	}
 	var aid int64
 	switch {
 	case t.bvid != "":
 		d, err := b.detail(ctx, t.bvid)
 		if err != nil {
-			return CommentPage{}, err
+			return 0, err
 		}
 		aid = d.AID
 	case t.season > 0 || t.ep > 0:
 		s, err := b.season(ctx, t)
 		if err != nil {
-			return CommentPage{}, err
+			return 0, err
 		}
 		if t.ep > 0 {
 			for _, ep := range s.Episodes {
@@ -887,26 +945,61 @@ func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage
 		}
 	}
 	if aid <= 0 {
-		return CommentPage{}, ErrUnsupported("这里没有评论")
+		return 0, ErrUnsupported("这里没有评论")
+	}
+	return aid, nil
+}
+
+func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
+	aid, err := b.commentAID(ctx, id)
+	if err != nil {
+		return CommentPage{}, err
 	}
 	p, err := b.service().Comments(ctx, aid, cursor, 3)
 	if err != nil {
 		return CommentPage{}, err
 	}
-	out := CommentPage{Items: []Comment{}, NextCursor: p.NextOffset, HasMore: p.HasMore && p.NextOffset != ""}
+	out := CommentPage{Items: []Comment{}, NextCursor: p.NextOffset, HasMore: p.HasMore && p.NextOffset != "", CanPost: true}
 	for _, c := range p.Items {
-		item := Comment{
-			ID: adaptID(c.RPID), Author: c.Author, Avatar: c.Avatar, Text: c.Content, Images: b.commentImages(c.Pictures),
-			TimeText: adaptTimeText(c.Created), LikeCount: c.Likes, ReplyCount: c.ReplyCount,
-		}
-		for _, reply := range c.PreviewReplies {
-			item.Replies = append(item.Replies, CommentReply{
-				Author: reply.Author, Text: reply.Content, Images: b.commentImages(reply.Pictures),
-			})
-		}
-		out.Items = append(out.Items, item)
+		out.Items = append(out.Items, b.comment(c))
 	}
 	return out, nil
+}
+
+func (b *biliMode) comment(c bili.Comment) Comment {
+	item := Comment{
+		ID: adaptID(c.RPID), Author: c.Author, Avatar: c.Avatar, Text: c.Content, Images: b.commentImages(c.Pictures),
+		TimeText: adaptTimeText(c.Created), LikeCount: c.Likes, ReplyCount: c.ReplyCount,
+	}
+	for _, reply := range c.PreviewReplies {
+		item.Replies = append(item.Replies, CommentReply{
+			Author: reply.Author, Text: reply.Content, Images: b.commentImages(reply.Pictures),
+		})
+	}
+	return item
+}
+
+// PostComment comments on the thread id shows; ReplyID is the thread's root
+// comment and ReplyToReplyID the reply answered (the root when empty).
+func (b *biliMode) PostComment(ctx context.Context, req CommentPostRequest) (Comment, error) {
+	svc := b.service()
+	if !svc.LoggedIn() {
+		return Comment{}, ErrNeedLogin("登录哔哩哔哩后才能发表评论")
+	}
+	aid, err := b.commentAID(ctx, req.ID)
+	if err != nil {
+		return Comment{}, err
+	}
+	root, _ := strconv.ParseInt(req.ReplyID, 10, 64)
+	parent, _ := strconv.ParseInt(req.ReplyToReplyID, 10, 64)
+	if parent == 0 && root > 0 {
+		parent = root
+	}
+	c, err := svc.PostComment(ctx, aid, root, parent, req.Text)
+	if err != nil {
+		return Comment{}, err
+	}
+	return b.comment(c), nil
 }
 
 func (b *biliMode) Search(ctx context.Context, q, cursor string) (SearchSection, error) {
@@ -1471,9 +1564,12 @@ func (b *biliMode) Interact(ctx context.Context, in Interaction) (PlayActions, e
 	if !svc.LoggedIn() {
 		return PlayActions{}, ErrNeedLogin("登录哔哩哔哩后才能" + biliActionName(in.Action))
 	}
-	t, err := parseBiliID(in.ID)
-	if err != nil {
-		return PlayActions{}, err
+	var t biliTarget
+	if in.ID != "" { // a creator page follows with only the author's mid
+		var err error
+		if t, err = parseBiliID(in.ID); err != nil {
+			return PlayActions{}, err
+		}
 	}
 	if t.bvid == "" {
 		if in.Action == "follow" && in.AuthorID != "" {

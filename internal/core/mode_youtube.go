@@ -141,6 +141,9 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	case "library":
 		return m.library(ctx, q.Cursor)
 	default:
+		if id, ok := strings.CutPrefix(ch, "author:"); ok {
+			return m.authorFeed(ctx, strings.TrimSpace(id), q.Cursor)
+		}
 		id, ok := ytTopics[ch]
 		if !ok {
 			return FeedPage{}, errNotFound("YouTube 没有这个频道：" + ch)
@@ -152,6 +155,25 @@ func (m *ytMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 		return FeedPage{}, m.err(err)
 	}
 	return FeedPage{Items: m.cards(p.Items), NextCursor: p.Continuation, HasMore: p.Continuation != ""}, nil
+}
+
+// authorFeed is a channel's videos, with the channel as the first page's hero.
+func (m *ytMode) authorFeed(ctx context.Context, channelID, cursor string) (FeedPage, error) {
+	if channelID == "" {
+		return FeedPage{}, errBadRequest("缺少作者 ID")
+	}
+	ch, err := m.svc.Channel(ctx, channelID, cursor)
+	if err != nil {
+		return FeedPage{}, m.err(err)
+	}
+	out := FeedPage{Items: m.cards(ch.Videos), NextCursor: ch.Continuation, HasMore: ch.Continuation != ""}
+	if cursor == "" {
+		id := firstNonEmptyString(ch.ID, channelID)
+		extra := creatorExtra(ch.Subscribed, m.svc.HasSession(), ch.Description, ch.SubCountText, 0, 0)
+		extra["handle"] = ch.Handle
+		out.Hero = authorHero(m.e, ModeYouTube, id, ch.Name, ch.Avatar, joinNonEmpty(" · ", ch.Handle, ch.SubCountText), extra)
+	}
+	return out, nil
 }
 
 // library is 媒体库: its three shelves, or with a shelf's cursor

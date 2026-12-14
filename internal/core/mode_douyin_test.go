@@ -269,6 +269,8 @@ type fakeDYAPI struct {
 	postPages       map[string][][]dy.Video
 	postErr         error
 
+	published []dy.PublishCommentReq
+
 	profileCalls  int
 	liveRoomCalls int
 	followCalls   []struct {
@@ -408,6 +410,11 @@ func (f *fakeDYAPI) SetFollowed(uid, secUID string, on bool) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+func (f *fakeDYAPI) PublishComment(req dy.PublishCommentReq) (dy.Comment, error) {
+	f.published = append(f.published, req)
+	return dy.Comment{ID: "c-new", Author: "我", Text: req.Text}, nil
 }
 
 func signInTestDY(t *testing.T, dir string) {
@@ -827,6 +834,9 @@ func (f *tracingDYAPI) Profile(string) (dy.User, error) { return dy.User{}, erro
 func (f *tracingDYAPI) Posts(string) dy.Pager[dy.Video] { return slicePager(nil, nil) }
 func (f *tracingDYAPI) SetFollowed(string, string, bool) (int, error) {
 	return 0, errors.New("unused")
+}
+func (f *tracingDYAPI) PublishComment(dy.PublishCommentReq) (dy.Comment, error) {
+	return dy.Comment{}, errors.New("unused")
 }
 
 // #459: SearchMulti serializes video -> users -> live instead of fanning out

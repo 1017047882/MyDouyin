@@ -188,6 +188,18 @@ type CommentPage struct {
 	Items      []Comment `json:"items"`
 	NextCursor string    `json:"nextCursor"`
 	HasMore    bool      `json:"hasMore"`
+	// CanPost is whether POST /modes/{mode}/comments takes a comment here.
+	CanPost bool `json:"canPost,omitempty"`
+}
+
+// CommentPostRequest is POST /api/v1/modes/{mode}/comments: a comment on
+// video ID, or with ReplyID a reply in that thread (ReplyToReplyID the
+// reply it answers).
+type CommentPostRequest struct {
+	ID             string `json:"id"`
+	Text           string `json:"text"`
+	ReplyID        string `json:"replyId,omitempty"`
+	ReplyToReplyID string `json:"replyToReplyId,omitempty"`
 }
 
 type PlayRequest struct {
@@ -368,6 +380,63 @@ type AuthState struct {
 	CanQR    bool   `json:"canQr"`
 	// CanImport is whether POST /auth/{mode}/import takes cookies.
 	CanImport bool `json:"canImport"`
+}
+
+// DownloadRequest is POST /api/v1/downloads: what to play, as a PlayRequest
+// names it, and the card to show while it saves.
+type DownloadRequest struct {
+	Source       Mode   `json:"source"`
+	ID           string `json:"id"`
+	Title        string `json:"title"`
+	Subtitle     string `json:"subtitle"`
+	Author       string `json:"author"`
+	Cover        string `json:"cover"`
+	Aspect       string `json:"aspect"`
+	RouteID      string `json:"routeId"`
+	EpisodeIndex int    `json:"episodeIndex"`
+	EpisodeID    string `json:"episodeId"`
+	Quality      string `json:"quality"`
+	AudioQuality string `json:"audioQuality"`
+}
+
+// Download statuses.
+const (
+	DownloadQueued      = "queued"
+	DownloadDownloading = "downloading"
+	DownloadCompleted   = "completed"
+	DownloadFailed      = "failed"
+	DownloadCanceled    = "canceled"
+)
+
+// DownloadItem is one offline download. FileURL plays it: a single file, or
+// with StreamType "hls" a local playlist.
+type DownloadItem struct {
+	JobID        string  `json:"jobId"`
+	Source       Mode    `json:"source"`
+	ID           string  `json:"id"`
+	Title        string  `json:"title"`
+	Subtitle     string  `json:"subtitle"`
+	Author       string  `json:"author"`
+	Cover        string  `json:"cover"`
+	Aspect       string  `json:"aspect"`
+	EpisodeIndex int     `json:"episodeIndex"`
+	EpisodeID    string  `json:"episodeId"`
+	Quality      string  `json:"quality"`
+	MediaType    string  `json:"mediaType"`  // video audio
+	StreamType   string  `json:"streamType"` // progressive hls
+	Status       string  `json:"status"`
+	Progress     float64 `json:"progress"`
+	BytesDone    int64   `json:"bytesDone"`
+	BytesTotal   int64   `json:"bytesTotal"`
+	FilePath     string  `json:"filePath"`
+	FileURL      string  `json:"fileUrl"`
+	Error        string  `json:"error"`
+	CreatedAt    string  `json:"createdAt"`
+	UpdatedAt    string  `json:"updatedAt"`
+}
+
+type DownloadList struct {
+	Items []DownloadItem `json:"items"`
 }
 
 // Event is one frame of WS /api/v1/events.

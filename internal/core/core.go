@@ -77,6 +77,7 @@ type Core struct {
 	comp      *companionState
 	hidden    *hiddenStore
 	update    tvUpdater
+	downloads *downloads
 
 	mu       sync.Mutex
 	sessions []*PlayScope // newest last; the oldest beyond keepSessions are released
@@ -176,6 +177,7 @@ func Start(dataDir, cacheDir string, cfg Config) (*Core, error) {
 	c.syncPluginModes()
 	c.env.settings.updateAllModes(c.allModes())
 	registerEnvCore(c.env, c)
+	c.downloads = openDownloads(c)
 	if err := c.listen(); err != nil {
 		c.Stop()
 		return nil, err
@@ -309,6 +311,9 @@ func (c *Core) Stop() {
 		if s != nil {
 			_ = s.Shutdown(ctx)
 		}
+	}
+	if c.downloads != nil {
+		c.downloads.close()
 	}
 	c.mu.Lock()
 	sessions := c.sessions

@@ -20,15 +20,32 @@ func init() { constructors[ModeTikTok] = newTTMode }
 // through the overseas proxy.
 type ttMode struct {
 	base
-	e      *env
-	c      *tiktok.Client
-	pages  *cursorPages[dy.Video]
-	notes  *cursorPages[dy.Comment]
-	videos *videoCache
+	e       *env
+	c       *tiktok.Client
+	testAPI ttAPI
+	pages   *cursorPages[dy.Video]
+	notes   *cursorPages[dy.Comment]
+	videos  *videoCache
 
 	mu      sync.Mutex
 	region  string
 	account string
+}
+
+// ttAPI is what a creator page and posting ask of tiktok.Client; tests swap
+// in a fake.
+type ttAPI interface {
+	Profile(secUID string) (dy.User, error)
+	Posts(secUID string) dy.Pager[dy.Video]
+	SetFollowed(uid, secUID string, on bool) (int, error)
+	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
+}
+
+func (m *ttMode) api() ttAPI {
+	if m.testAPI != nil {
+		return m.testAPI
+	}
+	return m.c
 }
 
 func newTTMode(e *env) (adapter, error) {
@@ -105,6 +122,9 @@ func (m *ttMode) Channels(context.Context) ([]ChannelTab, error) { return ttChan
 
 func (m *ttMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	m.syncRegion()
+	if secUID, ok := strings.CutPrefix(q.Channel, "author:"); ok {
+		return m.authorFeed(ctx, strings.TrimSpace(secUID), q.Cursor)
+	}
 	var start func() dy.Pager[dy.Video]
 	switch q.Channel {
 	case "", "foryou":
@@ -125,6 +145,51 @@ func (m *ttMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	}
 	skipLive := q.Channel != "live" && m.e.settings.Get().SkipLive
 	return FeedPage{Items: shortCards(m.e, ModeTikTok, m.videos, vs, skipLive), NextCursor: next, HasMore: next != ""}, nil
+}
+
+// authorFeed is a creator's page: their posts, and on the first page their
+// profile as the hero (kept when the profile fails but the posts come).
+func (m *ttMode) authorFeed(ctx context.Context, secUID, cursor string) (FeedPage, error) {
+	if secUID == "" {
+		return FeedPage{}, errBadRequest("缺少作者 ID")
+	}
+	var (
+		prof    dy.User
+		profErr error
+		got     = make(chan struct{})
+	)
+	if cursor == "" {
+		m.pages.pending.Go(func() { // Profile takes no context
+			prof, profErr = m.api().Profile(secUID)
+			close(got)
+		})
+	}
+	vs, next, err := m.pages.page(ctx, "author:"+secUID, cursor, func() dy.Pager[dy.Video] { return m.api().Posts(secUID) })
+	out := FeedPage{Items: shortCards(m.e, ModeTikTok, m.videos, vs, false), NextCursor: next, HasMore: next != ""}
+	if cursor != "" {
+		return out, m.err(err)
+	}
+	select {
+	case <-got:
+	case <-ctx.Done():
+		return FeedPage{}, ctx.Err()
+	}
+	signed := m.c.HasSession()
+	switch {
+	case profErr == nil && prof.ID != "":
+		extra := creatorExtra(prof.FollowStatus > 0, signed, prof.Signature, prof.Followers, int64(prof.Liked), int64(prof.Works))
+		extra["uid"], extra["handle"] = prof.UID, prof.Handle
+		out.Hero = authorHero(m.e, ModeTikTok, secUID, prof.Name, prof.Avatar, dyUserSummary(prof), extra)
+	case err == nil && len(vs) > 0:
+		v := vs[0]
+		out.Hero = authorHero(m.e, ModeTikTok, secUID, v.Author, v.Avatar, "", creatorExtra(v.AuthorFollow > 0, signed, "", 0, 0, 0))
+	case err == nil:
+		err = profErr
+	}
+	if err != nil && out.Hero == nil {
+		return FeedPage{}, m.err(err)
+	}
+	return out, nil
 }
 
 func (m *ttMode) Search(ctx context.Context, q, cursor string) (SearchSection, error) {
@@ -163,7 +228,20 @@ func (m *ttMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 	if err != nil {
 		return CommentPage{}, m.err(err)
 	}
-	return shortComments(m.e, ModeTikTok, cs, next), nil
+	out := shortComments(m.e, ModeTikTok, cs, next)
+	out.CanPost = true
+	return out, nil
+}
+
+func (m *ttMode) PostComment(_ context.Context, req CommentPostRequest) (Comment, error) {
+	if !m.c.HasSession() {
+		return Comment{}, ErrNeedLogin("登录 TikTok 后才能发表评论")
+	}
+	c, err := m.api().PublishComment(dy.PublishCommentReq{VideoID: req.ID, Text: req.Text, ReplyID: req.ReplyID, ReplyToReplyID: req.ReplyToReplyID})
+	if err != nil {
+		return Comment{}, m.err(err)
+	}
+	return shortComment(m.e, ModeTikTok, c), nil
 }
 
 func (m *ttMode) Image(_ context.Context, raw string) ([]byte, string, bool, error) {
@@ -276,8 +354,14 @@ func (m *ttMode) Interact(_ context.Context, in Interaction) (PlayActions, error
 			v.Saved = in.On
 		}
 	case "follow":
+		uid := v.AuthorUID
+		if uid == "" && sec != "" { // a creator page sends only the secUid
+			if u, perr := m.api().Profile(sec); perr == nil {
+				uid = u.UID
+			}
+		}
 		var st int
-		if st, err = m.c.SetFollowed(v.AuthorUID, sec, in.On); err == nil {
+		if st, err = m.api().SetFollowed(uid, sec, in.On); err == nil {
 			v.AuthorFollow = st
 		}
 	default:
