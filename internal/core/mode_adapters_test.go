@@ -104,7 +104,9 @@ func (f *fakeBili) VideoDetail(_ context.Context, bvid string) (bili.VideoDetail
 }
 func (f *fakeBili) Related(context.Context, string) ([]bili.Video, error) { return nil, nil }
 func (f *fakeBili) PlayerInfo(_ context.Context, _ string, cid int64) (bili.PlayerInfo, error) {
-	return bili.PlayerInfo{LastPlayTime: 30 * time.Second, Subtitles: []bili.SubtitleTrack{
+	return bili.PlayerInfo{LastPlayTime: 30 * time.Second, Chapters: []bili.Chapter{
+		{Title: "正文", From: 15 * time.Second, To: 90 * time.Second, Image: "//i0.hdslb.com/ch.jpg"},
+	}, Subtitles: []bili.SubtitleTrack{
 		{ID: 1, Lang: "ai-zh", Label: "中文（自动生成）", URL: "https://sub/zh"},
 		{ID: 2, Lang: "ai-en", Label: "English", URL: "https://sub/en"},
 	}}, nil
@@ -197,6 +199,9 @@ func TestBiliFeedDetailPlayDanmakuSearch(t *testing.T) {
 	}
 	if s.StreamType != "progressive" || s.ResumePositionSec != 30 || s.CurrentEpisodeIndex != 1 || len(s.Qualities) != 2 || !s.Qualities[0].Active {
 		t.Fatalf("session = %+v", s)
+	}
+	if len(s.Chapters) != 1 || s.Chapters[0].Title != "正文" || s.Chapters[0].StartSec != 15 || s.Chapters[0].EndSec != 90 || !strings.Contains(s.Chapters[0].Cover, "source=bili") {
+		t.Fatal("missing chapter timing or proxied cover")
 	}
 	if !s.Danmaku.Supported || s.Danmaku.Mode != "vod" || len(s.Subtitles) != 3 || !s.Subtitles[0].Bilingual {
 		t.Fatalf("danmaku/subtitles = %+v %+v", s.Danmaku, s.Subtitles)

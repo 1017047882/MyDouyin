@@ -120,6 +120,7 @@ import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.text.TextStyle
@@ -934,7 +935,7 @@ private fun TouchLongControls(vm: AppViewModel, s: PlaySession, seekPreview: Mut
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         if (!s.isLive) {
-            TouchSeekBar(rememberPlaybackPosition(pb, s.sessionId), pb.durationMs(), seekPreview, pb::seekTo)
+            TouchSeekBar(rememberPlaybackPosition(pb, s.sessionId), pb.durationMs(), seekPreview, s.chapters, pb::seekTo)
         } else {
             Text("● 直播中", color = TvColors.danger, style = MaterialTheme.typography.titleSmall)
         }
@@ -1013,10 +1014,14 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
                     val corner = CornerRadius(thick / 2)
                     drawRoundRect(Color(0x44FFFFFF), Offset(0f, top), Size(size.width, thick), corner)
                     drawRoundRect(accent, Offset(0f, top), Size(size.width * fraction, thick), corner)
+                    drawChapterMarks(s.chapters, dur)
                     if (lit) drawCircle(accent, 8.dp.toPx(), Offset(size.width * fraction, center.y))
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${formatTime(shown / 1000)} / ${formatTime(dur / 1000)}", style = MaterialTheme.typography.labelLarge, color = Color.White)
+                    s.chapters.getOrNull(s.chapters.activeChapterIndex(shown))?.let {
+                        Text(" · ${it.title}", Modifier.weight(1f, fill = false), style = MaterialTheme.typography.labelLarge, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
                     if (pb.speed != 1f) Text("  ${pb.speed}×", style = MaterialTheme.typography.labelLarge, color = LocalAccent.current)
                     if (!pb.isPlaying) Text("  ❚❚ 已暂停", style = MaterialTheme.typography.labelLarge, color = TvColors.textDim)
                     if (vm.sleepTimer.state.isActive) {
@@ -1042,7 +1047,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
 }
 
 internal enum class DrawerTab(val label: String) {
-    EPISODES("选集"), ROUTES("线路"), QUALITY("画质"), AUDIO_QUALITY("音质"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
+    EPISODES("选集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
 
     fun labelFor(source: Mode): String = when {
         source == Mode.XIMALAYA && this == ROUTES -> "选集区间"
@@ -1080,6 +1085,7 @@ internal fun canOpenPlayerDetail(session: PlaySession?, card: MediaCard?): Boole
 internal fun drawerTabs(s: PlaySession) = buildList {
     if (s.episodes.size > 1) add(DrawerTab.EPISODES)
     if (s.routes.size > 1) add(DrawerTab.ROUTES)
+    if (!s.isLive && s.chapters.isNotEmpty()) add(DrawerTab.CHAPTERS)
     if (s.qualities.isNotEmpty()) add(DrawerTab.QUALITY)
     if (s.audioQualities.isNotEmpty()) add(DrawerTab.AUDIO_QUALITY)
     if (!s.isLive) add(DrawerTab.SPEED)
@@ -1168,6 +1174,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
     val currentEpisodeFocus = remember { FocusRequester() }
     val commentsFocus = remember { FocusRequester() }
     var episodeFocusTick by remember { mutableIntStateOf(0) }
+    var focusChapter by remember { mutableStateOf(false) }
     var commentsFocusTick by remember { mutableIntStateOf(0) }
     fun picked() = vm.intent(UiIntent.PickedFromList)
     BackHandler { vm.onKey(KeyInput(RemoteKey.BACK, KeyPhase.DOWN)) }
@@ -1202,6 +1209,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     {
                         tab = t
                         if (t == DrawerTab.EPISODES) episodeFocusTick++
+                        focusChapter = isTv && t == DrawerTab.CHAPTERS
                         if (t == DrawerTab.COMMENTS) commentsFocusTick++
                     },
                     if (isTv && t == tabs.first()) Modifier.focusRequester(first) else Modifier,
@@ -1248,6 +1256,31 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     )
                 }
             }
+        } else if (activeTab == DrawerTab.CHAPTERS) {
+            val active = s.chapters.activeChapterIndex(rememberPlaybackPosition(pb, s.sessionId))
+            val target = active.coerceAtLeast(0)
+            val list = rememberLazyListState(initialFirstVisibleItemIndex = target)
+            val focus = remember { FocusRequester() }
+            if (focusChapter) LaunchedEffect(target) {
+                list.scrollToItem(target)
+                withFrameNanos { }
+                focus.requestFocus()
+                focusChapter = false
+            }
+            LazyColumn(
+                state = list, modifier = Modifier.fillMaxWidth().fillMaxHeight(0.42f),
+                verticalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(4.dp),
+            ) {
+                itemsIndexed(s.chapters) { i, chapter ->
+                    val focusTarget = if (isTv && i == target) Modifier.focusRequester(focus) else Modifier
+                    PillButton(
+                        "${formatTime(chapter.startSec.toLong())}  ${chapter.title}",
+                        { pb.seekTo(chapter.startSec * 1000L); picked() },
+                        modifier = focusTarget.fillMaxWidth().semantics { selected = i == active },
+                        selected = i == active,
+                    )
+                }
+            }
         } else if (activeTab == DrawerTab.COMMENTS) {
             val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
             CommentsListContent(
@@ -1263,7 +1296,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
                 when (activeTab) {
-                    DrawerTab.EPISODES, DrawerTab.COMMENTS -> Unit
+                    DrawerTab.EPISODES, DrawerTab.CHAPTERS, DrawerTab.COMMENTS -> Unit
                     DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
                     DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
                     DrawerTab.AUDIO_QUALITY -> itemsIndexed(s.audioQualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, selected = q.active) }

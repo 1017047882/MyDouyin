@@ -451,6 +451,14 @@
     ],
     "episodes": [],
     "currentEpisodeIndex": 0,
+    "chapters": [
+      {
+        "title": "正文",
+        "startSec": 15,
+        "endSec": 90,
+        "cover": "https://example.com/chapter.jpg"
+      }
+    ],
     "subtitles": [
       {
         "id": "zh-en",

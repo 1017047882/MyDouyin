@@ -404,6 +404,15 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		},
 		Qualities: []Quality{}, Routes: []RouteRef{}, Episodes: []Episode{}, Subtitles: []Subtitle{},
 	}
+	if !ws.IsLive {
+		for i, ch := range d.Chapters {
+			end := d.DurationSec
+			if i+1 < len(d.Chapters) {
+				end = d.Chapters[i+1].StartSec
+			}
+			s.Chapters = append(s.Chapters, Chapter{Title: ch.Title, StartSec: ch.StartSec, EndSec: end})
+		}
+	}
 	s.setVolumeGain(ws.Loudness)
 	opts := media.StreamOptions{Headers: m.svc.MediaHeaders(), Client: m.svc.MediaClient(), Loudness: ws.Loudness}
 	if ws.IsLive && ws.HLSManifestURL != "" {

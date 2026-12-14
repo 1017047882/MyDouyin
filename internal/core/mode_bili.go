@@ -1055,6 +1055,12 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 	if infoErr == nil {
 		s.ResumePositionSec = int(info.LastPlayTime.Seconds())
 		s.Subtitles = b.subtitles(scope, svc, info.Subtitles)
+		for _, ch := range info.Chapters {
+			s.Chapters = append(s.Chapters, Chapter{
+				Title: ch.Title, StartSec: int(ch.From.Seconds()), EndSec: int(ch.To.Seconds()),
+				Cover: b.e.ImageURL(ModeBili, bili.NormalizeImageURL(ch.Image)),
+			})
+		}
 	}
 	if t.collection.ID > 0 {
 		setCollection(&s, collection, ep)

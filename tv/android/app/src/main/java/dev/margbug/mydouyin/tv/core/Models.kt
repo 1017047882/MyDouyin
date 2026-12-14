@@ -335,6 +335,9 @@ data class PlayActions(
 )
 
 @Serializable
+data class Chapter(val title: String, val startSec: Int, val endSec: Int = 0, val cover: String = "")
+
+@Serializable
 data class PlaySession(
     val sessionId: String,
     val source: Mode,
@@ -363,6 +366,7 @@ data class PlaySession(
     val routes: List<RouteOption> = emptyList(),
     val episodes: List<Episode> = emptyList(),
     val currentEpisodeIndex: Int = 0,
+    val chapters: List<Chapter> = emptyList(),
     val subtitles: List<SubtitleTrack> = emptyList(),
     val danmaku: DanmakuInfo = DanmakuInfo(),
     val actions: PlayActions = PlayActions(),

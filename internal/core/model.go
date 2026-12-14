@@ -236,6 +236,13 @@ type PlayActions struct {
 	CommentCount int64 `json:"commentCount"`
 }
 
+type Chapter struct {
+	Title    string `json:"title"`
+	StartSec int    `json:"startSec"`
+	EndSec   int    `json:"endSec"`
+	Cover    string `json:"cover,omitempty"`
+}
+
 type PlaySession struct {
 	SessionID           string            `json:"sessionId"`
 	Source              Mode              `json:"source"`
@@ -263,6 +270,7 @@ type PlaySession struct {
 	Routes              []RouteRef        `json:"routes"`
 	Episodes            []Episode         `json:"episodes"`
 	CurrentEpisodeIndex int               `json:"currentEpisodeIndex"`
+	Chapters            []Chapter         `json:"chapters,omitempty"`
 	Subtitles           []Subtitle        `json:"subtitles"`
 	Danmaku             DanmakuInfo       `json:"danmaku"`
 	Actions             PlayActions       `json:"actions"`
