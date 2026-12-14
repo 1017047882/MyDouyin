@@ -47,6 +47,7 @@ type Client struct {
 	savedCookies []byte       // last JSON written to cookies.json, to skip unchanged writes
 	web          Web          // the app's Douyin page, which writes go through (write.go)
 	imSeq        atomic.Int32 // the IM requests' sequence
+	imRefreshFor string       // session whose next manual send needs fresh identity, under writeGate
 	refresh      atomic.Int32 // the feed's page, which two lists of it share
 	// replyPageUntil holds a UnixNano deadline while Replies routes through
 	// pageGet, and reads Douyin holds back for verification go to the page:
