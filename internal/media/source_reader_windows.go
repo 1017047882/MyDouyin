@@ -302,6 +302,13 @@ func openSourceReaderFile(path string, opts StreamOptions) (*Live, error) {
 			dec.soft = soft
 			vp, fallbackErr = NewSourcePlayer(dec)
 			if fallbackErr == nil {
+				vp.stream = func(stop <-chan struct{}, frames chan<- sourceFrame) {
+					dec.mu.Lock()
+					defer dec.mu.Unlock()
+					if !dec.closed {
+						soft.stream(stop, frames)
+					}
+				}
 				log.Print("Source Reader: using built-in HEVC decoder")
 				err = nil
 			}

@@ -18,6 +18,7 @@ type SourcePlayer struct {
 	*ui.VideoPlayer
 	dec                  *sourceFrames
 	bitmap               *ui.Bitmap
+	stream               func(<-chan struct{}, chan<- sourceFrame)
 	frames               chan sourceFrame
 	stop, done           chan struct{}
 	last                 time.Time
@@ -90,6 +91,10 @@ func (p *SourcePlayer) start() {
 	dec := p.dec.VideoSeeker
 	go func() {
 		defer close(done)
+		if p.stream != nil {
+			p.stream(stop, frames)
+			return
+		}
 		for {
 			select {
 			case <-stop:

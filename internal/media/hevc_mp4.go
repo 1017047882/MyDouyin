@@ -8,6 +8,7 @@ import (
 	"image"
 	"io"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -202,10 +203,71 @@ func (d *hevcMP4) readSample() error {
 }
 
 func (d *hevcMP4) Next() (ui.VideoFrame, error) {
+	p, err := d.nextPicture()
+	if err != nil {
+		return ui.VideoFrame{}, err
+	}
+	defer p.Release()
+	return ui.VideoFrame{Image: hevcRGBA(p), Duration: d.step}, nil
+}
+
+// Bursts of expensive pictures around scene changes can exhaust a second
+// of video. Queue the decoded 4:2:0 planes (about 107 MiB at 1080p), and
+// convert in display order. Only the decoder goroutine touches its pool.
+func (d *hevcMP4) stream(stop <-chan struct{}, frames chan<- sourceFrame) {
+	const ahead = 36
+	pictures := make(chan *hevc.Picture, ahead)
+	recycle := make(chan *hevc.Picture, ahead+1)
+	var wg sync.WaitGroup
+	var err error
+	wg.Go(func() {
+		defer close(pictures)
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			for len(recycle) > 0 {
+				(<-recycle).Release()
+			}
+			p, e := d.nextPicture()
+			if e != nil {
+				err = e
+				return
+			}
+			select {
+			case <-stop:
+				return
+			case pictures <- p:
+			}
+		}
+	})
+	defer wg.Wait()
+	for p := range pictures {
+		f := ui.VideoFrame{Image: hevcRGBA(p), Duration: d.step}
+		// Recycling is optional. Never wait for a decoder that has exited.
+		select {
+		case recycle <- p:
+		default:
+		}
+		select {
+		case <-stop:
+			return
+		case frames <- sourceFrame{VideoFrame: f}:
+		}
+	}
+	select {
+	case <-stop:
+	case frames <- sourceFrame{err: err}:
+	}
+}
+
+func (d *hevcMP4) nextPicture() (*hevc.Picture, error) {
 	for {
 		for len(d.pending) == 0 {
 			if err := d.readSample(); err != nil {
-				return ui.VideoFrame{}, err
+				return nil, err
 			}
 		}
 		p := d.pending[0]
@@ -215,11 +277,11 @@ func (d *hevcMP4) Next() (ui.VideoFrame, error) {
 			p.Release()
 			continue
 		}
-		defer p.Release()
 		if p.Corrupt || p.ChromaFormat != 1 || p.BitDepth != 8 || p.BitDepthC != 8 || p.FullRange {
-			return ui.VideoFrame{}, errHEVCTrack
+			p.Release()
+			return nil, errHEVCTrack
 		}
-		return ui.VideoFrame{Image: hevcRGBA(p), Duration: d.step}, nil
+		return p, nil
 	}
 }
 
@@ -227,18 +289,30 @@ func (d *hevcMP4) Next() (ui.VideoFrame, error) {
 func hevcRGBA(p *hevc.Picture) *image.RGBA {
 	img := image.NewRGBA(image.Rect(0, 0, p.CropW, p.CropH))
 	clip := func(v int) uint8 { return uint8(max(0, min(255, (v+128)>>8))) }
-	for y := 0; y < p.CropH; y++ {
-		y0 := (y+p.CropY)*p.StrideY + p.CropX
-		c0 := (y + p.CropY) / 2 * p.StrideC
-		row := img.Pix[y*img.Stride:]
-		for x := 0; x < p.CropW; x++ {
-			c := c0 + (x+p.CropX)/2
-			l, u, v := 298*(int(p.Y[y0+x])-16), int(p.Cb[c])-128, int(p.Cr[c])-128
-			row[4*x+3] = 255
-			row[4*x] = clip(l + 459*v)
-			row[4*x+1] = clip(l - 55*u - 136*v)
-			row[4*x+2] = clip(l + 541*u)
+	rows := func(start, end int) {
+		for y := start; y < end; y++ {
+			y0 := (y+p.CropY)*p.StrideY + p.CropX
+			c0 := (y + p.CropY) / 2 * p.StrideC
+			row := img.Pix[y*img.Stride:]
+			for x := 0; x < p.CropW; x++ {
+				c := c0 + (x+p.CropX)/2
+				l, u, v := 298*(int(p.Y[y0+x])-16), int(p.Cb[c])-128, int(p.Cr[c])-128
+				row[4*x+3] = 255
+				row[4*x] = clip(l + 459*v)
+				row[4*x+1] = clip(l - 55*u - 136*v)
+				row[4*x+2] = clip(l + 541*u)
+			}
 		}
+	}
+	if p.CropW*p.CropH < 640*480 {
+		rows(0, p.CropH)
+	} else {
+		var wg sync.WaitGroup
+		for i := range 3 {
+			wg.Go(func() { rows(i*p.CropH/4, (i+1)*p.CropH/4) })
+		}
+		rows(3*p.CropH/4, p.CropH)
+		wg.Wait()
 	}
 	return img
 }
