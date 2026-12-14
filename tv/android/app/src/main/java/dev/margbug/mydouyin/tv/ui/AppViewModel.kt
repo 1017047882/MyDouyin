@@ -874,6 +874,7 @@ class AppViewModel internal constructor(
         ::onPlaybackEnded,
         ::onLivePlayerError,
         ::onLivePlayerStall,
+        onSkip = ::skipFromNotification,
     )
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
@@ -3785,6 +3786,13 @@ class AppViewModel internal constructor(
         }
     }
     fun onStop() = playback.suspend()
+
+    /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
+    private fun skipFromNotification(step: Int) {
+        val key = if (step > 0) RemoteKey.NEXT else RemoteKey.PREVIOUS
+        onKey(KeyInput(key, KeyPhase.DOWN))
+        onKey(KeyInput(key, KeyPhase.UP))
+    }
 
     fun trimMemory(level: Int) {
         CoreRuntime.trimMemory(level)

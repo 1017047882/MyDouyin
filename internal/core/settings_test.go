@@ -328,3 +328,32 @@ func TestShortVideoScaleDefaultsPersistenceAndValidation(t *testing.T) {
 		t.Fatalf("ShortVideoScale mutated after rejected patch: got %q, want %q", after.ShortVideoScale, VideoScaleStretchFill)
 	}
 }
+
+func TestPhonePlaybackSettingsDefaultsPersistenceAndValidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tv-settings.json")
+	if err := os.WriteFile(path, []byte(`{"theme":"dark"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := openSettings(path).Get(); got.TapToPause != TapToPauseDouble || got.BackgroundPlayback {
+		t.Fatalf("legacy file: tapToPause=%q backgroundPlayback=%v, want double/false", got.TapToPause, got.BackgroundPlayback)
+	}
+	st := openSettings(path)
+	if _, _, err := st.Patch([]byte(`{"tapToPause":"single","backgroundPlayback":true}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := openSettings(path).Get(); got.TapToPause != TapToPauseSingle || !got.BackgroundPlayback {
+		t.Fatalf("reloaded: tapToPause=%q backgroundPlayback=%v, want single/true", got.TapToPause, got.BackgroundPlayback)
+	}
+	if _, cur, err := st.Patch([]byte(`{"tapToPause":"triple"}`)); err == nil || cur.TapToPause != TapToPauseSingle {
+		t.Fatalf("unknown tapToPause: err=%v kept=%q", err, cur.TapToPause)
+	}
+	if _, cur, err := st.Patch([]byte(`{"tapToPause":""}`)); err != nil || cur.TapToPause != TapToPauseDouble {
+		t.Fatalf("empty tapToPause: err=%v got=%q, want double", err, cur.TapToPause)
+	}
+	if err := os.WriteFile(path, []byte(`{"tapToPause":"bogus"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := openSettings(path).Get().TapToPause; got != TapToPauseDouble {
+		t.Fatalf("unknown persisted tapToPause = %q, want double", got)
+	}
+}

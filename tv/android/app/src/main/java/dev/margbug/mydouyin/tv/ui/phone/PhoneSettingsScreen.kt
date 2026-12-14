@@ -64,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.core.TapToPause
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvUpdate
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
@@ -375,6 +376,23 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                             )
                         }
                     },
+                )
+                PhoneHairlineDivider()
+                SettingsValueRow(
+                    icon = PhoneIcons.Pause,
+                    iconTint = Color(0xFFEC4899),
+                    title = "暂停手势",
+                    value = s.tapToPause.label,
+                    onClick = { set { it.copy(tapToPause = cycleOption(TapToPause.entries, it.tapToPause)) } },
+                )
+                PhoneHairlineDivider()
+                SettingsSwitchRow(
+                    icon = PhoneIcons.Headphones,
+                    iconTint = Color(0xFF14B8A6),
+                    title = "后台播放",
+                    subtitle = "离开应用或锁屏后继续播放声音，通知栏可暂停和切换",
+                    checked = s.backgroundPlayback,
+                    onCheckedChange = { checked -> set { it.copy(backgroundPlayback = checked) } },
                 )
                 PhoneHairlineDivider()
                 SettingsSwitchRow(

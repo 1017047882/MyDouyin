@@ -844,7 +844,9 @@
       "fanqie",
       "ximalaya",
       "dongpian"
-    ]
+    ],
+    "tapToPause": "single",
+    "backgroundPlayback": true
   },
   "startCoreConfig": {
     "deviceId": "android-tv-uuid",

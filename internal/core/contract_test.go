@@ -50,6 +50,8 @@ func contractFixtures() map[string]any {
 	settings.HiddenModes = []Mode{ModeTikTok}
 	settings.NewModesDisabled = true
 	settings.KnownModes = append([]Mode(nil), AllModes...)
+	settings.TapToPause = TapToPauseSingle
+	settings.BackgroundPlayback = true
 	return map[string]any{
 		"startCoreConfig": Config{
 			DeviceID:        "android-tv-uuid",

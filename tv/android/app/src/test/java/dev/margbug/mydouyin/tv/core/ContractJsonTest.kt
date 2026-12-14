@@ -315,6 +315,8 @@ class ContractJsonTest {
         assertEquals(listOf(Mode.TIKTOK), s.hiddenModes)
         assertTrue(s.newModesDisabled)
         assertEquals(Mode.entries, s.knownModes)
+        assertEquals(TapToPause.SINGLE, s.tapToPause)
+        assertTrue(s.backgroundPlayback)
         val back = CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSettings.serializer(), s)) as JsonObject
         assertEquals(core.keys, back.keys)
         core.forEach { (k, v) ->
@@ -340,6 +342,8 @@ class ContractJsonTest {
         assertTrue(legacy.hiddenModes.isEmpty())
         assertFalse(legacy.newModesDisabled)
         assertTrue(legacy.knownModes.isEmpty())
+        assertEquals(TapToPause.DOUBLE, legacy.tapToPause)
+        assertFalse(legacy.backgroundPlayback)
 
         // Unknown or blank shortVideoScale values coerce safely to FIT_CENTER.
         val unknownScale = CoreJson.decodeFromString(TvSettings.serializer(), """{"shortVideoScale":"future_mode"}""")

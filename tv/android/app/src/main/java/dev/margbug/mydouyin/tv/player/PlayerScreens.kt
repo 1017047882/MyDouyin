@@ -635,7 +635,7 @@ private fun TouchLongPlayer(vm: AppViewModel, state: RemoteState.LongPlayer) {
         )
         if (!showPanel && vm.remote is RemoteState.LongPlayer && !lock.locked) {
             TouchStageGestures(
-                pb, shortFeed = false, live = state.live,
+                pb, shortFeed = false, live = state.live, tapToPause = vm.settings.tapToPause,
                 onTap = { chrome = !chrome },
                 onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
             )
@@ -1451,7 +1451,7 @@ fun ShortFeedScreen(vm: AppViewModel, state: RemoteState.ShortFeed) {
     val touchscreen = remember(context) { context.hasTouchscreen() }
     // The first down after a remote key hits the TV layout. Keep its drag alive while the layout changes.
     TouchStageGestures(
-        vm.playback, shortFeed = true, live = vm.playback.session?.isLive == true,
+        vm.playback, shortFeed = true, live = vm.playback.session?.isLive == true, tapToPause = vm.settings.tapToPause,
         onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
         acceptsDown = { type ->
             tv && touchscreen && (type == PointerType.Touch || type == PointerType.Stylus) &&
@@ -1658,7 +1658,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             } else Modifier
             Box(Modifier.matchParentSize().then(menu)) {
                 TouchStageGestures(
-                    pb, shortFeed = true, live = session?.isLive == true,
+                    pb, shortFeed = true, live = session?.isLive == true, tapToPause = vm.settings.tapToPause,
                     onTap = { chrome = !chrome },
                     onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
                     onSeek = ::seekToPosition,
