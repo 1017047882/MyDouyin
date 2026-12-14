@@ -297,6 +297,9 @@ func (c *Client) sendResult(endpoint, query, body, typ string, tries int, intera
 		return nil, err
 	}
 	base := "aid=6383&channel=channel_pc_web&pc_client_type=1&version_code=170400&version_name=17.4.0"
+	if endpoint == collectStickerEndpoint {
+		base = "aid=1128&channel=channel_pc_web&pc_client_type=1&version_code=290100&version_name=29.1.0"
+	}
 	if !params.Has("device_platform") {
 		base = "device_platform=webapp&" + base
 	}

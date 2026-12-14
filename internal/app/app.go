@@ -443,6 +443,8 @@ type app struct {
 	trayDMCount     int
 	trayDMEnglish   bool
 
+	favoriteStickers *dmStickerPage
+
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
 	speeds         [modeCount]float64 // each mode's own speed (#217); 0 plays at 1x
