@@ -21,6 +21,7 @@ import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
+import dev.margbug.mydouyin.tv.core.Comment
 import dev.margbug.mydouyin.tv.core.CommentPage
 import dev.margbug.mydouyin.tv.core.CompanionPeer
 import dev.margbug.mydouyin.tv.core.CompanionStatus
@@ -139,6 +140,23 @@ data class CommentsState(
     val loadingMore: Boolean = false,
     val loadMoreError: String? = null,
 )
+
+/** Second-level replies under one loaded comment; [page] is what the core paged in, null until first fetched. */
+data class ReplyThread(
+    val expanded: Boolean = false,
+    val page: CommentPage? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+/** Reply threads of one comment list, keyed by [replyThreadKey]; a new [sessionKey] starts empty. */
+data class ReplyThreads(val sessionKey: String = "", val threads: Map<String, ReplyThread> = emptyMap())
+
+/** Matches the comment list's item key, so a thread stays with its row as later pages append. */
+internal fun replyThreadKey(index: Int, comment: Comment) = "${comment.id}:$index"
+
+/** Inline previews are the whole thread only when the core sent every reply along with the comment. */
+internal fun needsReplyFetch(comment: Comment) = comment.id.isNotBlank() && comment.replyCount > comment.replies.size
 
 /** Collection history uses the series ID, but comments and actions target the playing video. */
 internal fun commentTargetId(session: PlaySession): String {
@@ -872,6 +890,8 @@ class AppViewModel internal constructor(
     var comments by mutableStateOf<CommentsState?>(null)
         private set
     private var commentsJob: Job? = null
+    var replyThreads by mutableStateOf(ReplyThreads())
+        private set
     var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
         private set
     var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
@@ -2229,6 +2249,7 @@ class AppViewModel internal constructor(
         commentsJob?.cancel()
         commentsJob = null
         comments = null
+        replyThreads = ReplyThreads()
     }
 
     fun loadComments(force: Boolean = false) {
@@ -2243,6 +2264,7 @@ class AppViewModel internal constructor(
         commentsJob?.cancel()
         val pending = CommentsState(sessionKey = key, load = Load.Loading)
         comments = pending
+        replyThreads = ReplyThreads(sessionKey = key)
         commentsJob = viewModelScope.launch {
             val result = runCatching { c.comments(s.source, targetId, "") }
             ensureActive()
@@ -2274,6 +2296,39 @@ class AppViewModel internal constructor(
                     pending.copy(loadingMore = false, loadMoreError = errorOf(err).message)
                 },
             )
+        }
+    }
+
+    fun toggleCommentReplies(index: Int, comment: Comment) {
+        val s = playback.session ?: return
+        val key = replyThreadKey(index, comment)
+        val sessionKey = commentSessionKey(s)
+        val cur = replyThreads.takeIf { it.sessionKey == sessionKey } ?: ReplyThreads(sessionKey)
+        val thread = cur.threads[key] ?: ReplyThread()
+        replyThreads = cur.copy(threads = cur.threads + (key to thread.copy(expanded = !thread.expanded)))
+        if (!thread.expanded && thread.page == null && needsReplyFetch(comment)) loadCommentReplies(index, comment)
+    }
+
+    /** Fetches the first page of a thread, or the next one once a page is in; a no-op while one is in flight. */
+    fun loadCommentReplies(index: Int, comment: Comment) {
+        val s = playback.session ?: return
+        val c = client ?: return
+        val key = replyThreadKey(index, comment)
+        val sessionKey = commentSessionKey(s)
+        val cur = replyThreads.takeIf { it.sessionKey == sessionKey } ?: return
+        val thread = cur.threads[key] ?: return
+        val base = thread.page
+        if (thread.loading || (base != null && (!base.hasMore || base.nextCursor.isEmpty()))) return
+        replyThreads = cur.copy(threads = cur.threads + (key to thread.copy(loading = true, error = null)))
+        viewModelScope.launch {
+            val result = runCatching { c.commentReplies(s.source, commentTargetId(s), comment.id, base?.nextCursor.orEmpty()) }
+            val now = replyThreads.takeIf { it.sessionKey == sessionKey } ?: return@launch
+            val t = now.threads[key] ?: return@launch
+            val next = result.fold(
+                { page -> t.copy(page = base?.let { mergeCommentPage(it, page) } ?: page, loading = false) },
+                { err -> t.copy(loading = false, error = errorOf(err).message) },
+            )
+            replyThreads = now.copy(threads = now.threads + (key to next))
         }
     }
 

@@ -119,6 +119,9 @@ class ContractJsonTest {
         assertEquals("c1", comments.items.single().id)
         assertEquals("https://example.com/comment.jpg", comments.items.single().images.single())
         assertEquals("https://example.com/reply.jpg", comments.items.single().replies.single().images.single())
+        assertEquals("作者", comments.items.single().replyTo)
+        val reply = comments.items.single().replies.single()
+        assertEquals(listOf("r1", "https://example.com/avatar.jpg", "观众"), listOf(reply.id, reply.avatar, reply.replyTo))
         assertTrue(comments.hasMore)
 
         val search = fixture("searchResponse", SearchResponse.serializer())

@@ -119,6 +119,13 @@ class CoreClient(
     suspend fun comments(mode: Mode, id: String, cursor: String = ""): CommentPage =
         get(v1("modes", mode.id, "comments").addQueryParameter("id", id).addQueryParameter("cursor", cursor))
 
+    /** One page of second-level replies under [replyId]; items carry replyTo when they answer a sub-reply. */
+    suspend fun commentReplies(mode: Mode, id: String, replyId: String, cursor: String = ""): CommentPage =
+        get(
+            v1("modes", mode.id, "comments").addQueryParameter("id", id)
+                .addQueryParameter("replyId", replyId).addQueryParameter("cursor", cursor),
+        )
+
     // --- search ---
 
     suspend fun search(query: String, mode: Mode?, cursor: String = ""): SearchResponse =

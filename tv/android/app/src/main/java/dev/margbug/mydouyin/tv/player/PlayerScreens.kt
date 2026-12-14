@@ -138,6 +138,7 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Comment
+import dev.margbug.mydouyin.tv.core.CommentReply
 import dev.margbug.mydouyin.tv.core.Episode
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -167,6 +168,8 @@ import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.LocalImageLoader
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.PillButton
+import dev.margbug.mydouyin.tv.ui.ReplyThread
+import dev.margbug.mydouyin.tv.ui.replyThreadKey
 import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
 import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
@@ -2406,14 +2409,14 @@ private fun CommentsListContent(
                     Text("还没有评论", color = TvColors.textDim)
                 } else {
                     val listState = rememberLazyListState()
-                    var expanded by remember(sessionKey) { mutableStateOf(emptySet<Int>()) }
+                    val threads = vm.replyThreads.takeIf { it.sessionKey == sessionKey }?.threads.orEmpty()
                     if (!isTv) {
                         val context = LocalContext.current
                         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                             Text("长按正文选取文字", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim, modifier = Modifier.weight(1f))
                             PillButton("复制全部评论", {
-                                val text = formatLoadedComments(page.items, expanded)
-                                val replies = if (expanded.isEmpty()) "" else "及展开的回复"
+                                val text = formatLoadedComments(page.items, threads)
+                                val replies = if (threads.values.none { it.expanded }) "" else "及展开的回复"
                                 copyComment(context, text, "已复制已加载的 ${page.items.size} 条评论$replies")
                             })
                         }
@@ -2440,9 +2443,11 @@ private fun CommentsListContent(
                     ) {
                         itemsIndexed(page.items, key = { i, it -> "${it.id}:$i" }) { i, comment ->
                             if (!isTv) {
-                                TouchCommentRow(comment, i in expanded) {
-                                    expanded = if (i in expanded) expanded - i else expanded + i
-                                }
+                                TouchCommentRow(
+                                    comment, threads[replyThreadKey(i, comment)],
+                                    toggleReplies = { vm.toggleCommentReplies(i, comment) },
+                                    loadMoreReplies = { vm.loadCommentReplies(i, comment) },
+                                )
                                 return@itemsIndexed
                             }
                             CommentRow(
@@ -2490,7 +2495,13 @@ private fun CommentsListContent(
     }
 }
 
-private fun formatLoadedComments(items: List<Comment>, expanded: Set<Int>) = buildString {
+/** Fetched replies replace the inline previews once a page is in; previews stay up while it loads or fails. */
+private fun shownReplies(comment: Comment, thread: ReplyThread?): List<CommentReply> =
+    thread?.page?.items?.takeIf { it.isNotEmpty() }?.map {
+        CommentReply(it.author, it.text, it.images, it.id, it.avatar, it.replyTo, it.timeText)
+    } ?: comment.replies
+
+private fun formatLoadedComments(items: List<Comment>, threads: Map<String, ReplyThread>) = buildString {
     fun line(author: String, text: String) {
         if (author.isNotBlank()) append("$author：")
         append(text)
@@ -2498,8 +2509,9 @@ private fun formatLoadedComments(items: List<Comment>, expanded: Set<Int>) = bui
     items.forEachIndexed { index, comment ->
         if (index > 0) append("\n\n")
         line(comment.author, comment.text)
-        if (index in expanded) {
-            for (reply in comment.replies) {
+        val thread = threads[replyThreadKey(index, comment)]
+        if (thread?.expanded == true) {
+            for (reply in shownReplies(comment, thread)) {
                 append("\n  ↳ ")
                 line(reply.author, reply.text)
             }
@@ -2516,28 +2528,77 @@ private fun copyComment(context: Context, text: String, success: String) {
 }
 
 @Composable
-private fun TouchCommentRow(comment: Comment, expanded: Boolean, toggleReplies: () -> Unit) {
-    Column(Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
-        val label = listOf(comment.author, comment.timeText).filter { it.isNotBlank() }.joinToString("  ·  ")
-        SelectableComment(label, comment.text)
-        CommentImages(comment.images)
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            if (comment.likeCount > 0 || comment.replyCount > 0) {
-                Text("♥ ${comment.likeCount}   回复 ${comment.replyCount}", style = MaterialTheme.typography.labelSmall, color = TvColors.textFaint)
+private fun TouchCommentRow(comment: Comment, thread: ReplyThread?, toggleReplies: () -> Unit, loadMoreReplies: () -> Unit) {
+    val accent = LocalAccent.current
+    val expanded = thread?.expanded == true
+    Row(Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
+        CommentAvatar(comment.avatar, comment.author, 36.dp, Modifier.padding(top = 8.dp, end = 10.dp))
+        Column(Modifier.weight(1f)) {
+            val label = listOf(comment.author, comment.timeText).filter { it.isNotBlank() }.joinToString("  ·  ")
+            SelectableComment(label, comment.text)
+            CommentImages(comment.images)
+            val replyTotal = maxOf(comment.replyCount, comment.replies.size.toLong())
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (comment.likeCount > 0 || comment.replyCount > 0) {
+                    Text("♥ ${comment.likeCount}   回复 ${comment.replyCount}", style = MaterialTheme.typography.labelSmall, color = TvColors.textFaint)
+                }
+                if (replyTotal > 0) {
+                    Text(
+                        if (expanded) "收起回复" else "展开 $replyTotal 条回复",
+                        style = MaterialTheme.typography.labelMedium, color = accent,
+                        modifier = Modifier.clickable(onClick = toggleReplies).padding(10.dp),
+                    )
+                }
             }
-            if (comment.replies.isNotEmpty()) {
-                Text(
-                    if (expanded) "收起回复" else "展开 ${comment.replies.size} 条回复",
-                    style = MaterialTheme.typography.labelMedium, color = LocalAccent.current,
-                    modifier = Modifier.clickable(onClick = toggleReplies).padding(10.dp),
-                )
+            if (expanded) Column(Modifier.fillMaxWidth()) {
+                shownReplies(comment, thread).forEach { TouchReplyRow(it) }
+                val page = thread?.page
+                val error = thread?.error
+                when {
+                    thread?.loading == true -> Text(
+                        "正在加载回复…", style = MaterialTheme.typography.labelSmall, color = TvColors.textDim,
+                        modifier = Modifier.padding(vertical = 6.dp),
+                    )
+                    error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(error, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim, modifier = Modifier.weight(1f, fill = false))
+                        Text(
+                            "重试", style = MaterialTheme.typography.labelMedium, color = accent,
+                            modifier = Modifier.clickable(onClick = loadMoreReplies).padding(10.dp),
+                        )
+                    }
+                    page != null && page.hasMore && page.nextCursor.isNotEmpty() -> Text(
+                        "加载更多回复", style = MaterialTheme.typography.labelMedium, color = accent,
+                        modifier = Modifier.clickable(onClick = loadMoreReplies).padding(10.dp),
+                    )
+                }
             }
         }
-        if (expanded) Column(Modifier.padding(start = 16.dp)) {
-            comment.replies.forEach {
-                SelectableComment(it.author, it.text)
-                CommentImages(it.images)
-            }
+    }
+}
+
+@Composable
+private fun TouchReplyRow(reply: CommentReply) {
+    Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+        CommentAvatar(reply.avatar, reply.author, 24.dp, Modifier.padding(top = 10.dp, end = 8.dp))
+        Column(Modifier.weight(1f)) {
+            val who = if (reply.replyTo.isBlank()) reply.author else "${reply.author} ▸ ${reply.replyTo}"
+            SelectableComment(listOf(who, reply.timeText).filter { it.isNotBlank() }.joinToString("  ·  "), reply.text)
+            CommentImages(reply.images)
+        }
+    }
+}
+
+/** The commenter's avatar through the core image proxy, or their initial on a plain disc when there is none. */
+@Composable
+private fun CommentAvatar(url: String, name: String, size: Dp, modifier: Modifier = Modifier) {
+    Box(
+        modifier.size(size).clip(CircleShape).background(TvColors.surfaceHigh).semantics { contentDescription = "$name 的头像" },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (url.isBlank()) {
+            Text(name.trim().take(1).ifEmpty { "?" }, style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
+        } else {
+            Cover(url, Modifier.fillMaxSize())
         }
     }
 }
