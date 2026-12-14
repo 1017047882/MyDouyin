@@ -222,7 +222,7 @@ struct ChannelTab: Hashable, Sendable {
     let kind: ChannelKind
 }
 
-enum ArtworkMood: String, Hashable, Sendable {
+enum ArtworkMood: String, CaseIterable, Hashable, Sendable {
     case crimsonGold
     case midnightCyan
     case obsidianEmber
@@ -274,6 +274,13 @@ struct MediaCard: Hashable, Sendable {
     let artworkMood: ArtworkMood
     let artworkMonogram: String
     let coverURL: URL?
+    /// The core's episode reference (hub history key); 0 when the card has none.
+    var ref: Int64 = 0
+    /// The core's per-card extras (siteKey, series ids…), sent back on detail and play.
+    var extra: [String: JSONValue] = [:]
+    var authorAvatarURL: URL? = nil
+    /// The core's mode id, which a plugin mode has outside `ModeID`.
+    var rawSourceID: String? = nil
 
     var progressFraction: CGFloat {
         guard durationSec > 0, progressSec > 0 else { return 0 }
@@ -411,6 +418,9 @@ struct CommentItem: Hashable, Sendable {
     let isPinned: Bool
     let replies: [CommentReplyItem]
     let avatarMood: ArtworkMood
+    var avatarURL: URL? = nil
+    var imageURLs: [URL] = []
+    var replyCount: Int = 0
 }
 
 struct ReadChapterData: Hashable, Sendable {
@@ -423,6 +433,14 @@ struct ReadChapterData: Hashable, Sendable {
     let wordCount: Int
     let paragraphs: [String]
     let tocTitles: [String]
+    var itemId: String = ""
+    var prevItemId: String = ""
+    var nextItemId: String = ""
+    /// The paragraph to scroll to when the chapter opens.
+    var resumeParagraph: Int = 0
+    /// A paid chapter the core could not read; `notice` says why.
+    var locked: Bool = false
+    var notice: String = ""
 }
 
 struct AudioTrackState: Hashable, Sendable {
@@ -449,6 +467,10 @@ struct SearchSectionData: Hashable, Sendable {
     let source: ModeID
     let title: String
     let items: [MediaCard]
+    /// Why this mode's search failed; empty when it did not.
+    var errorMessage: String = ""
+    var errorCode: String = ""
+    var nextCursor: String = ""
 }
 
 struct TvboxSourceItem: Hashable, Sendable {
@@ -469,6 +491,139 @@ struct CompanionDevice: Hashable, Sendable {
     let active: Bool
     let capabilities: [String]
     let lastSyncText: String
+}
+
+// MARK: - Core-backed paging, MyTV, playback and companion
+
+struct FilterOptionItem: Hashable, Sendable {
+    let value: String
+    let label: String
+}
+
+struct FilterGroupItem: Hashable, Sendable {
+    let key: String
+    let label: String
+    let options: [FilterOptionItem]
+}
+
+struct PagedFeedResult: Hashable, Sendable {
+    let snapshot: FeedSnapshot
+    let filters: [FilterGroupItem]
+    let nextCursor: String
+    let hasMore: Bool
+}
+
+struct PagedCommentResult: Hashable, Sendable {
+    let items: [CommentItem]
+    let nextCursor: String
+    let hasMore: Bool
+}
+
+struct LiveChannelItem: Hashable, Sendable {
+    let id: String
+    let name: String
+    let logoURL: URL?
+    let streamURLs: [String]
+}
+
+struct LiveGroupItem: Hashable, Sendable {
+    let name: String
+    let channels: [LiveChannelItem]
+}
+
+struct DiskEntryItem: Hashable, Sendable {
+    /// A playable MyTV id (`remote:<disk>` + path).
+    let id: String
+    let name: String
+    let path: String
+    let isDirectory: Bool
+    let isVideo: Bool
+    let sizeBytes: Int64
+    let coverURL: URL?
+}
+
+enum PlayStreamKind: String, Hashable, Sendable {
+    case hls
+    case dash
+    case progressive
+}
+
+struct PlayOptionItem: Hashable, Sendable {
+    let id: String
+    let label: String
+    let active: Bool
+}
+
+struct SubtitleTrackItem: Hashable, Sendable {
+    let id: String
+    let label: String
+    let language: String
+    /// Carries the core token, so a player can fetch it without headers.
+    let url: URL?
+    let isSRT: Bool
+    let bilingual: Bool
+}
+
+struct ChapterMarkerItem: Hashable, Sendable {
+    let title: String
+    let startSec: Int
+    let endSec: Int
+}
+
+struct DanmakuSourceInfo: Hashable, Sendable {
+    let supported: Bool
+    let isLive: Bool
+    /// For `CoreClient.danmaku(endpoint:segment:)`.
+    let endpoint: String
+    /// For `CoreClient.danmakuWebSocket(wsEndpoint:)`.
+    let wsEndpoint: String
+}
+
+struct PlayActionState: Hashable, Sendable {
+    var canLike: Bool
+    var liked: Bool
+    var canCollect: Bool
+    var collected: Bool
+    var canFollow: Bool
+    var followed: Bool
+    var likeCount: Int
+    var commentCount: Int
+}
+
+struct PlaySessionData: Hashable, Sendable {
+    let sessionId: String
+    let card: MediaCard
+    let authorAvatarURL: URL?
+    let streamURL: URL?
+    let streamKind: PlayStreamKind
+    let headers: [String: String]
+    let audioURL: URL?
+    /// Linear gain toward the loudness target; 1 when the core sent none.
+    let volumeGain: Float
+    let aspectRatio: CGFloat
+    let durationSec: Int
+    let resumePositionSec: Int
+    let skipIntroSec: Int
+    let skipOutroSec: Int
+    let qualities: [PlayOptionItem]
+    let audioQualities: [PlayOptionItem]
+    let routes: [PlayOptionItem]
+    let episodes: [EpisodeItem]
+    let currentEpisodeIndex: Int
+    let chapters: [ChapterMarkerItem]
+    let subtitles: [SubtitleTrackItem]
+    let danmaku: DanmakuSourceInfo
+    var actions: PlayActionState
+    let nextCard: MediaCard?
+}
+
+struct CompanionStatusSnapshot: Hashable, Sendable {
+    let paired: Bool
+    let online: Bool
+    let activePeerId: String
+    let activePeerName: String
+    let capabilities: [String]
+    let devices: [CompanionDevice]
 }
 
 // MARK: - Settings & App Appearance

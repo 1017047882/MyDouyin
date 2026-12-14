@@ -5,3 +5,4 @@ xcuserdata/
 DerivedData/
 .build/
 .DS_Store
+Frameworks/*.xcframework

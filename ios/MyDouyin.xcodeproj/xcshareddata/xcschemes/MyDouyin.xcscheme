@@ -39,6 +39,17 @@
          </BuildableReference>
       </MacroExpansion>
       <Testables>
+         <TestableReference
+            skipped = "NO"
+            parallelizable = "NO">
+            <BuildableReference
+               BuildableIdentifier = "primary"
+               BlueprintIdentifier = "65AE243DEE5757BE99365CFC"
+               BuildableName = "MyDouyinTests.xctest"
+               BlueprintName = "MyDouyinTests"
+               ReferencedContainer = "container:MyDouyin.xcodeproj">
+            </BuildableReference>
+         </TestableReference>
       </Testables>
       <CommandLineArguments>
       </CommandLineArguments>
