@@ -138,6 +138,9 @@ final class BrowseViewController: UIViewController {
         var hero: MediaCard?
         var shelves: [MediaShelf] = []
         var items: [MediaCard] = []
+        /// How many cards the first page brought: what a Top 10 rail is decided on, so loading
+        /// more never makes one appear over the grid.
+        var firstPageCount = 0
         var filters: [FilterGroupItem] = []
         var nextCursor = ""
         var hasMore = false
@@ -1196,6 +1199,7 @@ final class BrowseViewController: UIViewController {
                     next.shelves = page.snapshot.shelves
                     next.filters = page.filters
                     next.items = page.snapshot.gridItems
+                    next.firstPageCount = page.snapshot.gridItems.count
                 } else {
                     let seen = Set(next.items.map { "\($0.source.rawValue)/\($0.id)" })
                     appendedItems = page.snapshot.gridItems.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
@@ -1380,7 +1384,7 @@ final class BrowseViewController: UIViewController {
         }
 
         let feed = state.snapshot(for: key)
-        var result = editorialSections(mode: mode, channel: channel, feed: feed)
+        var result = editorialSections(mode: mode, channel: channel, feed: feed, firstPageCount: state.firstPageCount)
 
         if !state.filters.isEmpty {
             let heroCount = hasHero(result) ? 1 : 0
@@ -1485,7 +1489,7 @@ final class BrowseViewController: UIViewController {
     }
 
     /// Netflix-style composition of one feed page per mode.
-    private func editorialSections(mode: ModeID, channel: ChannelTab, feed: FeedSnapshot) -> [BrowseSection] {
+    private func editorialSections(mode: ModeID, channel: ChannelTab, feed: FeedSnapshot, firstPageCount: Int) -> [BrowseSection] {
         var result: [BrowseSection] = []
         var items = feed.gridItems
         let channelId = channel.id
@@ -1511,6 +1515,17 @@ final class BrowseViewController: UIViewController {
         func appendShelves() {
             result.append(contentsOf: feed.shelves.filter { !$0.items.isEmpty }.map(BrowseSection.shelf))
         }
+        /// A Top 10 rail over the grid: only when the first page leaves a rest after it (and after
+        /// the banner's cards), and its ten leave the grid, which carries on from number 11.
+        /// `order` ranks the first page's cards; later pages never reshuffle the rail.
+        func appendTop10(title: String, order: ([MediaCard]) -> [MediaCard] = { $0 }) {
+            let firstPage = firstPageCount - (feed.gridItems.count - items.count)
+            guard firstPage > 10 else { return }
+            let top = Array(order(Array(items.prefix(firstPage))).prefix(10))
+            result.append(.rankedTop10(title: title, items: top))
+            let shown = Set(top.map(\.id))
+            items.removeAll { shown.contains($0.id) }
+        }
 
         if channel.kind == .live {
             appendHero(limit: 3)
@@ -1526,11 +1541,8 @@ final class BrowseViewController: UIViewController {
         case .hongguo:
             appendHero(limit: 4)
             appendResume()
-            if !items.isEmpty && channelId != "track" {
-                result.append(.rankedTop10(
-                    title: channelId == "rank" ? "Top 10 飙升热榜" : "Top 10 热播榜",
-                    items: Array(items.prefix(10))
-                ))
+            if channelId != "track" {
+                appendTop10(title: channelId == "rank" ? "Top 10 飙升热榜" : "Top 10 热播榜")
             }
             appendShelves()
             if !items.isEmpty {
@@ -1558,9 +1570,8 @@ final class BrowseViewController: UIViewController {
         case .renren, .tvbox, .dongpian:
             appendHero(limit: 4)
             appendResume()
-            if items.count > 10, channelId != "mine" {
-                let rankTitle = mode == .renren ? "Top 10 口碑热播" : "Top 10 热播片单"
-                result.append(.rankedTop10(title: rankTitle, items: Array(sortedByScore(items).prefix(10))))
+            if channelId != "mine" {
+                appendTop10(title: mode == .renren ? "Top 10 口碑热播" : "Top 10 热播片单", order: sortedByScore)
             }
             appendShelves()
             if !items.isEmpty {

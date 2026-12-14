@@ -779,7 +779,6 @@ struct AppSettings: Hashable, Sendable {
 
     var readerPaperTheme: ReaderPaperTheme = .warmPaper
     var readerFontSize: CGFloat = 18
-    var readerPagedMode: Bool = false
     var readerAutoScrollWPM: Int = 0
 }
 

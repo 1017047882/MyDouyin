@@ -429,7 +429,6 @@ final class AppStore {
         static let appearance = "MyDouyin.local.appearance"
         static let readerPaperTheme = "MyDouyin.local.readerPaperTheme"
         static let readerFontSize = "MyDouyin.local.readerFontSize"
-        static let readerPagedMode = "MyDouyin.local.readerPagedMode"
         static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
         static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
     }
@@ -447,7 +446,6 @@ final class AppStore {
         if defaults.object(forKey: LocalSettingsKey.readerFontSize) != nil {
             settings.readerFontSize = CGFloat(defaults.double(forKey: LocalSettingsKey.readerFontSize))
         }
-        settings.readerPagedMode = defaults.bool(forKey: LocalSettingsKey.readerPagedMode)
         settings.readerAutoScrollWPM = defaults.integer(forKey: LocalSettingsKey.readerAutoScrollWPM)
         return settings
     }
@@ -457,7 +455,6 @@ final class AppStore {
         defaults.set(settings.appearance.rawValue, forKey: LocalSettingsKey.appearance)
         defaults.set(settings.readerPaperTheme.rawValue, forKey: LocalSettingsKey.readerPaperTheme)
         defaults.set(Double(settings.readerFontSize), forKey: LocalSettingsKey.readerFontSize)
-        defaults.set(settings.readerPagedMode, forKey: LocalSettingsKey.readerPagedMode)
         defaults.set(settings.readerAutoScrollWPM, forKey: LocalSettingsKey.readerAutoScrollWPM)
     }
 

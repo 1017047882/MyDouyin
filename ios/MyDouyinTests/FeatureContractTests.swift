@@ -110,6 +110,39 @@ final class FeatureContractTests: XCTestCase {
         )
     }
 
+    // MARK: - Reader pages
+
+    @MainActor
+    func testChapterPagesCoverTheTextOnceInOrder() {
+        let font = UIFont.systemFont(ofSize: 18)
+        let paragraphs = (0..<40).map { "第\($0)段" + String(repeating: "这是一段用来分页的正文。", count: 6) }
+        var starts: [Int] = []
+        let text = NSMutableAttributedString()
+        for paragraph in paragraphs {
+            if text.length > 0 { text.append(NSAttributedString(string: "\n")) }
+            starts.append(text.length)
+            text.append(NSAttributedString(string: paragraph, attributes: [.font: font]))
+        }
+        let pages = ChapterPages(text: text, paragraphStarts: starts, pageSize: CGSize(width: 340, height: 600), background: .white)
+
+        XCTAssertGreaterThan(pages.count, 3, "40 long paragraphs do not fit one phone page")
+        var next = 0
+        for page in 0..<pages.count {
+            let range = pages.characterRange(of: page)
+            XCTAssertEqual(range.location, next, "page \(page) starts where page \(page - 1) stopped")
+            XCTAssertGreaterThan(range.length, 0)
+            next = NSMaxRange(range)
+        }
+        XCTAssertEqual(next, text.length, "the pages end on the chapter's last character")
+
+        let middle = pages.characterRange(of: 2).location + 3
+        XCTAssertEqual(pages.index(for: .character(middle)), 2)
+        XCTAssertEqual(pages.index(for: .last), pages.count - 1)
+        let resumePage = pages.index(for: .paragraph(30))
+        XCTAssertTrue(NSLocationInRange(starts[30], pages.characterRange(of: resumePage)), "a resume paragraph opens on its page")
+        XCTAssertEqual(pages.paragraph(containing: starts[30] + 5), 30)
+    }
+
     // MARK: - Comments
 
     func testCommentPageCanPostDefaultsToReadOnly() throws {
