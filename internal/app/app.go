@@ -10,6 +10,7 @@ import (
 	"log"
 	"maps"
 	"math"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -777,7 +778,7 @@ type app struct {
 	newHGService         func(hg.Config) (hg.Service, error) // test hook for lazy Hongguo service creation
 	newHGAccount         func(hg.Service) hgAccountAPI       // test hook for the Hongguo account service
 	openHGStream         func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
-	newBiliService       func(bili.Config) bili.Service // test hook for lazy Bilibili service creation
+	newBiliService       func(bili.Config) bili.Service // desktop client or injected test service
 	openBiliStream       func(ctx context.Context, rawURL string, opts media.StreamOptions, native bool) (players, error)
 
 	biliGridDensity        string // "" (large), "medium", or "compact"
@@ -4147,6 +4148,9 @@ func (a *app) loadAccount() {
 	seenSnap := maps.Clone(a.ensureNoticeSeen())
 	go func() {
 		me, err := a.c.Self()
+		if err != nil {
+			log.Printf("dy: account profile unavailable (%s)", authFailure(err))
+		}
 		var us []dy.User
 		later, _ := a.c.WatchLater()() // the first page, enough to mark most
 		rawUnread, unreadErr := a.c.Unread()
@@ -5789,6 +5793,99 @@ func (a *app) ytCheck(ids []string) {
 	os.Exit(0)
 }
 
+// Never log a request URL, cookie value or a server-supplied error message.
+func authFailure(err error) string {
+	var netErr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return "timeout"
+	case errors.Is(err, errBiliNavIncomplete):
+		return "incomplete or temporary API response"
+	case errors.Is(err, dy.ErrNeedLogin):
+		return "login rejected"
+	case errors.Is(err, dy.ErrVerify):
+		return "verification required"
+	case errors.As(err, &netErr):
+		return "network"
+	default:
+		return fmt.Sprintf("request or response failure %T", err)
+	}
+}
+
+// Settings can show both accounts before either mode has started its network requests.
+func (a *app) restoreLocalAccounts() {
+	if a.newBiliService == nil {
+		a.newBiliService = newDesktopBili
+	}
+	a.signedIn = a.c.SignedIn()
+	a.restoreBiliProfile()
+}
+
+// A cold WebView2 profile may return only device cookies. Restore the active
+// profile's site cookies and require a read back before trusting the page.
+func restoreDouyinLogin(c *dy.Client, read func() ([]dy.Cookie, error), seed func([]mygo.Cookie) error, pageCheck func() loginCheck) bool {
+	cs, err := read()
+	if err != nil {
+		log.Printf("dy: startup WebView read failed (%T), keeping local session", err)
+		return true
+	}
+	if !dy.LoggedIn(cs) {
+		log.Printf("dy: startup WebView count=%d session=missing, restoring local cookies", len(cs))
+		saved, err := c.SavedCookies()
+		if err != nil {
+			log.Printf("dy: startup reread failed (%T), keeping in-memory session", err)
+			return true
+		}
+		var site []mygo.Cookie
+		for _, ck := range saved {
+			host := strings.TrimPrefix(strings.ToLower(ck.Domain), ".")
+			if host != "douyin.com" && !strings.HasSuffix(host, ".douyin.com") {
+				continue
+			}
+			var exp time.Time
+			if ck.Expires > 0 {
+				exp = time.Unix(ck.Expires, 0)
+			}
+			site = append(site, mygo.Cookie{Name: ck.Name, Value: ck.Value, Domain: ck.Domain, Path: ck.Path, Expires: exp, Secure: ck.Secure, HTTPOnly: ck.HTTPOnly})
+		}
+		if !dy.LoggedIn(dyCookies(site)) {
+			log.Print("dy: startup no restorable site session, keeping local session")
+			return true
+		}
+		if err := seed(site); err != nil {
+			log.Printf("dy: startup WebView restore failed (%T), keeping local session", err)
+			return true
+		}
+		cs, err = read()
+		if err != nil || sessionID(cs) != sessionID(saved) {
+			log.Printf("dy: startup WebView restore unconfirmed count=%d read_error=%t, keeping local session", len(cs), err != nil)
+			return true
+		}
+	}
+	ok, err := c.CheckLogin(cs)
+	if err != nil {
+		log.Printf("dy: startup verification inconclusive (%s), keeping local session", authFailure(err))
+		return true
+	}
+	if !ok {
+		switch pageCheck() {
+		case loginCheckInvalid:
+			log.Print("dy: startup login rejected by API and WebView, signed out")
+			if err := c.Logout(); err != nil {
+				log.Printf("dy: startup logout failed (%T)", err)
+			}
+			return false
+		case loginCheckUnknown:
+			log.Print("dy: startup login unconfirmed by WebView, keeping local session")
+			return true
+		}
+	}
+	if err := c.SaveCookies(cs); err != nil {
+		log.Printf("dy: startup save failed (%T)", err)
+	}
+	return true
+}
+
 func (a *app) startDouyinServices() {
 	if a.douyinStarted || a.win == nil || a.c == nil {
 		return
@@ -5802,7 +5899,38 @@ func (a *app) startDouyinServices() {
 	default: // 推荐 as the launch page (#257) loads as the dock would show it
 		a.fill()
 	}
-	a.startLogin()
+	if !a.c.SignedIn() {
+		a.startLogin()
+	} else {
+		a.acctBusy = true
+		go func() {
+			signedIn := restoreDouyinLogin(a.c, a.web.Cookies, func(cs []mygo.Cookie) error {
+				return writeWebCookies(a.web.session.Load(), cs)
+			}, func() loginCheck {
+				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+				defer cancel()
+				return a.web.checkSignedIn(ctx)
+			})
+			a.post(func() {
+				a.acctBusy = false
+				defer dmLoginChanged(a)
+				if a.isTikTok() {
+					if a.dySnap == nil {
+						a.dySnap = &platformSnapshot{}
+					}
+					a.dySnap.signedIn = signedIn
+				} else {
+					a.signedIn = signedIn
+					a.fill()
+				}
+				if signedIn {
+					a.loadAccount()
+				} else if a.mode == modeDouyin {
+					a.openLogin()
+				}
+			})
+		}()
+	}
 	go func() {
 		if hot, err := a.c.HotSearch(); err == nil {
 			a.post(func() { a.hot = hot })
@@ -5983,6 +6111,7 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
+	a.restoreLocalAccounts()
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {
 		log.Print("douyin: software UI rendering enabled (MYGO_GPU=0)")
