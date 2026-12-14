@@ -381,17 +381,22 @@ class PlaybackController(
     private var recoveredSessionId: String? = null
 
     private fun onVodCodecOrFreezeError(s: PlaySession, reason: String): Boolean {
-        val p = player ?: return false
-        if (s.isLive || s.source == Mode.XIMALAYA || recoveredSessionId == s.sessionId) return false
+        if (player == null || s.isLive || s.source == Mode.XIMALAYA || recoveredSessionId == s.sessionId) return false
         recoveredSessionId = s.sessionId
+        return rebuildPlayer(s, "codec_recovery $reason")
+    }
+
+    /** Releases the player and its codecs and starts [s] again where it stopped. */
+    private fun rebuildPlayer(s: PlaySession, event: String, play: Boolean? = null): Boolean {
+        val p = player ?: return false
         buffering = true
         error = null
         // Finish dispatching Media3's error/idle callbacks before releasing the old player.
         scope.launch(Dispatchers.Main) {
             if (switching || player !== p || session?.sessionId != s.sessionId) return@launch
             resumeAtMs = p.currentPosition.coerceAtLeast(0)
-            resumePlaying = p.playWhenReady
-            diagnostics.record("codec_recovery $reason @${resumeAtMs}ms")
+            resumePlaying = play ?: p.playWhenReady
+            diagnostics.record("$event @${resumeAtMs}ms")
             p.removeListener(listener)
             p.release()
             player = null
@@ -560,6 +565,11 @@ class PlaybackController(
 
     fun togglePlayPause() {
         val p = player ?: return
+        val s = session
+        // Play on a failed or stalled on-demand stream starts it again instead of toggling a dead
+        // player (#735). A switch that failed to resolve leaves the old player stopped: not that one.
+        val playerFailed = p.playerError != null || p.playbackState != Player.STATE_IDLE
+        if (error != null && playerFailed && s != null && !s.isLive && rebuildPlayer(s, "manual_retry", play = true)) return
         val next = !p.playWhenReady
         if (next) pausedForSleep = false
         p.playWhenReady = next
@@ -747,7 +757,7 @@ class PlaybackController(
             .build()
             .also {
                 it.addListener(listener)
-                it.addAnalyticsListener(diagnostics)
+                diagnostics.attach(it)
                 it.videoScalingMode = C.VIDEO_SCALING_MODE_SCALE_TO_FIT
                 player = it
             }
@@ -877,6 +887,7 @@ class PlaybackController(
             }
             var ticks = 0
             val freeze = VodFreezeTracker()
+            val stall = VodStallTracker()
             while (isActive) {
                 delay(1_000)
                 val p = player ?: continue
@@ -892,11 +903,18 @@ class PlaybackController(
                             renderedOutputBufferCount
                         }
                     } else null
-                    if (freeze.observe(clockMs(), p.currentPosition, frames)) {
-                        diagnostics.record("video_freeze")
-                        if (!onVodCodecOrFreezeError(s, "video_freeze")) {
+                    val now = clockMs()
+                    val failure = when {
+                        freeze.observe(now, p.currentPosition, frames) -> "video_freeze" to "视频画面冻结"
+                        stall.observe(now, p.playWhenReady && p.playbackState == Player.STATE_BUFFERING, p.bufferedPosition - p.currentPosition) ->
+                            "buffering_stall" to "已缓冲但解码器没有输出"
+                        else -> null
+                    }
+                    if (failure != null) {
+                        diagnostics.record(failure.first)
+                        if (!onVodCodecOrFreezeError(s, failure.first)) {
                             p.pause()
-                            error = "播放失败：视频画面冻结"
+                            error = "播放失败：${failure.second}"
                         }
                         continue
                     }
