@@ -272,6 +272,47 @@ final class CoreContractTests: XCTestCase {
         XCTAssertFalse(PlayAction.triple.isOffered(by: video, source: .bili))
     }
 
+    @MainActor
+    func testHongguoSyncsOnSignInAndThrottlesModeEntry() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, Data("{}".utf8))
+        MockURLProtocol.route("/api/v1/modes", 200, Data(#"{"modes":[{"id":"hongguo"}]}"#.utf8))
+        func signIn(_ on: Bool) {
+            MockURLProtocol.route("/api/v1/auth/status", 200, Data(#"{"modes":{"hongguo":{"signedIn":\#(on)}}}"#.utf8))
+        }
+        func syncs() -> Int { MockURLProtocol.captured(path: "/api/v1/hongguo/sync").count }
+        let store = AppStore(repository: MockMediaRepository.shared)
+        store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
+        func syncDone() -> XCTestExpectation {
+            XCTNSNotificationExpectation(name: .myDouyinHongguoDidSync, object: store)
+        }
+
+        signIn(false)
+        await store.refreshModeStatuses()
+        store.selectMode(.hongguo)
+        XCTAssertEqual(syncs(), 0, "signed out: nothing to pull")
+
+        signIn(true)
+        let first = syncDone()
+        await store.refreshModeStatuses()
+        await fulfillment(of: [first], timeout: 5)
+        XCTAssertEqual(syncs(), 1, "signing in syncs at once")
+        XCTAssertEqual(MockURLProtocol.captured(path: "/api/v1/hongguo/sync").first?.request.httpMethod, "POST")
+
+        store.selectMode(.douyin)
+        store.selectMode(.hongguo)
+        await store.refreshModeStatuses()
+        XCTAssertEqual(syncs(), 1, "entering 红果 right after a sync waits; staying signed in is no new login")
+
+        signIn(false)
+        await store.refreshModeStatuses()
+        signIn(true)
+        let second = syncDone()
+        await store.refreshModeStatuses()
+        await fulfillment(of: [second], timeout: 5)
+        XCTAssertEqual(syncs(), 2, "a new login syncs even inside the wait")
+    }
+
     func testErrorEnvelopeBecomesServerError() async throws {
         let client = try makeClient()
         MockURLProtocol.respond(401, try fixtureData("errorBody"))
@@ -553,6 +594,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     private struct State {
         var status = 200
         var body = Data()
+        var routes: [String: (Int, Data)] = [:]
         var captured: [Captured] = []
     }
 
@@ -563,6 +605,15 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             $0.status = status
             $0.body = body
         }
+    }
+
+    /// Answers requests to `path` with this reply instead of the default one.
+    static func route(_ path: String, _ status: Int, _ body: Data) {
+        state.withLock { $0.routes[path] = (status, body) }
+    }
+
+    static func captured(path: String) -> [Captured] {
+        state.withLock { $0.captured.filter { $0.request.url?.path() == path } }
     }
 
     static var last: Captured? {
@@ -580,7 +631,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
         let (status, data) = Self.state.withLock { state -> (Int, Data) in
             state.captured.append(Captured(request: request, body: body))
-            return (state.status, state.body)
+            return state.routes[request.url?.path() ?? ""] ?? (state.status, state.body)
         }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",

@@ -312,6 +312,12 @@ final class BrowseViewController: UIViewController {
             name: .myDouyinAuthDidChange,
             object: store
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleHongguoDidSync),
+            name: .myDouyinHongguoDidSync,
+            object: store
+        )
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -1781,6 +1787,38 @@ final class BrowseViewController: UIViewController {
         updateBrowseHeaderActions()
     }
 
+    @objc private func handleHongguoDidSync() {
+        for key in feedStates.keys where Self.isHongguoTrack(key) {
+            feedTasks.removeValue(forKey: key)?.cancel()
+            feedStates[key] = nil
+        }
+        if let key = currentFeedKey, Self.isHongguoTrack(key) {
+            reloadFeedContent(scrollToTop: false)
+        }
+    }
+
+    private static func isHongguoTrack(_ key: FeedKey) -> Bool {
+        key.mode == .hongguo && key.channelId == "track"
+    }
+
+    private func deleteHongguoReservation(_ card: MediaCard) {
+        let online = card.extra["reservationOnline"]?.boolValue == true
+        let itemId = card.extra["subscribeItemId"]?.stringValue ?? card.id
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.store.client().deleteHongguoReservation(itemId: itemId, seriesId: card.id, online: online)
+                for key in self.feedStates.keys where Self.isHongguoTrack(key) {
+                    self.feedStates[key]?.items.removeAll { $0.id == card.id }
+                }
+                self.reloadFeedContent(scrollToTop: false)
+                ToastPresenter.show(online ? "已从「已上线」移除「\(card.title)」" : "已取消预约「\(card.title)」", in: self)
+            } catch {
+                ToastPresenter.show("删除预约失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
+    }
+
     @objc private func handleAudioDidChange() {
         refreshBottomOverlayInset()
         if store.activeMode == .ximalaya && !isShowingImmersiveSwipe {
@@ -2185,7 +2223,18 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
                 self.router.openCreator(authorId: card.authorId, name: card.author, source: card.source, from: self)
             }
 
-            return UIMenu(title: card.title, children: [detailAction, collectAction, creatorAction])
+            var children = [detailAction, collectAction, creatorAction]
+            if card.source == .hongguo, card.extra["isReservation"]?.boolValue == true {
+                let online = card.extra["reservationOnline"]?.boolValue == true
+                children.append(UIAction(
+                    title: online ? "从「已上线」移除" : "取消预约",
+                    image: UIImage(systemName: "calendar.badge.minus"),
+                    attributes: .destructive
+                ) { [weak self] _ in
+                    self?.deleteHongguoReservation(card)
+                })
+            }
+            return UIMenu(title: card.title, children: children)
         }
     }
 

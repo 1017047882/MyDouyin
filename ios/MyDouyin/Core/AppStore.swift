@@ -7,6 +7,8 @@ extension Notification.Name {
     static let myDouyinLibraryDidChange = Notification.Name("MyDouyin.LibraryDidChange")
     static let myDouyinCompanionDidChange = Notification.Name("MyDouyin.CompanionDidChange")
     static let myDouyinCoreStateDidChange = Notification.Name("MyDouyin.CoreStateDidChange")
+    /// The core pulled 红果's cloud history, 追剧 and reservations: its 追剧 lists are stale.
+    static let myDouyinHongguoDidSync = Notification.Name("MyDouyin.HongguoDidSync")
     /// A mode's login changed (`auth.updated`, a login or a logout): its channels and feeds may differ.
     static let myDouyinAuthDidChange = Notification.Name("MyDouyin.AuthDidChange")
     /// The core refused a settings change; `userInfo["message"]` says why and the settings were rolled back.
@@ -67,6 +69,9 @@ final class AppStore {
     private var eventTask: Task<Void, Never>?
     private var bridge: NativeReverseBridge?
     private var eventsConnectedBefore = false
+    private var hongguoSyncTask: Task<Void, Never>?
+    private var lastHongguoSync: Date?
+    private static let hongguoSyncInterval: TimeInterval = 45
 
     func attachCore(state: CoreRuntimeState, client: CoreClient?, repository: CoreMediaRepository?) {
         self.coreState = state
@@ -287,12 +292,14 @@ final class AppStore {
             if let mode = ModeID(rawValue: key) { states[mode] = state }
         }
         let loginChanged = statuses.mapValues(\.signedIn) != modeStatuses.mapValues(\.signedIn)
+        let hongguoSignedIn = statuses[.hongguo]?.signedIn == true && modeStatuses[.hongguo]?.signedIn != true
         modeStatuses = statuses
         authStates = states
         if loginChanged {
             channelsByMode.removeAll()
             NotificationCenter.default.post(name: .myDouyinAuthDidChange, object: self)
         }
+        if hongguoSignedIn { syncHongguoCloud(force: true) }
         NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
     }
 
@@ -480,6 +487,23 @@ final class AppStore {
         activeMode = mode
         rememberedModes[mode.group] = mode
         NotificationCenter.default.post(name: .myDouyinModeDidChange, object: self)
+        if mode == .hongguo { syncHongguoCloud(force: false) }
+    }
+
+    /// Pulls 红果's cloud history, 追剧 and reservations into the core (POST /api/v1/hongguo/sync)
+    /// when signed in, at most once per `hongguoSyncInterval` unless `force`d, then refreshes what
+    /// shows them.
+    private func syncHongguoCloud(force: Bool) {
+        guard let coreClient, hongguoSyncTask == nil, modeStatuses[.hongguo]?.signedIn == true else { return }
+        let now = Date()
+        if !force, let lastHongguoSync, now.timeIntervalSince(lastHongguoSync) < Self.hongguoSyncInterval { return }
+        lastHongguoSync = now
+        hongguoSyncTask = Task {
+            defer { hongguoSyncTask = nil }
+            guard (try? await coreClient.syncHongguo()) != nil else { return }
+            await refreshHistory()
+            NotificationCenter.default.post(name: .myDouyinHongguoDidSync, object: self)
+        }
     }
 
     func selectOrCycleGroup(_ group: ModeGroup) {
