@@ -538,6 +538,7 @@ type DynamicPost struct {
 	OrigBVID     string
 	OrigCover    string
 	OrigLink     string
+	TextSegments []CommentSegment
 }
 
 // DynamicQuery picks a page of 关注动态: from Offset on, every post that
