@@ -356,7 +356,7 @@ final class ShortVideoCardCell: UICollectionViewCell {
             avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
             avatarView.widthAnchor.constraint(equalToConstant: 16),
             avatarView.heightAnchor.constraint(equalToConstant: 16),
-            avatarView.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -2),
+            avatarView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
 
             authorLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 5),
             authorLabel.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
@@ -383,7 +383,10 @@ final class ShortVideoCardCell: UICollectionViewCell {
         artworkView.configure(
             mood: card.artworkMood,
             monogram: card.artworkMonogram,
-            topLeftText: card.badge.isEmpty ? nil : card.badge,
+            // Douyin's badge is often the duration again; the corner already shows it.
+            topLeftText: card.badge.isEmpty
+                || card.badge.drop(while: { $0 == "0" }) == card.formattedDuration.drop(while: { $0 == "0" })
+                ? nil : card.badge,
             bottomRightText: card.formattedDuration.isEmpty ? nil : card.formattedDuration,
             progress: card.progressFraction,
             progressAccent: accent,
@@ -456,7 +459,7 @@ final class DramaPosterCardCell: UICollectionViewCell {
             metaLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             metaLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
             metaLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
-            metaLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -2),
+            metaLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
         ])
     }
 
@@ -524,10 +527,16 @@ final class DramaPosterCardCell: UICollectionViewCell {
 final class LandscapeVideoCardCell: UICollectionViewCell {
     static let reuseId = "LandscapeVideoCardCell"
 
+    /// A Bilibili-app style card: a white tile with the cover's counts on it, two title lines
+    /// always reserved so a row lines up, and the uploader's avatar and name at the foot.
+    private let tileView = UIView()
     private let artworkView = MediaArtworkView()
     private let modeIconView = UIImageView()
+    private let statsStack = UIStackView()
     private let titleLabel = UILabel()
-    private let metaLabel = UILabel()
+    private let badgeLabel = PaddedBadgeLabel()
+    private let avatarView = AvatarBadgeView()
+    private let authorLabel = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -542,9 +551,14 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
 
-        artworkView.applyContinuousCorners(12)
+        tileView.backgroundColor = Theme.surface
+        tileView.applyContinuousCorners(10)
+        tileView.clipsToBounds = true
+        tileView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(tileView)
+
         artworkView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(artworkView)
+        tileView.addSubview(artworkView)
 
         modeIconView.contentMode = .scaleAspectFit
         modeIconView.applyContinuousCorners(5)
@@ -553,27 +567,53 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
         modeIconView.translatesAutoresizingMaskIntoConstraints = false
         artworkView.addSubview(modeIconView)
 
-        titleLabel.font = Theme.Font.cardTitleCompact()
+        statsStack.axis = .horizontal
+        statsStack.alignment = .center
+        statsStack.spacing = 10
+        statsStack.translatesAutoresizingMaskIntoConstraints = false
+        artworkView.addSubview(statsStack)
+
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .regular)
         titleLabel.textColor = Theme.textPrimary
         titleLabel.numberOfLines = 2
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(titleLabel)
+        tileView.addSubview(titleLabel)
 
-        metaLabel.font = Theme.Font.tabularMeta(size: 11.5, weight: .regular)
-        metaLabel.textColor = Theme.textSecondary
-        metaLabel.numberOfLines = 1
-        metaLabel.lineBreakMode = .byTruncatingTail
-        metaLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(metaLabel)
+        badgeLabel.font = .systemFont(ofSize: 10, weight: .medium)
+        badgeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        badgeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let aspectConstraint = artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor, multiplier: 9.0 / 16.0)
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+        avatarView.widthAnchor.constraint(equalToConstant: 16).isActive = true
+        avatarView.heightAnchor.constraint(equalToConstant: 16).isActive = true
+
+        authorLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
+        authorLabel.textColor = Theme.textSecondary
+        authorLabel.lineBreakMode = .byTruncatingTail
+        authorLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let footer = UIStackView(arrangedSubviews: [badgeLabel, avatarView, authorLabel])
+        footer.axis = .horizontal
+        footer.alignment = .center
+        footer.spacing = 5
+        footer.translatesAutoresizingMaskIntoConstraints = false
+        tileView.addSubview(footer)
+
+        let aspectConstraint = artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor, multiplier: 10.0 / 16.0)
         aspectConstraint.priority = .defaultHigh
+        // Two lines' worth, so one-line titles keep the row's footers level.
+        let titleHeight = ceil(titleLabel.font.lineHeight * 2)
 
         NSLayoutConstraint.activate([
-            artworkView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            tileView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            tileView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            tileView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            tileView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            artworkView.topAnchor.constraint(equalTo: tileView.topAnchor),
+            artworkView.leadingAnchor.constraint(equalTo: tileView.leadingAnchor),
+            artworkView.trailingAnchor.constraint(equalTo: tileView.trailingAnchor),
             aspectConstraint,
 
             modeIconView.topAnchor.constraint(equalTo: artworkView.topAnchor, constant: 8),
@@ -581,15 +621,40 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
             modeIconView.widthAnchor.constraint(equalToConstant: 20),
             modeIconView.heightAnchor.constraint(equalToConstant: 20),
 
-            titleLabel.topAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: Theme.Space.sm),
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
+            statsStack.leadingAnchor.constraint(equalTo: artworkView.leadingAnchor, constant: 7),
+            statsStack.bottomAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: -6),
+            statsStack.trailingAnchor.constraint(lessThanOrEqualTo: artworkView.trailingAnchor, constant: -52),
 
-            metaLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 4),
-            metaLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
-            metaLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
-            metaLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -2),
+            titleLabel.topAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: 7),
+            titleLabel.leadingAnchor.constraint(equalTo: tileView.leadingAnchor, constant: 8),
+            titleLabel.trailingAnchor.constraint(equalTo: tileView.trailingAnchor, constant: -8),
+            titleLabel.heightAnchor.constraint(equalToConstant: titleHeight),
+
+            footer.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
+            footer.leadingAnchor.constraint(equalTo: tileView.leadingAnchor, constant: 8),
+            footer.trailingAnchor.constraint(lessThanOrEqualTo: tileView.trailingAnchor, constant: -8),
+            footer.heightAnchor.constraint(equalToConstant: 16),
+            footer.bottomAnchor.constraint(equalTo: tileView.bottomAnchor, constant: -9),
         ])
+    }
+
+    private static func statView(symbol: String, text: String) -> UIView {
+        let icon = UIImageView(image: UIImage(
+            systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        ))
+        icon.tintColor = .white
+        let label = UILabel()
+        label.text = text
+        label.font = Theme.Font.tabularMeta(size: 11, weight: .medium)
+        label.textColor = .white
+        let stack = UIStackView(arrangedSubviews: [icon, label])
+        stack.spacing = 3
+        stack.alignment = .center
+        stack.layer.shadowColor = UIColor.black.cgColor
+        stack.layer.shadowOpacity = 0.35
+        stack.layer.shadowRadius = 2
+        stack.layer.shadowOffset = .zero
+        return stack
     }
 
     override var isHighlighted: Bool {
@@ -618,8 +683,45 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
 
         titleLabel.text = card.title
 
-        let secondary = !card.viewerCountText.isEmpty ? card.viewerCountText : card.publishedText
-        metaLabel.text = [card.author, secondary].filter { !$0.isEmpty }.joined(separator: " · ")
+        statsStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        if let views = card.extra["viewCount"]?.stringValue {
+            statsStack.addArrangedSubview(Self.statView(symbol: "play.rectangle", text: views))
+        }
+        if let danmaku = card.extra["danmakuCount"]?.stringValue {
+            statsStack.addArrangedSubview(Self.statView(symbol: "text.bubble", text: danmaku))
+        }
+
+        badgeLabel.isHidden = card.badge.isEmpty
+        badgeLabel.text = card.badge
+        badgeLabel.textColor = accent
+        badgeLabel.backgroundColor = accent.withAlphaComponent(0.1)
+
+        avatarView.isHidden = card.author.isEmpty
+        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 8, avatarURL: card.authorAvatarURL)
+        authorLabel.text = card.author.isEmpty ? card.subtitle : card.author
+    }
+}
+
+/// A small tinted tag (Bilibili's recommend reason) with its text inset from its fill.
+@MainActor
+private final class PaddedBadgeLabel: UILabel {
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        layer.cornerRadius = 3
+        clipsToBounds = true
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var intrinsicContentSize: CGSize {
+        let size = super.intrinsicContentSize
+        return CGSize(width: size.width + 8, height: size.height + 3)
+    }
+
+    override func drawText(in rect: CGRect) {
+        super.drawText(in: rect.insetBy(dx: 4, dy: 0))
     }
 }
 
@@ -629,6 +731,8 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
 final class LiveRoomCardCell: UICollectionViewCell {
     static let reuseId = "LiveRoomCardCell"
 
+    /// The same white tile as `LandscapeVideoCardCell`, so a live grid reads like a video grid.
+    private let tileView = UIView()
     private let artworkView = MediaArtworkView()
     private let livePill = MediaOverlayPill()
     private let viewerPill = MediaOverlayPill()
@@ -650,9 +754,14 @@ final class LiveRoomCardCell: UICollectionViewCell {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
 
-        artworkView.applyContinuousCorners(12)
+        tileView.backgroundColor = Theme.surface
+        tileView.applyContinuousCorners(10)
+        tileView.clipsToBounds = true
+        tileView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(tileView)
+
         artworkView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(artworkView)
+        tileView.addSubview(artworkView)
 
         livePill.translatesAutoresizingMaskIntoConstraints = false
         artworkView.addSubview(livePill)
@@ -660,37 +769,42 @@ final class LiveRoomCardCell: UICollectionViewCell {
         viewerPill.translatesAutoresizingMaskIntoConstraints = false
         artworkView.addSubview(viewerPill)
 
-        titleLabel.font = Theme.Font.cardTitleCompact()
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .regular)
         titleLabel.textColor = Theme.textPrimary
         titleLabel.numberOfLines = 1
         titleLabel.lineBreakMode = .byTruncatingTail
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(titleLabel)
+        tileView.addSubview(titleLabel)
 
         avatarView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(avatarView)
+        tileView.addSubview(avatarView)
 
-        streamerLabel.font = Theme.Font.meta()
+        streamerLabel.font = .systemFont(ofSize: 11.5, weight: .regular)
         streamerLabel.textColor = Theme.textSecondary
         streamerLabel.lineBreakMode = .byTruncatingTail
         streamerLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         streamerLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(streamerLabel)
+        tileView.addSubview(streamerLabel)
 
         qualityLabel.font = Theme.Font.tabularMeta(size: 11, weight: .regular)
         qualityLabel.textColor = Theme.textTertiary
         qualityLabel.setContentHuggingPriority(.required, for: .horizontal)
         qualityLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         qualityLabel.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(qualityLabel)
+        tileView.addSubview(qualityLabel)
 
-        let aspectConstraint = artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor, multiplier: 9.0 / 16.0)
+        let aspectConstraint = artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor, multiplier: 10.0 / 16.0)
         aspectConstraint.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
-            artworkView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            tileView.topAnchor.constraint(equalTo: contentView.topAnchor),
+            tileView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            tileView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            tileView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            artworkView.topAnchor.constraint(equalTo: tileView.topAnchor),
+            artworkView.leadingAnchor.constraint(equalTo: tileView.leadingAnchor),
+            artworkView.trailingAnchor.constraint(equalTo: tileView.trailingAnchor),
             aspectConstraint,
 
             livePill.topAnchor.constraint(equalTo: artworkView.topAnchor, constant: 8),
@@ -699,22 +813,22 @@ final class LiveRoomCardCell: UICollectionViewCell {
             viewerPill.trailingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: -8),
             viewerPill.bottomAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: -8),
 
-            titleLabel.topAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: Theme.Space.sm),
-            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
-            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
+            titleLabel.topAnchor.constraint(equalTo: artworkView.bottomAnchor, constant: 7),
+            titleLabel.leadingAnchor.constraint(equalTo: tileView.leadingAnchor, constant: 8),
+            titleLabel.trailingAnchor.constraint(equalTo: tileView.trailingAnchor, constant: -8),
 
-            avatarView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 5),
-            avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 2),
+            avatarView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 6),
+            avatarView.leadingAnchor.constraint(equalTo: tileView.leadingAnchor, constant: 8),
             avatarView.widthAnchor.constraint(equalToConstant: 16),
             avatarView.heightAnchor.constraint(equalToConstant: 16),
-            avatarView.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -2),
+            avatarView.bottomAnchor.constraint(equalTo: tileView.bottomAnchor, constant: -9),
 
             streamerLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 5),
             streamerLabel.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
             streamerLabel.trailingAnchor.constraint(lessThanOrEqualTo: qualityLabel.leadingAnchor, constant: -6),
 
             qualityLabel.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
-            qualityLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -2),
+            qualityLabel.trailingAnchor.constraint(equalTo: tileView.trailingAnchor, constant: -8),
         ])
     }
 
@@ -1881,7 +1995,7 @@ final class RankedPosterCardCell: UICollectionViewCell {
             metaLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 2),
             metaLabel.leadingAnchor.constraint(equalTo: posterView.leadingAnchor, constant: 2),
             metaLabel.trailingAnchor.constraint(equalTo: posterView.trailingAnchor, constant: -2),
-            metaLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor, constant: -2),
+            metaLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -2),
         ])
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: RankedPosterCardCell, _) in

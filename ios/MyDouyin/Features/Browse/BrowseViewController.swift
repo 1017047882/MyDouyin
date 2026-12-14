@@ -475,18 +475,19 @@ final class BrowseViewController: UIViewController {
             browseTopRow.trailingAnchor.constraint(equalTo: browseHeaderView.safeAreaLayoutGuide.trailingAnchor, constant: -Theme.Space.lg),
             browseTopRow.heightAnchor.constraint(equalToConstant: 44),
 
+            browseTopRow.bottomAnchor.constraint(equalTo: browseHeaderView.bottomAnchor),
+
             browseModePill.leadingAnchor.constraint(equalTo: browseTopRow.leadingAnchor),
             browseModePill.centerYAnchor.constraint(equalTo: browseTopRow.centerYAnchor),
-            browseModePill.trailingAnchor.constraint(lessThanOrEqualTo: browseRightActionsStack.leadingAnchor, constant: -10),
 
             browseRightActionsStack.trailingAnchor.constraint(equalTo: browseTopRow.trailingAnchor),
             browseRightActionsStack.centerYAnchor.constraint(equalTo: browseTopRow.centerYAnchor),
 
-            channelCollectionView.topAnchor.constraint(equalTo: browseTopRow.bottomAnchor),
-            channelCollectionView.leadingAnchor.constraint(equalTo: browseHeaderView.safeAreaLayoutGuide.leadingAnchor),
-            channelCollectionView.trailingAnchor.constraint(equalTo: browseHeaderView.safeAreaLayoutGuide.trailingAnchor),
-            channelCollectionView.heightAnchor.constraint(equalToConstant: 36),
-            channelCollectionView.bottomAnchor.constraint(equalTo: browseHeaderView.bottomAnchor),
+            // One row, as on the swipe feed: mode, its tabs, then the actions.
+            channelCollectionView.leadingAnchor.constraint(equalTo: browseModePill.trailingAnchor, constant: 8),
+            channelCollectionView.trailingAnchor.constraint(equalTo: browseRightActionsStack.leadingAnchor, constant: -4),
+            channelCollectionView.topAnchor.constraint(equalTo: browseTopRow.topAnchor),
+            channelCollectionView.bottomAnchor.constraint(equalTo: browseTopRow.bottomAnchor),
 
             browseHeaderHairline.leadingAnchor.constraint(equalTo: browseHeaderView.leadingAnchor),
             browseHeaderHairline.trailingAnchor.constraint(equalTo: browseHeaderView.trailingAnchor),
@@ -520,10 +521,6 @@ final class BrowseViewController: UIViewController {
             browseQuickActionButton.isHidden = false
             browseQuickActionButton.configure(symbolName: "square.grid.2x2", title: "2×2")
             browseQuickActionButton.accessibilityLabel = "开启 2×2 多宫格同播"
-        case .hongguo:
-            browseQuickActionButton.isHidden = false
-            browseQuickActionButton.configure(symbolName: "rectangle.portrait.on.rectangle.portrait", title: "刷剧")
-            browseQuickActionButton.accessibilityLabel = "进入沉浸刷剧"
         default:
             browseQuickActionButton.isHidden = true
         }
@@ -536,7 +533,7 @@ final class BrowseViewController: UIViewController {
             return
         }
         let offsetY = collectionView.contentOffset.y
-        let progress = min(max((offsetY - 180.0) / 140.0, 0.0), 1.0)
+        let progress = min(max((offsetY - 110.0) / 100.0, 0.0), 1.0)
         updateBrowseHeaderAppearance(progress: progress, force: force)
     }
 
@@ -575,7 +572,7 @@ final class BrowseViewController: UIViewController {
         guard collectionView != nil else { return }
         let headerHeight = browseHeaderView.bounds.height > 0
             ? browseHeaderView.bounds.height
-            : (view.safeAreaInsets.top + 80)
+            : (view.safeAreaInsets.top + 44)
 
         let topInset: CGFloat = hasCinematicHero ? 0 : headerHeight
         let bottomInset = max(view.safeAreaInsets.bottom, mainShell?.compactTabBarClearance ?? 0) + 20
@@ -750,10 +747,9 @@ final class BrowseViewController: UIViewController {
 
         switch section {
         case .cinematicHero:
-            let viewportHeight = max(environment.container.effectiveContentSize.height, view.bounds.height, 812)
-            let heroHeight: CGFloat = width >= 700
-                ? min(475, max(415, viewportHeight * 0.48))
-                : min(515, max(465, viewportHeight * 0.56))
+            // A banner, not a page: the header it sits under plus a 16:9-ish band, so the
+            // first row of the feed shows below it.
+            let heroHeight: CGFloat = width >= 700 ? 420 : min(360, max(300, width * 0.84))
             let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(heroHeight))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
@@ -924,23 +920,25 @@ final class BrowseViewController: UIViewController {
             return layoutSection
 
         case .landscapeGrid(let title, _), .liveGrid(let title, _):
+            // Bilibili-app density: narrow gutters so the two columns of video get the width.
             let columns = width >= 960 ? 3 : 2
+            let gutter: CGFloat = 8
             let itemSize = NSCollectionLayoutSize(
                 widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
-                heightDimension: .estimated(176)
+                heightDimension: .estimated(200)
             )
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
-            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(176))
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(200))
             let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
-            group.interItemSpacing = .fixed(Theme.Space.md)
+            group.interItemSpacing = .fixed(gutter)
 
             let layoutSection = NSCollectionLayoutSection(group: group)
-            layoutSection.interGroupSpacing = Theme.Space.lg
+            layoutSection.interGroupSpacing = gutter
             layoutSection.contentInsets = NSDirectionalEdgeInsets(
                 top: Theme.Space.sm,
-                leading: horizontalInset,
+                leading: gutter + 2,
                 bottom: Theme.Space.xxl,
-                trailing: horizontalInset
+                trailing: gutter + 2
             )
             if title != nil {
                 layoutSection.boundarySupplementaryItems = [makeSectionHeaderItem()]
@@ -1458,14 +1456,18 @@ final class BrowseViewController: UIViewController {
     /// Netflix-style composition of one feed page per mode.
     private func editorialSections(mode: ModeID, channel: ChannelTab, feed: FeedSnapshot) -> [BrowseSection] {
         var result: [BrowseSection] = []
-        let items = feed.gridItems
+        var items = feed.gridItems
         let channelId = channel.id
 
+        /// Only a mode's first tab opens on a banner; every other tab is its videos. The
+        /// banner's cards leave the grid below, so nothing shows twice.
         func appendHero(limit: Int) {
+            guard channel.id == channels.first?.id else { return }
             let heroCards = heroShowcaseItems(hero: feed.hero, pool: items, limit: limit)
-            if !heroCards.isEmpty {
-                result.append(.cinematicHero(items: heroCards))
-            }
+            guard !heroCards.isEmpty else { return }
+            result.append(.cinematicHero(items: heroCards))
+            let shown = Set(heroCards.map(\.id))
+            items.removeAll { shown.contains($0.id) }
         }
         func appendResume() {
             guard isPrimaryBrowseChannel(channel),
@@ -1519,7 +1521,7 @@ final class BrowseViewController: UIViewController {
             appendResume()
             appendShelves()
             if !items.isEmpty {
-                result.append(.landscapeGrid(title: mode == .bili ? "全部推荐" : "为你精选", items: items))
+                result.append(.landscapeGrid(title: nil, items: items))
             }
 
         case .renren, .tvbox, .dongpian:
@@ -1675,15 +1677,6 @@ final class BrowseViewController: UIViewController {
         switch store.activeMode {
         case .live:
             didTapMultiLive()
-        case .hongguo:
-            if let swipeTab = channels.first(where: { $0.kind.isImmersiveSwipe }) {
-                store.selectChannel(swipeTab.id, for: .hongguo)
-                reloadFeedContent(scrollToTop: true)
-            } else if let swipeCard = sections.lazy.compactMap({ $0.card(at: 0) }).first(where: { $0.source == .hongguo }) {
-                router.openDramaBinge(card: swipeCard, episodeIndex: swipeCard.startEpisodeIndex, from: self)
-            } else {
-                ToastPresenter.show("暂无可刷剧集", in: self)
-            }
         default:
             break
         }
@@ -2140,7 +2133,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             return CGSize(width: width + 8, height: 44)
         }
         let width = ceil(title.size(withAttributes: [.font: UIFont.systemFont(ofSize: 15, weight: .semibold)]).width)
-        return CGSize(width: width + 10, height: 36)
+        return CGSize(width: width + 10, height: 44)
     }
 
     func collectionView(
@@ -2163,7 +2156,7 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             }
             return UIEdgeInsets(top: 0, left: 6, bottom: 0, right: 6)
         }
-        return UIEdgeInsets(top: 0, left: Theme.Space.lg - 5, bottom: 0, right: Theme.Space.lg - 5)
+        return UIEdgeInsets(top: 0, left: 2, bottom: 0, right: 6)
     }
 }
 

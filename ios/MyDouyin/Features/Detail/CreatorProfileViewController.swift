@@ -778,7 +778,7 @@ private final class CreatorWorkCell: UICollectionViewCell {
             metaLabel.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 3),
             metaLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
             metaLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            metaLabel.bottomAnchor.constraint(lessThanOrEqualTo: contentView.bottomAnchor),
+            metaLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
         ])
     }
 
