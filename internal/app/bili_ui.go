@@ -225,7 +225,11 @@ func (a *app) biliView(c *ui.Context) {
 			case biliRootLive, biliRootLiveFollowing:
 				a.biliLiveLobbyView(c, b)
 			case biliRootMine:
-				a.biliMineView(c, b)
+				if b.signedIn && b.mine != nil && b.mine.tab == biliMineTabHistory {
+					a.biliHistoryView(c, b)
+				} else {
+					a.biliMineView(c, b)
+				}
 			default:
 				a.biliHomeView(c, b)
 			}
@@ -1025,6 +1029,58 @@ func (a *app) biliRankCard(c *ui.Context, b *biliApp, idx int, v bili.Video, spe
 	}) {
 		a.biliOpenVideo(v)
 	}
+}
+
+func (a *app) biliHistoryView(c *ui.Context, b *biliApp) {
+	winW, _ := a.roomSize(c)
+	inset := biliFeedMargin(winW - a.pageLeft())
+	s := &b.historySearch
+	ui.Row(c.Key("bili-history-search")).Padding(8, inset+barGutter, 0, inset).Gap(12).AlignItems(ui.Center).Children(func() {
+		// The short-video input is absent in MyBili. Its shared focus handle
+		// blocks plain keys without opening the Bilibili suggestions dropdown.
+		historySearchField(c, &s.query, &a.searchBox)
+	})
+	if strings.TrimSpace(s.query) == "" {
+		*s = biliHistorySearch{query: s.query}
+		a.biliMineView(c, b)
+		return
+	}
+	h := b.mine.history
+	s.filter(h, c.Now())
+	v := &s.view
+	ui.Row(c.Key("history-results")).Height(50).Padding(8, inset+barGutter, 0, inset).Gap(10).AlignItems(ui.Center).Children(func() {
+		if iconButton(c.Key("history-back"), iconBack, 16, pal.muted, "返回").Clicked() {
+			s.query = ""
+			c.Invalidate()
+		}
+		ui.Text(c, tl("历史记录")).FontSize(14).FontWeight(600).TextColor(pal.text)
+		ui.Text(c, tl(fmt.Sprintf("已匹配 %d 条，共搜索 %d 条", len(v.items), s.scanned))).FontSize(12.5).TextColor(pal.muted).SingleLine()
+		ui.Spacer(c)
+		a.biliGridDensityBar(c, "mine")
+		if refreshIconButton(c.Key("history-refresh"), 15, pal.muted, "刷新历史").Clicked() {
+			a.biliLoadHistory(true)
+			c.Invalidate()
+		}
+	})
+	ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
+	// Pace requests for older pages while typing or scanning sparse results.
+	if wait := s.nextPage.Sub(c.Now()); wait > 0 && v.hasMore && !v.loading && v.err == "" {
+		v.loading = true
+		c.After(wait)
+	}
+	if len(v.items) > 0 {
+		a.biliMineHistoryBody(c, b, v)
+		return
+	}
+	if v.err != "" {
+		a.biliErrorBanner(c, "history", v.err, func() { a.biliLoadHistory(false) })
+		return
+	}
+	if v.hasMore && !v.loading {
+		a.biliLoadHistory(false)
+	}
+	msg := onOff(v.loading || v.hasMore, "载入历史记录中…", "没有匹配的观看记录")
+	ui.Text(c, tl(msg)).FontSize(13).TextColor(pal.muted).Padding(20, inset)
 }
 
 func (a *app) biliSearchView(c *ui.Context, b *biliApp, p *biliPage) {
