@@ -25,6 +25,7 @@ type images struct {
 	post          func(func()) // runs on the main thread, where get and sweep run
 	m             map[string]*picture
 	slots         chan struct{} // downloads at once
+	soft          chan struct{}
 	decoding      chan struct{} // full-size source images being decoded at once
 	cacheDir      string        // optional bounded disk cache of scaled cover bytes
 	frame         int
@@ -33,6 +34,13 @@ type images struct {
 	failed        func(error) // on the main thread, when a picture fails to load
 	keep, budget  int         // past these many pictures or decoded bytes sweep evicts; 0 for keepPictures, pictureBudget
 }
+
+type imageLane uint8
+
+const (
+	imageLaneMain imageLane = iota
+	imageLaneSoft
+)
 
 type picture struct {
 	bmp       *ui.Bitmap
@@ -70,7 +78,7 @@ const (
 )
 
 func newImages(fetch func(string) ([]byte, error), post func(func())) *images {
-	return &images{fetch: fetch, post: post, m: map[string]*picture{}, slots: make(chan struct{}, 12), decoding: make(chan struct{}, 4)}
+	return &images{fetch: fetch, post: post, m: map[string]*picture{}, slots: make(chan struct{}, 12), soft: make(chan struct{}, 2), decoding: make(chan struct{}, 4)}
 }
 
 func (a *app) initFeedImages() {
@@ -97,6 +105,13 @@ func (im *images) getSized(raw string, maxEdge int) *ui.Bitmap {
 		key = douyinCoverKey(raw)
 	}
 	return im.getKeyed(key, raw, maxEdge)
+}
+
+func (im *images) getSizedSoft(raw string, maxEdge int) *ui.Bitmap {
+	if p := im.picture(raw, raw, maxEdge, false, false, imageLaneSoft); p != nil {
+		return p.bmp
+	}
+	return nil
 }
 
 // Douyin rotates signatures, request IDs and CDN shards for the same cover.
@@ -131,14 +146,14 @@ func (im *images) getFull(url string) (*ui.Bitmap, *ui.VideoPlayer) {
 // side, not its longer, up to photoEdge, so a long picture (a screenshot, a
 // poster) keeps the width it has rather than a few hundred pixels (#740).
 func (im *images) getReadable(url string) *ui.Bitmap {
-	if p := im.picture("@read:"+url, url, photoEdge, false, true); p != nil {
+	if p := im.picture("@read:"+url, url, photoEdge, false, true, imageLaneMain); p != nil {
 		return p.bmp
 	}
 	return nil
 }
 
 func (im *images) getKeyed(key, url string, maxEdge int) *ui.Bitmap {
-	if p := im.picture(key, url, maxEdge, false, false); p != nil {
+	if p := im.picture(key, url, maxEdge, false, false, imageLaneMain); p != nil {
 		return p.bmp
 	}
 	return nil
@@ -148,7 +163,7 @@ func (im *images) getKeyed(key, url string, maxEdge int) *ui.Bitmap {
 // animated WebP (#230): with its still, the player of its frames, which
 // ui.Video plays while it shows; nil for a still one.
 func (im *images) getMotion(key, url string, maxEdge int) (*ui.Bitmap, *ui.VideoPlayer) {
-	if p := im.picture("@motion:"+key, url, maxEdge, true, false); p != nil {
+	if p := im.picture("@motion:"+key, url, maxEdge, true, false, imageLaneMain); p != nil {
 		return p.bmp, p.player
 	}
 	return nil, nil
@@ -157,23 +172,27 @@ func (im *images) getMotion(key, url string, maxEdge int) (*ui.Bitmap, *ui.Video
 // picture is the picture kept by key, nil until it has loaded or failed;
 // asking starts the loading, with a player of its frames if motion. maxEdge
 // bounds its longer side, or its shorter one across.
-func (im *images) picture(key, url string, maxEdge int, motion, across bool) *picture {
+func (im *images) picture(key, url string, maxEdge int, motion, across bool, lane imageLane) *picture {
 	if im == nil || url == "" {
 		return nil
 	}
 	if maxEdge <= 0 {
 		maxEdge = pictureEdge
 	}
+	ch := im.slots
+	if lane == imageLaneSoft {
+		ch = im.soft
+	}
 	p := im.m[key]
 	if p == nil {
 		select {
-		case im.slots <- struct{}{}:
+		case ch <- struct{}{}:
 		default:
 			return nil // the next redraw retries visible pictures; no unbounded map or queue
 		}
 		p = &picture{loading: true, used: im.frame}
 		im.m[key] = p
-		go im.load(key, url, p, maxEdge, motion, across)
+		go im.load(key, url, p, maxEdge, motion, across, lane)
 		return nil
 	}
 	p.used = im.frame
@@ -182,12 +201,12 @@ func (im *images) picture(key, url string, maxEdge int, motion, across bool) *pi
 	}
 	if p.bmp == nil && !p.loading && !p.failed {
 		select {
-		case im.slots <- struct{}{}:
+		case ch <- struct{}{}:
 		default:
 			return nil
 		}
 		p.loading = true
-		go im.load(key, url, p, maxEdge, motion, across)
+		go im.load(key, url, p, maxEdge, motion, across, lane)
 		return nil
 	}
 	if p.bmp != nil && p.drawn == 0 {
@@ -205,7 +224,7 @@ func (im *images) failedAt(key string) bool {
 	return p != nil && p.failed
 }
 
-func (im *images) load(key, url string, p *picture, maxEdge int, motion, across bool) {
+func (im *images) load(key, url string, p *picture, maxEdge int, motion, across bool, lane imageLane) {
 	var bmp *ui.Bitmap
 	var player *ui.VideoPlayer
 	var encoded []byte
@@ -234,7 +253,11 @@ func (im *images) load(key, url string, p *picture, maxEdge int, motion, across 
 			<-im.decoding
 		}
 	}
-	<-im.slots
+	if lane == imageLaneSoft {
+		<-im.soft
+	} else {
+		<-im.slots
+	}
 	im.post(func() {
 		if im.m[key] != p {
 			if player != nil {

@@ -15,9 +15,20 @@ import (
 	"douyin/internal/bili"
 )
 
-// openBiliPost opens the post titled title from 动态's 综合 in a Bilibili
-// test app whose pictures are pic, and returns the picture URLs asked for.
+// openBiliPost opens post from 动态's 综合 in a Bilibili test app whose
+// pictures are pic, and returns the picture URLs asked for.
 func openBiliPost(t *testing.T, post bili.Video, pic []byte) (*app, *ui.Tester, func() []string) {
+	t.Helper()
+	a, tt, asked := showBiliPost(t, post, pic)
+	if err := tt.Click(post.Title); err != nil {
+		t.Fatal(err)
+	}
+	return a, tt, asked
+}
+
+// showBiliPost shows post's card in 动态's 综合, as openBiliPost does
+// before it opens it.
+func showBiliPost(t *testing.T, post bili.Video, pic []byte) (*app, *ui.Tester, func() []string) {
 	t.Helper()
 	var mu sync.Mutex
 	var asked []string
@@ -46,9 +57,6 @@ func openBiliPost(t *testing.T, post bili.Video, pic []byte) (*app, *ui.Tester, 
 		t.Fatal(err)
 	}
 	waitUntil(t, a, tt, post.Title, func() bool { return tt.HasText(post.Title) })
-	if err := tt.Click(post.Title); err != nil {
-		t.Fatal(err)
-	}
 	return a, tt, func() []string {
 		mu.Lock()
 		defer mu.Unlock()
