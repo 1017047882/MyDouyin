@@ -64,6 +64,9 @@ const (
 	commentPicEdge  = 256
 	avatarEdge      = 160
 	emojiEdge       = 64
+	// readLongEdge caps a picture read across (getReadable) on its longer
+	// side: the largest texture a D3D11 or Metal device takes.
+	readLongEdge = 16384
 )
 
 func newImages(fetch func(string) ([]byte, error), post func(func())) *images {
@@ -124,8 +127,18 @@ func (im *images) getFull(url string) (*ui.Bitmap, *ui.VideoPlayer) {
 	return im.getMotion("@full:"+url, url, commentFullEdge)
 }
 
+// getReadable returns the picture at url to read at full width: its shorter
+// side, not its longer, up to photoEdge, so a long picture (a screenshot, a
+// poster) keeps the width it has rather than a few hundred pixels (#740).
+func (im *images) getReadable(url string) *ui.Bitmap {
+	if p := im.picture("@read:"+url, url, photoEdge, false, true); p != nil {
+		return p.bmp
+	}
+	return nil
+}
+
 func (im *images) getKeyed(key, url string, maxEdge int) *ui.Bitmap {
-	if p := im.picture(key, url, maxEdge, false); p != nil {
+	if p := im.picture(key, url, maxEdge, false, false); p != nil {
 		return p.bmp
 	}
 	return nil
@@ -135,15 +148,16 @@ func (im *images) getKeyed(key, url string, maxEdge int) *ui.Bitmap {
 // animated WebP (#230): with its still, the player of its frames, which
 // ui.Video plays while it shows; nil for a still one.
 func (im *images) getMotion(key, url string, maxEdge int) (*ui.Bitmap, *ui.VideoPlayer) {
-	if p := im.picture("@motion:"+key, url, maxEdge, true); p != nil {
+	if p := im.picture("@motion:"+key, url, maxEdge, true, false); p != nil {
 		return p.bmp, p.player
 	}
 	return nil, nil
 }
 
 // picture is the picture kept by key, nil until it has loaded or failed;
-// asking starts the loading, with a player of its frames if motion.
-func (im *images) picture(key, url string, maxEdge int, motion bool) *picture {
+// asking starts the loading, with a player of its frames if motion. maxEdge
+// bounds its longer side, or its shorter one across.
+func (im *images) picture(key, url string, maxEdge int, motion, across bool) *picture {
 	if im == nil || url == "" {
 		return nil
 	}
@@ -159,7 +173,7 @@ func (im *images) picture(key, url string, maxEdge int, motion bool) *picture {
 		}
 		p = &picture{loading: true, used: im.frame}
 		im.m[key] = p
-		go im.load(key, url, p, maxEdge, motion)
+		go im.load(key, url, p, maxEdge, motion, across)
 		return nil
 	}
 	p.used = im.frame
@@ -173,7 +187,7 @@ func (im *images) picture(key, url string, maxEdge int, motion bool) *picture {
 			return nil
 		}
 		p.loading = true
-		go im.load(key, url, p, maxEdge, motion)
+		go im.load(key, url, p, maxEdge, motion, across)
 		return nil
 	}
 	if p.bmp != nil && p.drawn == 0 {
@@ -191,7 +205,7 @@ func (im *images) failedAt(key string) bool {
 	return p != nil && p.failed
 }
 
-func (im *images) load(key, url string, p *picture, maxEdge int, motion bool) {
+func (im *images) load(key, url string, p *picture, maxEdge int, motion, across bool) {
 	var bmp *ui.Bitmap
 	var player *ui.VideoPlayer
 	var encoded []byte
@@ -208,7 +222,7 @@ func (im *images) load(key, url string, p *picture, maxEdge int, motion bool) {
 		raw, err = im.fetch(url)
 		if err == nil {
 			im.decoding <- struct{}{}
-			bmp, encoded, err = decodePictureEdgeBytes(raw, maxEdge)
+			bmp, encoded, err = decodePictureBytes(raw, maxEdge, across)
 			if motion && err == nil {
 				if d, n := motionDecoder(raw); d != nil {
 					if player, _ = ui.NewVideoPlayer(d); player != nil {
@@ -308,10 +322,37 @@ func decodePictureEdge(data []byte, maxEdge int) (*ui.Bitmap, error) {
 }
 
 func decodePictureEdgeBytes(data []byte, maxEdge int) (*ui.Bitmap, []byte, error) {
+	return decodePictureBytes(data, maxEdge, false)
+}
+
+// fitPicture is the size a w×h picture decodes to, never scaled up: its
+// longer side at most edge or, across, its shorter side at most edge and
+// its longer at most readLongEdge.
+func fitPicture(w, h, edge int, across bool) (int, int) {
+	long, side := max(w, h), max(w, h)
+	if across {
+		side = min(w, h)
+	}
+	num, den := 1, 1
+	if side > edge {
+		num, den = edge, side
+	}
+	if across && long*num > readLongEdge*den {
+		num, den = readLongEdge, long
+	}
+	if num == den {
+		return w, h
+	}
+	return max(1, w*num/den), max(1, h*num/den)
+}
+
+// decodePictureBytes decodes data with its longer side up to maxEdge or,
+// across, its shorter side up to maxEdge and its longer up to readLongEdge.
+func decodePictureBytes(data []byte, maxEdge int, across bool) (*ui.Bitmap, []byte, error) {
 	data = webPPreview(data)
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
-		rgba, nerr := decodeNativeImage(data, maxEdge)
+		rgba, nerr := decodeNativeImage(data, onOff(across, readLongEdge, maxEdge))
 		if nerr != nil {
 			return nil, nil, err
 		}
@@ -331,7 +372,8 @@ func decodePictureEdgeBytes(data []byte, maxEdge int) (*ui.Bitmap, []byte, error
 	if cfg.Width <= 0 || cfg.Height <= 0 || int64(cfg.Width)*int64(cfg.Height) > 16<<20 {
 		return nil, nil, fmt.Errorf("cover dimensions exceed limit: %dx%d", cfg.Width, cfg.Height)
 	}
-	if max(cfg.Width, cfg.Height) <= maxEdge && format != "heic" {
+	w, h := fitPicture(cfg.Width, cfg.Height, maxEdge, across)
+	if w == cfg.Width && h == cfg.Height && format != "heic" {
 		bmp, derr := ui.DecodeBitmap(data)
 		if derr != nil {
 			return nil, nil, derr
@@ -341,10 +383,6 @@ func decodePictureEdgeBytes(data []byte, maxEdge int) (*ui.Bitmap, []byte, error
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return nil, nil, err
-	}
-	w, h := cfg.Width, cfg.Height
-	if max(w, h) > maxEdge {
-		w, h = max(1, cfg.Width*maxEdge/max(cfg.Width, cfg.Height)), max(1, cfg.Height*maxEdge/max(cfg.Width, cfg.Height))
 	}
 	small := image.NewRGBA(image.Rect(0, 0, w, h))
 	if w == img.Bounds().Dx() && h == img.Bounds().Dy() {
