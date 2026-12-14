@@ -154,7 +154,7 @@ final class AppRouter: AppRouting {
 
     func openLongPlayer(card: MediaCard, episodeIndex: Int?, multiLive: Bool = false, from presenter: UIViewController) {
         let vc = LongPlayerViewController(card: card, episodeIndex: episodeIndex, multiLive: multiLive, store: store, router: self)
-        vc.modalPresentationStyle = .overFullScreen
+        vc.modalPresentationStyle = .fullScreen
         vc.modalTransitionStyle = .crossDissolve
         presenter.present(vc, animated: true)
     }
@@ -191,7 +191,7 @@ final class AppRouter: AppRouting {
             card: repository.offlineCard(item), episodeIndex: item.episodeIndex, multiLive: false,
             store: store, router: self, offlineDownload: item
         )
-        vc.modalPresentationStyle = .overFullScreen
+        vc.modalPresentationStyle = .fullScreen
         vc.modalTransitionStyle = .crossDissolve
         presenter.present(vc, animated: true)
     }

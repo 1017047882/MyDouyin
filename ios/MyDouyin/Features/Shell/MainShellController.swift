@@ -110,6 +110,11 @@ final class MainShellController: UIViewController {
         isImmersiveDarkChromeActive ? .lightContent : .default
     }
 
+    /// On a phone the app stays upright; the long-video player, presented full screen, turns on its own.
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        traitCollection.userInterfaceIdiom == .phone ? .portrait : .all
+    }
+
     override var keyCommands: [UIKeyCommand]? {
         let commands: [UIKeyCommand] = [
             makeKeyCommand(title: "短视频", input: "1", action: #selector(handleModeGroup1)),
