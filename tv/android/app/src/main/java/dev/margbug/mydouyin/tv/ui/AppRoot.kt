@@ -658,9 +658,27 @@ private fun ModalFrame(title: String, onClose: () -> Unit, content: @Composable 
 private fun AccountModal(vm: AppViewModel) {
     val mode = vm.accountMode
     ModalFrame(vm.modeInfo(mode).label, vm::closeModal) {
-        val account = vm.auth.modes[mode.id]?.account.orEmpty()
-        Text(account.ifBlank { "已登录" }, color = TvColors.text)
-        PillButton("退出登录", { vm.logout(mode) })
+        val saved = vm.savedAccounts
+        if (saved.isEmpty()) {
+            val account = vm.auth.modes[mode.id]?.account.orEmpty()
+            Text(account.ifBlank { "已登录" }, color = TvColors.text)
+            PillButton("退出登录", { vm.logout(mode) })
+            return@ModalFrame
+        }
+        // Several logins kept (#758): one tap switches, 移除 forgets one, 添加账号 signs another in.
+        Text("点账号即可切换，切换后重新加载推荐与媒体库", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim)
+        saved.forEach { a ->
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillButton(
+                    listOf(a.name, a.handle).filter { it.isNotBlank() }.distinct().joinToString(" · "),
+                    { if (!a.active) vm.switchAccount(mode, a) },
+                    selected = a.active,
+                    leading = if (a.active) "✓" else null,
+                )
+                PillButton("移除", { vm.removeAccount(mode, a) })
+            }
+        }
+        PillButton("添加账号", { vm.startLogin(mode) }, leading = "+")
     }
 }
 

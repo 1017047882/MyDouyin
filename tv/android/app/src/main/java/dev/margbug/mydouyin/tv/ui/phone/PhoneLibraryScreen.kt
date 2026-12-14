@@ -40,6 +40,7 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.Cover
+import dev.margbug.mydouyin.tv.ui.cardMeta
 import dev.margbug.mydouyin.tv.ui.ErrorPane
 import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
@@ -297,7 +298,7 @@ private fun LibraryHistoryRow(
     } else {
         0f
     }
-    val subtitle = card.subtitle.ifBlank { card.author }
+    val subtitle = cardMeta(card)
     val progressLabel = buildString {
         if (card.progressSec > 0) {
             val verb = when (card.source) {

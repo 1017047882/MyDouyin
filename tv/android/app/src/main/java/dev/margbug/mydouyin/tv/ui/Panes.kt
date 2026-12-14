@@ -786,6 +786,18 @@ internal fun nextBiliAudioTier(tier: String) = cycle(biliAudioTiers.keys.toList(
 private val PREFERRED_QUALITIES = listOf("", "4K", "2K", "1080P", "720P", "540P")
 private val HONGGUO_RESOLUTIONS = listOf(0, 1080, 720, 540, 480, 360)
 
+/** Settings.YouTubeQuality's heights (internal/core youtubeQualities, the desktop's 固定画质), 0 for 自动. */
+internal val YOUTUBE_QUALITIES = listOf(0, 2160, 1440, 1080, 720, 480, 360, 240, 144)
+
+internal fun youtubeQualityLabel(height: Int): String = when (height) {
+    0 -> "自动"
+    2160 -> "4K（2160p）"
+    1440 -> "2K（1440p）"
+    else -> "${height}p"
+}
+
+internal fun nextYouTubeQuality(height: Int): Int = cycle(YOUTUBE_QUALITIES, height)
+
 internal enum class SettingsCategory(val title: String) {
     GENERAL("通用与播放"),
     DANMAKU_SUBTITLE("弹幕与字幕"),
@@ -1085,6 +1097,15 @@ private fun LazyListScope.platformAccountSettingsItems(
                 set { it.copy(biliAudioQuality = nextBiliAudioTier(it.biliAudioQuality)) }
             }
         }
+    }
+    if (Mode.YOUTUBE !in hidden) {
+        item { SettingsHeader("YouTube") }
+        item {
+            SettingRow("YouTube 默认画质", youtubeQualityLabel(s.youtubeQuality)) {
+                set { it.copy(youtubeQuality = nextYouTubeQuality(it.youtubeQuality)) }
+            }
+        }
+        item { SettingRow("YouTube 浏览布局", if (vm.youtubeList) "单列列表" else "网格") { vm.toggleYouTubeLayout() } }
     }
     item { SettingsHeader("网络与代理") }
     item { SettingRow("海外代理（YouTube / TikTok）", s.proxyUrl.ifEmpty { "跟随系统" } + " · 用手机修改") { vm.openPhoneRemote() } }
