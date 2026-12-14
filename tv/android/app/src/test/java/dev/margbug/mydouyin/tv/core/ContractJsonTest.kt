@@ -96,6 +96,8 @@ class ContractJsonTest {
         val session = fixture("playSession", PlaySession.serializer())
         assertEquals("12345", session.authorId)
         assertEquals(req.audioQuality, session.audioQualities.single { it.active }.id)
+        assertEquals(req.audioTrack, session.audioTracks.single { it.active }.id)
+        assertEquals(listOf("ja.3", "en.4"), session.audioTracks.map { it.id })
         assertTrue(session.authorAvatar.contains("source=bili"))
         assertEquals(StreamType.HLS, session.streamKind)
         assertEquals(DanmakuMode.VOD, session.danmaku.mode)
@@ -181,6 +183,12 @@ class ContractJsonTest {
         val biliAuth: AuthModeStatus = auth.modes["bili"]!!
         assertTrue(biliAuth.signedIn)
         assertEquals("user1", biliAuth.account)
+        assertFalse(biliAuth.multiAccount)
+        assertTrue(auth.modes["youtube"]!!.multiAccount)
+        val accounts: List<SavedAccount> = fixture("authAccounts", AccountsResponse.serializer()).accounts
+        assertEquals(listOf("dev-a", "dev-b"), accounts.map { it.id })
+        assertEquals("@alice", accounts.single { it.active }.handle)
+        assertEquals("", accounts[1].avatar)
 
         val chapter = fixture("readChapter", ReadChapter.serializer())
         assertEquals(listOf("落雪了。", "天黑了。"), chapter.paragraphs)
@@ -309,6 +317,8 @@ class ContractJsonTest {
         assertTrue(s.hideDouyinPicks)
         assertEquals("1080P", s.preferredQuality)
         assertEquals("flac", s.biliAudioQuality)
+        assertEquals(1440, s.youtubeQuality)
+        assertEquals(2.5f, s.defaultSpeed)
         assertEquals(listOf(Mode.TIKTOK), s.hiddenModes)
         assertTrue(s.newModesDisabled)
         assertEquals(Mode.entries, s.knownModes)

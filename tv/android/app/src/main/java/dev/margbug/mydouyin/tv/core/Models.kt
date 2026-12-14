@@ -303,6 +303,8 @@ data class PlayRequest(
     val quality: String = "",
     val extra: JsonObject = EmptyExtra,
     val audioQuality: String = "",
+    /** The language track of a dubbed YouTube video (an [PlaySession.audioTracks] id); "" is the original. */
+    val audioTrack: String = "",
 )
 
 enum class StreamType { HLS, DASH, PROGRESSIVE }
@@ -378,6 +380,8 @@ data class PlaySession(
     val skipOutroSec: Int = 0,
     val qualities: List<QualityOption> = emptyList(),
     val audioQualities: List<QualityOption> = emptyList(),
+    /** A dubbed video's languages (YouTube), shown as 音轨 when there is more than one. */
+    val audioTracks: List<QualityOption> = emptyList(),
     val routes: List<RouteOption> = emptyList(),
     val episodes: List<Episode> = emptyList(),
     val currentEpisodeIndex: Int = 0,
@@ -629,7 +633,26 @@ data class ReadChapter(
 data class ReadProgress(val bookId: String, val itemId: String, val paragraph: Int)
 
 @Serializable
-data class AuthModeStatus(val signedIn: Boolean = false, val account: String = "", val needsLogin: Boolean = false)
+data class AuthModeStatus(
+    val signedIn: Boolean = false,
+    val account: String = "",
+    val needsLogin: Boolean = false,
+    /** The mode keeps several logins (`/auth/{mode}/accounts`); a QR login while signed in adds one. */
+    val multiAccount: Boolean = false,
+)
+
+/** One login a mode keeps (`GET /auth/{mode}/accounts`). */
+@Serializable
+data class SavedAccount(
+    val id: String,
+    val name: String = "",
+    val handle: String = "",
+    val avatar: String = "",
+    val active: Boolean = false,
+)
+
+@Serializable
+data class AccountsResponse(val accounts: List<SavedAccount> = emptyList())
 
 @Serializable
 data class AuthStatus(val modes: Map<String, AuthModeStatus> = emptyMap())
@@ -702,6 +725,8 @@ data class TvSettings(
     /** The definition Douyin and TikTok videos play in unless picked in the player; "" is 智能. */
     val preferredQuality: String = "",
     val hongguoResolution: Int = 0,
+    /** The height YouTube videos start at, or the highest below it; 0 is 自动. */
+    val youtubeQuality: Int = 0,
     val biliAudioQuality: String = "",
     /** Platforms hidden by the user; always leaves at least one platform visible. */
     val hiddenModes: List<Mode> = emptyList(),

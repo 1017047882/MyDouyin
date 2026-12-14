@@ -7,6 +7,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,6 +23,18 @@ func init() { constructors[ModeYouTube] = newYTMode }
 
 // newYTService builds the YouTube client; tests swap in a fake.
 var newYTService = func(cfg yt.Config) yt.Service { return yt.New(cfg) }
+
+// ytAccounts and ytWatchLater are what MyYouTube uses of *yt.Client beyond
+// yt.Service, whose other implementations (the desktop's fakes) lack them.
+type ytAccounts interface {
+	Accounts() []yt.SavedAccount
+	SwitchAccount(id string) error
+	RemoveAccount(id string) error
+}
+
+type ytWatchLater interface {
+	RemoveFromWatchLater(ctx context.Context, videoID string) error
+}
 
 const ytTimeout = 25 * time.Second
 
@@ -545,8 +558,8 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	if ws.ServerABRURL == "" || len(ws.UstreamerConfig) == 0 {
 		return PlaySession{}, ErrUnsupported("没拿到 YouTube 的播放流（可能是受 DRM 保护或受限的视频）")
 	}
-	wantH, _ := strconv.Atoi(strings.TrimSuffix(strings.ToLower(req.Quality), "p"))
-	vf, af := yt.PickFormats(ws.Formats, wantH, m.preferH264, m.allowAV1 && wantH > 1080)
+	wantH := ytWantHeight(req.Quality, m.e.settings.Get().YouTubeQuality)
+	vf, af := yt.PickFormatsWithAudio(ws.Formats, wantH, req.AudioTrack, m.preferH264, m.allowAV1 && wantH > 1080)
 	if vf == nil {
 		return PlaySession{}, ErrUnsupported("这个视频没有电视能硬解的画质")
 	}
@@ -567,8 +580,36 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	for _, h := range yt.AvailableHeights(ws.Formats, m.allowAV1) {
 		s.Qualities = append(s.Qualities, Quality{ID: strconv.Itoa(h), Label: yt.QualityLabel(h, 0), Active: h == vf.Res()})
 	}
+	s.AudioTracks = ytAudioTracks(ws.Formats, af)
 	s.Subtitles = m.subtitles(scope, ws.Subtitles)
 	return s, nil
+}
+
+// ytWantHeight is the height to play: the one picked in the player, else
+// the default from the settings (0, 自动, for neither).
+func ytWantHeight(picked string, preferred int) int {
+	if h, err := strconv.Atoi(strings.TrimSuffix(strings.ToLower(picked), "p")); err == nil && h > 0 {
+		return h
+	}
+	return preferred
+}
+
+// ytAudioTracks are a dubbed video's languages, the original first and
+// named so, with playing the one picked; nil for a video with one.
+func ytAudioTracks(formats []yt.Format, playing *yt.Format) []Quality {
+	tracks := yt.AvailableAudioTracks(formats)
+	if len(tracks) < 2 {
+		return nil
+	}
+	out := make([]Quality, len(tracks))
+	for i, tr := range tracks {
+		label := tr.Name
+		if low := strings.ToLower(label); tr.IsOriginal && !strings.Contains(low, "original") && !strings.Contains(label, "原声") {
+			label += "（原声）"
+		}
+		out[i] = Quality{ID: tr.ID, Label: label, Active: playing != nil && playing.AudioTrackID == tr.ID}
+	}
+	return out
 }
 
 // sabrSource is ws's SABR stream in the formats picked, signed as prepare
@@ -759,12 +800,15 @@ func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, err
 		}
 		err = m.svc.SetSubscribed(ctx, ch, in.On)
 		act.Followed = in.On
-	case "collect":
-		if !in.On {
-			return PlayActions{}, ErrUnsupported("YouTube 的稍后观看暂不能在电视上移除")
+	case "collect": // 稍后观看
+		if in.On {
+			err = m.svc.AddToWatchLater(ctx, in.ID)
+		} else if wl, ok := m.svc.(ytWatchLater); ok {
+			err = wl.RemoveFromWatchLater(ctx, in.ID)
+		} else {
+			return PlayActions{}, ErrUnsupported("YouTube 的稍后观看暂不能移除")
 		}
-		err = m.svc.AddToWatchLater(ctx, in.ID)
-		act.Collected = true
+		act.Collected = in.On
 	default:
 		return PlayActions{}, ErrUnsupported("YouTube 没有这个操作：" + in.Action)
 	}
@@ -775,7 +819,43 @@ func (m *ytMode) Interact(ctx context.Context, in Interaction) (PlayActions, err
 }
 
 func (m *ytMode) Auth(context.Context) AuthState {
-	return AuthState{SignedIn: m.svc.HasSession(), Account: m.svc.CurrentAccount().Name, CanQR: true}
+	_, multi := m.svc.(ytAccounts)
+	return AuthState{SignedIn: m.svc.HasSession(), Account: m.svc.CurrentAccount().Name, CanQR: true, MultiAccount: multi}
+}
+
+func (m *ytMode) Accounts(context.Context) []SavedAccount {
+	acc, ok := m.svc.(ytAccounts)
+	if !ok {
+		return []SavedAccount{}
+	}
+	saved := acc.Accounts()
+	out := make([]SavedAccount, len(saved))
+	for i, a := range saved {
+		out[i] = SavedAccount{
+			ID: a.ID, Name: adaptFirst(a.Account.Name, a.Account.Handle, "YouTube 账号"), Handle: a.Account.Handle,
+			Avatar: m.imageURL(a.Account.Avatar), Active: a.Active,
+		}
+	}
+	return out
+}
+
+func (m *ytMode) SwitchAccount(_ context.Context, id string) error {
+	return m.changeAccount(id, ytAccounts.SwitchAccount)
+}
+
+func (m *ytMode) RemoveAccount(_ context.Context, id string) error {
+	return m.changeAccount(id, ytAccounts.RemoveAccount)
+}
+
+func (m *ytMode) changeAccount(id string, change func(ytAccounts, string) error) error {
+	acc, ok := m.svc.(ytAccounts)
+	if !ok {
+		return ErrUnsupported("YouTube 暂不支持多账号")
+	}
+	if !slices.ContainsFunc(acc.Accounts(), func(a yt.SavedAccount) bool { return a.ID == id }) {
+		return errNotFound("没有这个已保存的 YouTube 账号")
+	}
+	return change(acc, id)
 }
 
 func (m *ytMode) QRStart(ctx context.Context) (QRStart, error) {
