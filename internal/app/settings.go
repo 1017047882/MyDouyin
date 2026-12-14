@@ -1738,12 +1738,16 @@ func (s *settingsUI) disclosure(key, title, note, pill string, pillOK bool, open
 }
 
 func (s *settingsUI) seg(key, label, cur string, opts []string, onPick func(string)) {
-	ui.Row(s.c.Key(key)).Padding(3).Gap(2).Radius(9).AlignItems(ui.Center).
+	segmented(s.c, key, label, cur, opts, onPick)
+}
+
+func segmented(c *ui.Context, key, label, cur string, opts []string, onPick func(string)) {
+	ui.Row(c.Key(key)).Padding(3).Gap(2).Radius(9).AlignItems(ui.Center).
 		Background(onOff(pal.dark, ui.RGBA(0, 0, 0, 0.28), ui.RGBA(17, 20, 30, 0.06))).
 		Border(1, pal.hairline).Label(tl(label)).Children(func() {
 		for _, opt := range opts {
 			on := opt == cur
-			b := ui.ButtonBase(s.c.Key(key + ":" + opt)).Height(26).PaddingX(10).Radius(6).Center().FocusRing(false).
+			b := ui.ButtonBase(c.Key(key + ":" + opt)).Height(26).PaddingX(10).Radius(6).Center().FocusRing(false).
 				AccessSelected(on).Label(tl(opt))
 			switch {
 			case on:
@@ -1752,7 +1756,7 @@ func (s *settingsUI) seg(key, label, cur string, opts []string, onPick func(stri
 				b.Background(pal.hover)
 			}
 			b.Children(func() {
-				ui.Text(s.c, tl(opt)).FontSize(12).FontWeight(onOff(on, 600, 500)).
+				ui.Text(c, tl(opt)).FontSize(12).FontWeight(onOff(on, 600, 500)).
 					TextColor(onOff(on, pal.strong, pal.muted)).SingleLine()
 			})
 			if b.Clicked() && !on {
