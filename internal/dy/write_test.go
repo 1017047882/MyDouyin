@@ -413,11 +413,20 @@ async function check(label, initial, scrolled, filtered, want) {
   document.querySelector = () => icon;
   let clicks = [], top = 0;
   function show(rows) {
-    list.replace(...rows.map(([text, src, id]) => {
+    list.replace(...rows.map(([text, src, id, nestedTitle]) => {
       const img = new Element('img'), button = new Element('button', '分享');
       img.src = src || ''; button.click = () => { clicks.push(text); window.__mdShare = {dry:true}; };
-      const label = new Element('span','',new Element('b', text.slice(0,6)),new Element('span',text.slice(6)));
-      const row = new Element('div','',new Element('div','',img,label,button));
+      let content;
+      if (nestedTitle) {
+        const nameEl = new Element('span', text);
+        nameEl.title = nestedTitle;
+        content = new Element('div', '', img, new Element('div', '', nameEl, new Element('span', '在线')));
+      } else {
+        content = new Element('span','',new Element('b', text.slice(0,6)),new Element('span',text.slice(6)));
+      }
+      const row = nestedTitle
+        ? new Element('div','',new Element('div','',content,button))
+        : new Element('div','',new Element('div','',img,content,button));
       row['data-conversation-short-id'] = id;
       return row;
     }));
@@ -437,12 +446,33 @@ async function check(label, initial, scrolled, filtered, want) {
   await check('scroll', [['其他']], [[n+'（18人）']], null, [n+'（18人）']);
   await check('filter', [['其他']], null, [[n]], [n]);
   await check('avatar', [['想不出…','https://p2/group/abc123~small.webp']], null, null, ['想不出…']);
+  await check('nested title', [['想不出…','','',n]], null, null, ['想不出…']);
   await check('wrong target', [[n+'2'],[n,'','56'],['想不出…','https://p/group2/abc123']], null, null, []);
   await check('ambiguous', [[n],[n]], null, null, []);
   await check('identity', [[n,'','56'],['群新名','','55']], null, null, ['群新名']);
 })().catch(e => {console.error(e); process.exitCode = 1;});`
 	if out, err := exec.CommandContext(t.Context(), node, "-e", script).CombinedOutput(); err != nil {
 		t.Fatalf("share lookup: %v: %s", err, out)
+	}
+	// Friend shares (empty groupID) must not skip rows that carry a conversation short ID.
+	wf := &fakeWeb{replies: []string{`{"dry":true}`}}
+	c.SetWeb(wf)
+	if err := c.ShareTo(Video{ID: "1"}, Sharee{ID: "sec-1", Name: "张三"}, true); err != nil {
+		t.Fatal(err)
+	}
+	friendScript := strings.Replace(script, w.scripts[0], wf.scripts[0], 1)
+	friendScript = strings.Replace(friendScript, `const n = '想不出来群名';
+  await check('count', [[n+'2'],[n+' (6)']], null, null, [n+' (6)']);
+  await check('scroll', [['其他']], [[n+'（18人）']], null, [n+'（18人）']);
+  await check('filter', [['其他']], null, [[n]], [n]);
+  await check('avatar', [['想不出…','https://p2/group/abc123~small.webp']], null, null, ['想不出…']);
+  await check('nested title', [['想不出…','','',n]], null, null, ['想不出…']);
+  await check('wrong target', [[n+'2'],[n,'','56'],['想不出…','https://p/group2/abc123']], null, null, []);
+  await check('ambiguous', [[n],[n]], null, null, []);
+  await check('identity', [[n,'','56'],['群新名','','55']], null, null, ['群新名']);`, `await check('friend with conv id', [['张三','','777']], null, null, ['张三']);
+  await check('friend nested title', [['张…','','778','张三']], null, null, ['张…']);`, 1)
+	if out, err := exec.CommandContext(t.Context(), node, "-e", friendScript).CombinedOutput(); err != nil {
+		t.Fatalf("friend share lookup: %v: %s", err, out)
 	}
 }
 

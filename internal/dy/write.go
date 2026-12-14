@@ -818,9 +818,11 @@ const rowButton = () => {
     if (id && id !== groupID) continue;
     for (let row = btn.parentElement; row && row !== panel; row = row.parentElement) {
       if (buttons.some(other => other !== btn && row.contains(other))) break;
-      // Search highlights split a name into spans. Compare the complete label.
+      // Search highlights split a name into spans. Compare the complete label,
+      // plus any visible descendant title attribute inside nested wrappers.
       const labels = [...row.children].filter(e => !e.contains(btn) && e.getBoundingClientRect().width > 0);
-      const texts = labels.map(e => norm(e.getAttribute('title') || e.textContent));
+      const titled = [...row.querySelectorAll("*")].filter(e => !e.contains(btn) && !btn.contains(e) && e.getAttribute('title') && e.getBoundingClientRect().width > 0);
+      const texts = [...labels.map(e => norm(e.getAttribute('title') || e.textContent)), ...titled.map(e => norm(e.getAttribute('title')))];
       const exact = texts.some(s => s === target || groupID && s.replace(/[（(]\d+人?[）)]$/, '') === target);
       const pic = file && [...row.querySelectorAll("img")].some(img => avatarFile(img.currentSrc || img.src) === file);
       const truncated = texts.some(s => {

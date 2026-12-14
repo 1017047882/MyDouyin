@@ -143,6 +143,9 @@ func tikTokWebCookies(cs []dy.Cookie) []mygo.Cookie {
 }
 
 func writeWebCookies(s *mygo.Session, cs []mygo.Cookie) error {
+	if s == nil {
+		s = mygo.DefaultSession()
+	}
 	var first error
 	for _, ck := range cs {
 		if err := setOverseasCookie(s.Cookies, ck); err != nil && first == nil {

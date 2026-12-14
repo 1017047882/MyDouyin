@@ -206,3 +206,22 @@ func TestStartupAuthCookieExpiry(t *testing.T) {
 		t.Error("missing or unsafe session diagnostics")
 	}
 }
+
+func TestWriteWebCookiesDefaultsToDefaultSession(t *testing.T) {
+	oldSet := setOverseasCookie
+	t.Cleanup(func() { setOverseasCookie = oldSet })
+	var gotStore mygo.CookiesModule
+	var got []mygo.Cookie
+	setOverseasCookie = func(m mygo.CookiesModule, ck mygo.Cookie) error {
+		gotStore = m
+		got = append(got, ck)
+		return nil
+	}
+	ck := mygo.Cookie{Name: "sessionid", Value: "restored", Domain: ".douyin.com", Path: "/"}
+	if err := writeWebCookies(nil, []mygo.Cookie{ck}); err != nil {
+		t.Fatalf("writeWebCookies(nil) error: %v", err)
+	}
+	if gotStore != mygo.DefaultSession().Cookies || len(got) != 1 || got[0].Name != "sessionid" {
+		t.Fatalf("writeWebCookies(nil) wrote store=%v cookies=%+v, want default session", gotStore, got)
+	}
+}

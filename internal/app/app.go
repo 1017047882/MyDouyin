@@ -6132,7 +6132,6 @@ func Run() error {
 	a.ytWeb.a = a
 	c.SetWeb(&a.web)
 	a.loadSettings(settingsFile())
-	a.restoreLocalAccounts()
 	log.Printf("settings: mode=%s path=%s", runtimeProfileMode(), a.settingsFile)
 	if applySoftwareRenderEnv(runtime.GOOS, a.softwareRender) {
 		log.Print("douyin: software UI rendering enabled (MYGO_GPU=0)")
@@ -6186,6 +6185,9 @@ func Run() error {
 				}
 			}),
 		})
+		// Restore local account state after a.win exists so Bilibili's image
+		// cache initializes with releasePixels enabled.
+		a.restoreLocalAccounts()
 		// loadSettings ran before the window, when applyThemeSource could not
 		// reach the native parts: without this, Windows' caption buttons are
 		// drawn for the system's appearance, black on a dark page (#57, #59).
