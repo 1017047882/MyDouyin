@@ -1309,8 +1309,13 @@ final class BrowseViewController: UIViewController {
             guard state.hasMore, !state.isLoading else { return }
             self.loadFeed(key, reset: false)
         }
+        let dropItem: (MediaCard) -> Void = { [weak self] card in
+            guard let self, let key = self.currentFeedKey else { return }
+            self.feedStates[key]?.items.removeAll { $0.id == card.id && $0.source == card.source }
+        }
         if let existing = embeddedSwipeVC {
             existing.onNeedMoreItems = requestMore
+            existing.onDropItem = dropItem
             existing.bottomOverlayInset = clearance
             existing.reload(items: items, kind: kind, startIndex: startIndex)
             if existing.parent !== self {
@@ -1326,6 +1331,7 @@ final class BrowseViewController: UIViewController {
                 router: router
             )
             swipeVC.onNeedMoreItems = requestMore
+            swipeVC.onDropItem = dropItem
             swipeVC.bottomOverlayInset = clearance
             embeddedSwipeVC = swipeVC
             attachEmbeddedSwipe(swipeVC)

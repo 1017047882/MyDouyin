@@ -60,6 +60,9 @@ final class ShortFeedViewController: UIViewController {
     /// the owner fetches the next page and hands it to `appendItems`.
     var onNeedMoreItems: (() -> Void)?
 
+    /// Called after a card leaves the feed (不感兴趣), so the owner's copy of the feed drops it too.
+    var onDropItem: ((MediaCard) -> Void)?
+
     // MARK: - Dependencies & State
 
     private let embedded: Bool
@@ -810,10 +813,46 @@ final class ShortFeedViewController: UIViewController {
         sheet.addAction(UIAlertAction(title: "离线下载", style: .default) { [weak self] _ in
             self?.download(page)
         })
+        if case .shortVideo = page, let actions = actionsById[card.id], PlayAction.dislike.isOffered(by: actions, source: card.source) {
+            sheet.addAction(UIAlertAction(title: "不感兴趣", style: .destructive) { [weak self] _ in
+                self?.interact(.dislike, card: card, fallback: {}) { [weak self] _ in
+                    guard let self else { return }
+                    self.dropPage(of: card)
+                    ToastPresenter.show(PlayAction.dislike.toast(on: true), in: self)
+                }
+            })
+        }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         sheet.popoverPresentationController?.sourceView = sourceView
         sheet.popoverPresentationController?.sourceRect = sourceView.bounds
         present(sheet, animated: true)
+    }
+
+    /// Takes the card's page out of the feed; the page after it slides into place and plays.
+    private func dropPage(of card: MediaCard) {
+        guard let index = pages.firstIndex(where: { $0.card.id == card.id }) else { return }
+        func shifted<V>(_ byIndex: [Int: V]) -> [Int: V] {
+            Dictionary(uniqueKeysWithValues: byIndex.compactMap { key, value in
+                key == index ? nil : (key > index ? key - 1 : key, value)
+            })
+        }
+        pages.remove(at: index)
+        pausedByIndex = shifted(pausedByIndex)
+        elapsedByIndex = shifted(elapsedByIndex)
+        actionsById[card.id] = nil
+        if playingIndex == index {
+            closePlayback()
+        } else if let playing = playingIndex, playing > index {
+            playingIndex = playing - 1
+        }
+        if currentIndex > index { currentIndex -= 1 }
+        currentIndex = min(currentIndex, max(0, pages.count - 1))
+        onDropItem?(card)
+        collectionView.reloadData()
+        collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(currentIndex) * collectionView.bounds.height), animated: false)
+        updateTopHUDForCurrentPage()
+        startPlaybackIfVisible()
+        requestMoreIfNeeded()
     }
 
     private func download(_ page: PageItem) {
