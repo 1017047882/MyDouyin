@@ -6184,15 +6184,47 @@ func (a *app) chatView(c *ui.Context, d *dms, ch *dy.Chat) {
 			})
 		}
 	})
+	// A poll can replace old messages or refresh signed image URLs.
+	for id, im := range d.pictures {
+		if p := im.m["thumb"]; p == nil || p.used < im.frame {
+			delete(d.pictures, id)
+		}
+		im.frame++
+	}
 }
 
-// chatMessage draws one message's body: a sticker, a text bubble, a shared
-// comment with its work, or a shared work's cover.
+// chatMessage draws a message on either side of the conversation.
 func (a *app) chatMessage(c *ui.Context, d *dms, m dy.Message, bg, ink, when ui.Color) {
 	s := m.Share
 	switch {
 	case m.Sticker != nil:
 		a.chatSticker(c, m.Sticker, m.Text, pal.muted)
+	case m.Picture != nil:
+		im := a.dmPictureImages(d, m.Picture)
+		bmp := im.getSized("thumb", commentPicEdge)
+		if bmp == nil {
+			ui.Text(c, tl(m.Text)).FontSize(13.5).TextColor(ink).Padding(8, 12).Radius(12).Background(bg)
+			return
+		}
+		bw, bh := bmp.Size()
+		scale := float32(168) / float32(max(bw, bh))
+		w, h := max(36, float32(bw)*scale), max(36, float32(bh)*scale)
+		label := onOff(m.Picture.Video, "查看视频封面", "查看私信图片")
+		b := ui.ButtonBase(c.Key("picture")).Size(w, h).Radius(10).Clip().FocusRing(false).Label(tl(label))
+		b.Children(func() {
+			ui.Image(c, bmp).Size(w, h).Fit(ui.Contain)
+			if m.Picture.Video {
+				ui.Text(c, tl("视频")).FontSize(11).TextColor(white).Background(ui.RGBA(0, 0, 0, .6)).Padding(2, 5).Radius(4).Absolute().Bottom(5).Right(5)
+			}
+		})
+		if b.Clicked() {
+			// Keep full-size pixels only in the viewer, outside the chat's thumbnail cache.
+			viewer := newImages(im.fetch, a.post)
+			viewer.m["@motion:thumb"] = &picture{bmp: bmp}
+			a.openPicViewer(viewer, []dy.CommentPic{{Thumb: "thumb", Origin: "full"}}, 0)
+			a.picViewer.label, a.picViewer.saveTitle, a.picViewer.saveBase = label, "保存图片", "douyin"
+			a.picViewer.fullEdge = photoEdge
+		}
 	case s.ID == "":
 		ui.Column(c).MaxWidth(250).Padding(8, 12).Radius(12).Background(bg).Gap(3).Children(func() {
 			a.chatText(c, m.Text, 13.5, ink).Selectable()

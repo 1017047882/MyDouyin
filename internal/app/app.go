@@ -870,11 +870,34 @@ type dms struct {
 	tab       dy.StickerTab
 	stickers  [4]dmStickerPage
 	pending   map[string][]dmItem
+	pictures  map[string]*images // memory-only, one loader per photo in the open chat
+	picSlots  chan struct{}
+	picDecode chan struct{}
 	preparing bool
 	progress  int
 	sending   bool
 	sendChat  string
 	sendError string
+}
+
+// Share the download and decode limits across the chat without putting private
+// media in the public cover cache. A viewer retains only its own picture.
+func (a *app) dmPictureImages(d *dms, pic *dy.DMPicture) *images {
+	if im := d.pictures[pic.ID]; im != nil {
+		return im
+	}
+	client := a.c
+	im := newImages(func(size string) ([]byte, error) {
+		return pic.Load(client.Image, size == "full")
+	}, a.post)
+	if d.pictures == nil {
+		d.pictures = make(map[string]*images)
+		d.picSlots, d.picDecode = im.slots, im.decoding
+	} else {
+		im.slots, im.decoding = d.picSlots, d.picDecode
+	}
+	d.pictures[pic.ID] = im
+	return im
 }
 
 func (a *app) saveDMDraft(d *dms) {
@@ -895,6 +918,7 @@ func (a *app) saveDMDraft(d *dms) {
 func (a *app) closeChat(d *dms) {
 	a.readDMs("")
 	a.saveDMDraft(d)
+	clear(d.pictures)
 	d.open, d.draft, d.sendError = -1, "", ""
 	d.emojiOpen, d.caret, d.tab = false, 0, 0
 }
@@ -1012,6 +1036,13 @@ func (a *app) sendDirectMessage(d *dms) {
 				return
 			}
 			msg.Mine = true
+			if len(queue) > 0 && msg.Picture == nil {
+				msg.Picture = queue[0].file.LocalPicture()
+				if msg.Picture != nil && viewingSentChat && queue[0].thumb != nil {
+					im := a.dmPictureImages(d, msg.Picture)
+					im.m["thumb"] = &picture{bmp: queue[0].thumb}
+				}
+			}
 			if msg.Text == "" && len(queue) == 0 {
 				msg.Text = text
 			}
