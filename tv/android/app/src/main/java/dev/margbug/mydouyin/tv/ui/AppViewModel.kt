@@ -21,6 +21,7 @@ import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.ChannelKind
 import dev.margbug.mydouyin.tv.core.ChannelTab
+import dev.margbug.mydouyin.tv.core.Comment
 import dev.margbug.mydouyin.tv.core.CommentPage
 import dev.margbug.mydouyin.tv.core.CompanionPeer
 import dev.margbug.mydouyin.tv.core.CompanionStatus
@@ -70,6 +71,11 @@ import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.saveVideo
+import dev.margbug.mydouyin.tv.player.sessionShareUrl
+import dev.margbug.mydouyin.tv.player.shareIntent
+import dev.margbug.mydouyin.tv.player.videoDownloadRefusal
+import dev.margbug.mydouyin.tv.player.videoFileName
 import dev.margbug.mydouyin.tv.remote.Effect
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
@@ -131,6 +137,8 @@ data class FeedState(
     val load: Load<FeedPage> = Load.Loading,
     val filter: Map<String, String> = emptyMap(),
     val loadingMore: Boolean = false,
+    /** A first page is being re-fetched behind the one on screen. */
+    val refreshing: Boolean = false,
 )
 
 data class CommentsState(
@@ -139,6 +147,26 @@ data class CommentsState(
     val loadingMore: Boolean = false,
     val loadMoreError: String? = null,
 )
+
+/** The one video download running (#742): the session it came from, and how far, 0..1 or -1 while the size is unknown. */
+data class VideoDownload(val sessionId: String, val title: String, val progress: Float = -1f)
+
+/** Second-level replies under one loaded comment; [page] is what the core paged in, null until first fetched. */
+data class ReplyThread(
+    val expanded: Boolean = false,
+    val page: CommentPage? = null,
+    val loading: Boolean = false,
+    val error: String? = null,
+)
+
+/** Reply threads of one comment list, keyed by [replyThreadKey]; a new [sessionKey] starts empty. */
+data class ReplyThreads(val sessionKey: String = "", val threads: Map<String, ReplyThread> = emptyMap())
+
+/** Matches the comment list's item key, so a thread stays with its row as later pages append. */
+internal fun replyThreadKey(index: Int, comment: Comment) = "${comment.id}:$index"
+
+/** Inline previews are the whole thread only when the core sent every reply along with the comment. */
+internal fun needsReplyFetch(comment: Comment) = comment.id.isNotBlank() && comment.replyCount > comment.replies.size
 
 /** Collection history uses the series ID, but comments and actions target the playing video. */
 internal fun commentTargetId(session: PlaySession): String {
@@ -854,6 +882,7 @@ class AppViewModel internal constructor(
         ::onPlaybackEnded,
         ::onLivePlayerError,
         ::onLivePlayerStall,
+        onSkip = ::skipFromNotification,
     )
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
@@ -872,6 +901,11 @@ class AppViewModel internal constructor(
     var comments by mutableStateOf<CommentsState?>(null)
         private set
     private var commentsJob: Job? = null
+    var replyThreads by mutableStateOf(ReplyThreads())
+        private set
+    var videoDownload by mutableStateOf<VideoDownload?>(null)
+        private set
+    private var videoDownloadJob: Job? = null
     var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
         private set
     var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
@@ -1407,7 +1441,42 @@ class AppViewModel internal constructor(
 
     fun reloadFeed() {
         val ch = channelId ?: return
-        loadFeed(mode, ch, feeds[feedKey(mode, ch)]?.filter ?: emptyMap())
+        val st = feeds[feedKey(mode, ch)]
+        if (st?.load is Load.Ready) refreshFeed(mode, ch) else loadFeed(mode, ch, st?.filter ?: emptyMap())
+    }
+
+    /** Re-fetches the first page while the current one stays up, so a refresh never blanks the list. */
+    private fun refreshFeed(m: Mode, channel: String) {
+        val c = client ?: return
+        val key = feedKey(m, channel)
+        val st = feeds[key] ?: return
+        if (st.refreshing) return
+        // Dropping loadingMore makes an append still in flight stand down instead of landing on the new page.
+        feeds[key] = st.copy(refreshing = true, loadingMore = false)
+        viewModelScope.launch {
+            val r = runCatching { c.feed(m, channel, "", st.filter) }
+            val now = feeds[key]?.takeIf { it.refreshing } ?: return@launch
+            feeds[key] = r.fold(
+                { FeedState(Load.Ready(it), now.filter) },
+                {
+                    showError(it)
+                    now.copy(refreshing = false)
+                },
+            )
+        }
+    }
+
+    /** Whether the current top tab is re-fetching behind the page on screen. */
+    val browseRefreshing: Boolean
+        get() = currentChannel()?.let { feeds[feedKey(mode, it.id)] }?.refreshing == true
+
+    /** Steps to the neighbouring top tab, [step] -1 for the previous and +1 for the next; false at either end. */
+    fun stepChannel(step: Int): Boolean {
+        val tabs = channels.valueOrNull.orEmpty()
+        val at = tabs.indexOfFirst { it.id == channelId }
+        val next = tabs.getOrNull(at + step)?.takeIf { at >= 0 } ?: return false
+        selectChannel(next)
+        return true
     }
 
     fun setFilter(key: String, value: String) {
@@ -1440,7 +1509,7 @@ class AppViewModel internal constructor(
         val key = feedKey(m, channel)
         val st = feeds[key] ?: return
         val pageNow = st.load.valueOrNull ?: return
-        if (!pageNow.hasMore || st.loadingMore) return
+        if (!pageNow.hasMore || st.loadingMore || st.refreshing) return
         val pending = st.copy(loadingMore = true)
         feeds[key] = pending
         viewModelScope.launch {
@@ -1817,10 +1886,11 @@ class AppViewModel internal constructor(
     fun selectRoute(routeId: String) { detail = detail?.copy(routeId = routeId, group = 0) }
     fun selectEpisodeGroup(group: Int) { detail = detail?.copy(group = group) }
 
-    fun playFromDetail(episodeIndex: Int, resume: Boolean) {
+    /** [routeId] picks a list shown outside the 线路 chips, as Bili's 合集 section (#699). */
+    fun playFromDetail(episodeIndex: Int, resume: Boolean, routeId: String = detail?.routeId.orEmpty()) {
         val d = detail ?: return
         val det = d.load.valueOrNull ?: return
-        val route = det.routes.firstOrNull { it.id == d.routeId } ?: det.routes.firstOrNull()
+        val route = det.routes.firstOrNull { it.id == routeId } ?: det.routes.firstOrNull()
         val ep = route?.episodes?.firstOrNull { it.index == episodeIndex }
         val card = det.card ?: d.card
         if (card.source == Mode.FANQIE) return openReader(card, if (resume) "" else ep?.id.orEmpty())
@@ -1971,6 +2041,18 @@ class AppViewModel internal constructor(
             else -> r.copy(routeId = id)
         }
         resolve(request, resumeSec)
+    }
+
+    /**
+     * Plays [ep] from the route that is not playing, as the 合集 or 分P list beside the other (#699). Leaving
+     * 合集 for 分P stays on the video now playing, whose BVID the 合集 list holds.
+     */
+    fun playRouteEpisode(routeId: String, ep: Episode) {
+        val r = playback.request ?: return
+        val s = playback.session ?: return
+        val current = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex }
+        val id = if (r.routeId == "season" && current != null) current.id else r.id
+        resolve(r.copy(id = id, routeId = routeId, episodeIndex = ep.index, episodeId = ep.id), startAtSec = 0)
     }
 
     fun playEpisode(index: Int) {
@@ -2229,6 +2311,7 @@ class AppViewModel internal constructor(
         commentsJob?.cancel()
         commentsJob = null
         comments = null
+        replyThreads = ReplyThreads()
     }
 
     fun loadComments(force: Boolean = false) {
@@ -2243,6 +2326,7 @@ class AppViewModel internal constructor(
         commentsJob?.cancel()
         val pending = CommentsState(sessionKey = key, load = Load.Loading)
         comments = pending
+        replyThreads = ReplyThreads(sessionKey = key)
         commentsJob = viewModelScope.launch {
             val result = runCatching { c.comments(s.source, targetId, "") }
             ensureActive()
@@ -2274,6 +2358,86 @@ class AppViewModel internal constructor(
                     pending.copy(loadingMore = false, loadMoreError = errorOf(err).message)
                 },
             )
+        }
+    }
+
+    fun shareCurrentVideo() {
+        val s = playback.session ?: return
+        val url = sessionShareUrl(s) ?: return showToast("这个视频没有可分享的网页链接", ToastLevel.WARN)
+        runCatching { getApplication<Application>().startActivity(shareIntent(s.title, url)) }
+            .onFailure { showToast("没有可以分享的应用", ToastLevel.ERROR) }
+    }
+
+    /**
+     * Starts saving the playing video, or cancels the download already running. It plays the same request in a
+     * core session of its own, so swiping on or closing the player does not cut it off.
+     */
+    fun toggleVideoDownload() {
+        videoDownloadJob?.let {
+            it.cancel()
+            return
+        }
+        val s = playback.session ?: return
+        val r = playback.request ?: return
+        val c = client ?: return
+        videoDownloadRefusal(s)?.let { return showToast(it, ToastLevel.WARN) }
+        val title = s.title.ifBlank { s.author }
+        videoDownload = VideoDownload(s.sessionId, title)
+        showToast("开始下载：${title.ifBlank { "视频" }}")
+        videoDownloadJob = viewModelScope.launch {
+            var own: PlaySession? = null
+            try {
+                val fresh = c.play(r).also { own = it }
+                val name = videoFileName(title, "MyDouyin_${System.currentTimeMillis()}")
+                val path = withContext(Dispatchers.IO) {
+                    saveVideo(getApplication(), c, fresh, name) { p ->
+                        withContext(Dispatchers.Main) { videoDownload = videoDownload?.copy(progress = p) }
+                    }
+                }
+                showToast("已保存视频：$path")
+            } catch (e: CancellationException) {
+                showToast("已取消下载")
+                throw e
+            } catch (e: Exception) {
+                showToast("下载视频失败：${errorOf(e).message}", ToastLevel.ERROR)
+            } finally {
+                own?.let { closeCorePlayAsync(it.sessionId) }
+                videoDownload = null
+                videoDownloadJob = null
+            }
+        }
+    }
+
+    fun toggleCommentReplies(index: Int, comment: Comment) {
+        val s = playback.session ?: return
+        val key = replyThreadKey(index, comment)
+        val sessionKey = commentSessionKey(s)
+        val cur = replyThreads.takeIf { it.sessionKey == sessionKey } ?: ReplyThreads(sessionKey)
+        val thread = cur.threads[key] ?: ReplyThread()
+        replyThreads = cur.copy(threads = cur.threads + (key to thread.copy(expanded = !thread.expanded)))
+        if (!thread.expanded && thread.page == null && needsReplyFetch(comment)) loadCommentReplies(index, comment)
+    }
+
+    /** Fetches the first page of a thread, or the next one once a page is in; a no-op while one is in flight. */
+    fun loadCommentReplies(index: Int, comment: Comment) {
+        val s = playback.session ?: return
+        val c = client ?: return
+        val key = replyThreadKey(index, comment)
+        val sessionKey = commentSessionKey(s)
+        val cur = replyThreads.takeIf { it.sessionKey == sessionKey } ?: return
+        val thread = cur.threads[key] ?: return
+        val base = thread.page
+        if (thread.loading || (base != null && (!base.hasMore || base.nextCursor.isEmpty()))) return
+        replyThreads = cur.copy(threads = cur.threads + (key to thread.copy(loading = true, error = null)))
+        viewModelScope.launch {
+            val result = runCatching { c.commentReplies(s.source, commentTargetId(s), comment.id, base?.nextCursor.orEmpty()) }
+            val now = replyThreads.takeIf { it.sessionKey == sessionKey } ?: return@launch
+            val t = now.threads[key] ?: return@launch
+            val next = result.fold(
+                { page -> t.copy(page = base?.let { mergeCommentPage(it, page) } ?: page, loading = false) },
+                { err -> t.copy(loading = false, error = errorOf(err).message) },
+            )
+            replyThreads = now.copy(threads = now.threads + (key to next))
         }
     }
 
@@ -3693,6 +3857,13 @@ class AppViewModel internal constructor(
         }
     }
     fun onStop() = playback.suspend()
+
+    /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
+    private fun skipFromNotification(step: Int) {
+        val key = if (step > 0) RemoteKey.NEXT else RemoteKey.PREVIOUS
+        onKey(KeyInput(key, KeyPhase.DOWN))
+        onKey(KeyInput(key, KeyPhase.UP))
+    }
 
     fun trimMemory(level: Int) {
         CoreRuntime.trimMemory(level)

@@ -311,7 +311,13 @@ enum class StreamType { HLS, DASH, PROGRESSIVE }
 data class QualityOption(val id: String, val label: String = id, val active: Boolean = false)
 
 @Serializable
-data class RouteOption(val id: String, val name: String = id, val active: Boolean = false)
+data class RouteOption(
+    val id: String,
+    val name: String = id,
+    val active: Boolean = false,
+    /** An inactive route's list when the core sends it along, as Bili's 合集 beside 选集 (#699). */
+    val episodes: List<Episode> = emptyList(),
+)
 
 @Serializable
 enum class SubtitleFormat { @SerialName("vtt") VTT, @SerialName("srt") SRT }
@@ -455,10 +461,19 @@ data class Comment(
     val replyCount: Long = 0,
     val replies: List<CommentReply> = emptyList(),
     val images: List<String> = emptyList(),
+    val replyTo: String = "",
 )
 
 @Serializable
-data class CommentReply(val author: String = "", val text: String = "", val images: List<String> = emptyList())
+data class CommentReply(
+    val author: String = "",
+    val text: String = "",
+    val images: List<String> = emptyList(),
+    val id: String = "",
+    val avatar: String = "",
+    val replyTo: String = "",
+    val timeText: String = "",
+)
 
 @Serializable
 data class CommentPage(val items: List<Comment> = emptyList(), val nextCursor: String = "", val hasMore: Boolean = false)
@@ -670,6 +685,13 @@ enum class VideoScaleMode(val id: String, val label: String) {
     }
 }
 
+/** Which tap pauses phone playback (internal/core TapToPause); the other tap shows or hides the controls. */
+@Serializable
+enum class TapToPause(val label: String) {
+    @SerialName("double") DOUBLE("双击暂停"),
+    @SerialName("single") SINGLE("单击暂停"),
+}
+
 /**
  * TV settings (internal/core Settings). `PUT /api/v1/settings` replaces the whole object, so every
  * field the core has must round-trip here, including ones the TV never edits ([theme], [danmakuBlock]).
@@ -711,6 +733,9 @@ data class TvSettings(
     val newModesDisabled: Boolean = false,
     /** Platforms this installation has already seen, paired with [newModesDisabled]. */
     val knownModes: List<Mode> = emptyList(),
+    val tapToPause: TapToPause = TapToPause.DOUBLE,
+    /** A phone video keeps playing its sound after the app leaves the screen, with a media notification. */
+    val backgroundPlayback: Boolean = false,
 )
 
 @Serializable

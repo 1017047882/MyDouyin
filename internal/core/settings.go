@@ -28,6 +28,14 @@ func validShortVideoScale(v string) bool {
 	}
 }
 
+// Which tap pauses touch playback (Settings.TapToPause); the other tap toggles the controls.
+const (
+	TapToPauseDouble = "double"
+	TapToPauseSingle = "single"
+)
+
+func validTapToPause(v string) bool { return v == TapToPauseDouble || v == TapToPauseSingle }
+
 // Keep in sync with PlaybackController.SPEEDS on Android.
 var playbackSpeeds = []float64{0.5, 0.75, 1, 1.25, 1.5, 2}
 
@@ -74,6 +82,11 @@ type Settings struct {
 	NewModesDisabled bool `json:"newModesDisabled,omitempty"`
 	// KnownModes tracks which modes this installation has already seen.
 	KnownModes []Mode `json:"knownModes,omitempty"`
+	// TapToPause is the phone player's pause tap: double | single.
+	TapToPause string `json:"tapToPause"`
+	// BackgroundPlayback keeps a phone video's sound playing after the app
+	// leaves the screen, with a media notification.
+	BackgroundPlayback bool `json:"backgroundPlayback"`
 }
 
 var defaultSettings = Settings{
@@ -81,6 +94,7 @@ var defaultSettings = Settings{
 	DanmakuOpacity: 0.85, DanmakuArea: 0.35, Subtitles: true, SubtitleBilingual: true,
 	SubtitleSize: 1, ShortVideoScale: VideoScaleFitCenter, SkipIntroOutro: true, LoudnessNorm: true,
 	DefaultSpeed: 1, DefaultMode: ModeTVBox, TikTokRegion: "US",
+	TapToPause: TapToPauseDouble,
 }
 
 // settingsStore keeps Settings in a file, written whole on each change.
@@ -104,6 +118,9 @@ func openSettings(path string) *settingsStore {
 	}
 	if !validShortVideoScale(st.s.ShortVideoScale) {
 		st.s.ShortVideoScale = defaultSettings.ShortVideoScale
+	}
+	if !validTapToPause(st.s.TapToPause) {
+		st.s.TapToPause = defaultSettings.TapToPause
 	}
 	if !slices.Contains(playbackSpeeds, st.s.DefaultSpeed) {
 		st.s.DefaultSpeed = defaultSettings.DefaultSpeed
@@ -235,6 +252,11 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 		next.ShortVideoScale = defaultSettings.ShortVideoScale
 	} else if !validShortVideoScale(next.ShortVideoScale) {
 		return old, old, errBadRequest("未知画面缩放模式：" + next.ShortVideoScale)
+	}
+	if next.TapToPause == "" {
+		next.TapToPause = defaultSettings.TapToPause
+	} else if !validTapToPause(next.TapToPause) {
+		return old, old, errBadRequest("未知暂停手势：" + next.TapToPause)
 	}
 	if len(next.HiddenModes) > 0 {
 		dedup := make([]Mode, 0, len(next.HiddenModes))

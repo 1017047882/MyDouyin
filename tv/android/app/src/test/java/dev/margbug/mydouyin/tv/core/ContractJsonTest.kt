@@ -99,6 +99,7 @@ class ContractJsonTest {
         assertTrue(session.authorAvatar.contains("source=bili"))
         assertEquals(StreamType.HLS, session.streamKind)
         assertEquals(DanmakuMode.VOD, session.danmaku.mode)
+        assertEquals(listOf("BV1"), session.routes.single { it.id == "season" }.episodes.map { it.id })
         assertEquals(Chapter("正文", 15, 90, "https://example.com/chapter.jpg"), session.chapters.single())
         assertTrue(session.subtitles.single().bilingual)
         assertEquals(SubtitleFormat.VTT, session.subtitles.single().format)
@@ -119,6 +120,9 @@ class ContractJsonTest {
         assertEquals("c1", comments.items.single().id)
         assertEquals("https://example.com/comment.jpg", comments.items.single().images.single())
         assertEquals("https://example.com/reply.jpg", comments.items.single().replies.single().images.single())
+        assertEquals("作者", comments.items.single().replyTo)
+        val reply = comments.items.single().replies.single()
+        assertEquals(listOf("r1", "https://example.com/avatar.jpg", "观众"), listOf(reply.id, reply.avatar, reply.replyTo))
         assertTrue(comments.hasMore)
 
         val search = fixture("searchResponse", SearchResponse.serializer())
@@ -314,6 +318,8 @@ class ContractJsonTest {
         assertEquals(listOf(Mode.TIKTOK), s.hiddenModes)
         assertTrue(s.newModesDisabled)
         assertEquals(Mode.entries, s.knownModes)
+        assertEquals(TapToPause.SINGLE, s.tapToPause)
+        assertTrue(s.backgroundPlayback)
         val back = CoreJson.parseToJsonElement(CoreJson.encodeToString(TvSettings.serializer(), s)) as JsonObject
         assertEquals(core.keys, back.keys)
         core.forEach { (k, v) ->
@@ -339,6 +345,8 @@ class ContractJsonTest {
         assertTrue(legacy.hiddenModes.isEmpty())
         assertFalse(legacy.newModesDisabled)
         assertTrue(legacy.knownModes.isEmpty())
+        assertEquals(TapToPause.DOUBLE, legacy.tapToPause)
+        assertFalse(legacy.backgroundPlayback)
 
         // Unknown or blank shortVideoScale values coerce safely to FIT_CENTER.
         val unknownScale = CoreJson.decodeFromString(TvSettings.serializer(), """{"shortVideoScale":"future_mode"}""")
