@@ -3709,48 +3709,6 @@ const (
 	leftEdgeModeDock
 )
 
-// showsBrandSwitcher tells whether the current view renders the top-left
-// brandSwitcher pill rather than a back header or fullscreen video.
-func (a *app) showsBrandSwitcher() bool {
-	if a.split.on && !a.split.detached && a.split.zoomed {
-		return false
-	}
-	if a.theater && a.showsPlayer() {
-		return false
-	}
-	switch a.mode {
-	case modeHongguo:
-		return a.hg == nil || a.hg.top() == nil
-	case modeBili:
-		return a.bili == nil || a.bili.top() == nil
-	case modeYouTube:
-		return a.yt == nil || a.yt.top() == nil
-	case modeRenren:
-		return a.rr == nil || a.rr.top() == nil
-	case modeTVBox:
-		return a.tv == nil || a.tv.top() == nil
-	case modeFanqie:
-		return a.fq == nil || a.fq.top() == nil
-	case modeLive:
-		return !(a.fullScreen() && a.livePlaying())
-	case modeXimalaya:
-		return a.xm == nil || a.xm.top() == nil
-	default:
-		if a.mode.isPlugin() {
-			p := a.activePlugin()
-			return p == nil || p.top() == nil
-		}
-	}
-	if len(a.pages) == 0 {
-		return false
-	}
-	p := a.cur()
-	if a.isHome(p) {
-		return true
-	}
-	return a.pages[0] == p && !(p.grid && p.playing) && !(a.isMine(p) && a.mineFrom != nil)
-}
-
 // Short-video theater keeps its own slide-out dock even with auto-hide off.
 func (a *app) pageDockAtEdge() bool {
 	if a.theater && a.showsPlayer() {
@@ -3776,10 +3734,7 @@ func (a *app) leftEdge(modalOpen bool) leftEdgeOwner {
 	if a.dockOff {
 		return leftEdgeNone
 	}
-	if a.showsPlayer() || !a.showsBrandSwitcher() {
-		return leftEdgeModeDock
-	}
-	return leftEdgeNone
+	return leftEdgeModeDock
 }
 
 // canFit tells whether 贴合视频 shows: in 网页全屏, where the window is the
