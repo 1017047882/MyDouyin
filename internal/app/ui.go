@@ -1933,7 +1933,8 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 		a.blurClick.onPointerDown(a.clockNow(), ev.Clicks, a.blurResume != nil)
 		s := a.shownVideo()
 		a.picturePress = picturePress{page: p, slot: s, nav: a.lastNav, x: ev.X, y: ev.Y, mouse: ev.Pointer == ui.PointerMouse}
-		if a.effectiveVideoZoom() > 1.005 {
+		a.dyZoom().dragging = false
+		if s != nil && !s.v.IsAlbum() && !a.listen && a.effectiveVideoZoom() > 1.005 {
 			st := a.dyZoom()
 			st.dragX, st.dragY, st.dragging = ev.X, ev.Y, true
 		}
@@ -1953,8 +1954,7 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 	case ui.InputPointerMove:
 		press.moved = press.moved || max(dx, dy) >= clickSlop
 		if st := a.dyZoom(); st.dragging && press.moved {
-			st.panX += ev.X - st.dragX
-			st.panY += ev.Y - st.dragY
+			st.pan(ev.X-st.dragX, ev.Y-st.dragY)
 			st.dragX, st.dragY = ev.X, ev.Y
 		}
 		return true
@@ -1966,6 +1966,9 @@ func (a *app) pictureInput(p *page, ev ui.InputEvent) bool {
 		if st := a.dyZoom(); st.dragging {
 			st.dragging = false
 			zoomedDrag = started.moved || max(dx, dy) >= clickSlop
+			if zoomedDrag && !ev.Canceled && started.slot == a.shownVideo() {
+				st.pan(ev.X-st.dragX, ev.Y-st.dragY)
+			}
 		}
 		if !ev.Canceled && started.page == p && a.cur() == p && started.slot == a.shownVideo() && started.nav == a.lastNav {
 			s := started.slot
