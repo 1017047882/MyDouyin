@@ -176,7 +176,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
         offlineSession = nil
         playlist = []
         isPlaying = false
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        NowPlayingOwner.release(self)
         store.updateActiveAudio(nil)
     }
 
@@ -249,6 +249,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
         player.replaceCurrentItem(with: item)
         player.volume = PlaybackMath.playerVolume(gain: session.volumeGain, loudnessNorm: store.settings.loudnessNorm, isLive: false)
         lastReport = Date()
+        NowPlayingOwner.claim(self)
         if isPlaying {
             NotificationCenter.default.post(name: .myDouyinPlaybackWillStart, object: self)
             player.playImmediately(atRate: speed)
@@ -265,6 +266,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
             return
         }
         NotificationCenter.default.post(name: .myDouyinPlaybackWillStart, object: self)
+        NowPlayingOwner.claim(self)
         player.playImmediately(atRate: speed)
         publish()
         updateNowPlaying()
@@ -388,7 +390,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
     // MARK: - Lock screen
 
     private func updateNowPlaying() {
-        guard let track = store.activeAudio else { return }
+        guard NowPlayingOwner.owns(self), let track = store.activeAudio else { return }
         var info: [String: Any] = [
             MPMediaItemPropertyTitle: track.trackTitle,
             MPMediaItemPropertyAlbumTitle: track.albumTitle,
@@ -430,7 +432,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
             command.isEnabled = true
             command.addTarget { [weak self] event in
                 MainActor.assumeIsolated {
-                    guard let self, self.card != nil else { return .noActionableNowPlayingItem }
+                    guard let self, self.card != nil, NowPlayingOwner.owns(self) else { return .noActionableNowPlayingItem }
                     return action(self, event) ? .success : .commandFailed
                 }
             }

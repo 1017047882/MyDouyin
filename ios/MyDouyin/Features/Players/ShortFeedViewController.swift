@@ -114,6 +114,11 @@ final class ShortFeedViewController: UIViewController {
     /// A binge feed waits for the core's detail before playing, so it never plays a catalogue episode id.
     private var isAwaitingBingeDetail = false
     private var requestedMoreAtCount = -1
+    /// 听抖音: the cover instead of the picture, the sound on through the lock screen, the next video
+    /// after each. For the feed's life, as on the desktop.
+    private var isListening = false
+    private var listenSession: FeedListenSession?
+    private var nowPlayingKey = ""
 
     // MARK: - Init
 
@@ -246,12 +251,14 @@ final class ShortFeedViewController: UIViewController {
         } else {
             startPlaybackIfVisible()
         }
+        syncListenSession()
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         isVisible = false
         engine.pause()
+        syncListenSession()
     }
 
     override func viewDidDisappear(_ animated: Bool) {
@@ -259,6 +266,8 @@ final class ShortFeedViewController: UIViewController {
         // Leaving for good (dismissed, or an embedded feed removed from its page): release the core session.
         if isBeingDismissed || isMovingFromParent || parent == nil && presentingViewController == nil {
             closePlayback()
+            isListening = false
+            engine.continuesInBackground = false
         }
     }
 
@@ -609,7 +618,12 @@ final class ShortFeedViewController: UIViewController {
         guard let index = playingIndex else { return }
         if let session = state.session {
             let card = pages.indices.contains(index) ? pages[index].card : session.card
-            if actionsById[card.id] == nil { actionsById[card.id] = session.actions }
+            if actionsById[card.id] == nil {
+                actionsById[card.id] = session.actions
+                if index == currentIndex, pages.indices.contains(index), case .shortVideo = pages[index] {
+                    activeCell?.updateCounts(from: session.actions)
+                }
+            }
             loadSubtitlesIfNeeded(session)
         }
         if state.currentSec > 0 { elapsedByIndex[index] = Int(state.currentSec) }
@@ -625,6 +639,73 @@ final class ShortFeedViewController: UIViewController {
         cell.setPaused(!state.isPlaying && state.errorMessage == nil && !state.isLoading)
         let cue = store.settings.subtitlesEnabled ? subtitleTrack?.cue(at: state.currentSec) : nil
         cell.showSubtitle(primary: cue?.primaryText, secondary: store.settings.subtitlesBilingual ? cue?.secondaryText : nil)
+        updateNowPlaying(state, duration: duration)
+    }
+
+    // MARK: - 听抖音
+
+    private static func listenTitle(for card: MediaCard) -> String? {
+        guard !card.isLive else { return nil }
+        switch card.source {
+        case .douyin: return "听抖音"
+        case .tiktok: return "听音频"
+        default: return nil
+        }
+    }
+
+    private func toggleListening(title: String) {
+        isListening.toggle()
+        engine.continuesInBackground = isListening
+        for case let cell as ShortFeedCell in collectionView.visibleCells {
+            guard let index = collectionView.indexPath(for: cell)?.item, pages.indices.contains(index),
+                  case .shortVideo(let card) = pages[index], let cardTitle = Self.listenTitle(for: card) else { continue }
+            cell.setListening(isListening, title: cardTitle)
+        }
+        syncListenSession()
+        ToastPresenter.show(isListening ? "\(title)：锁屏或切到后台也会继续播放，播完接着下一条" : "已关闭\(title)", in: self)
+    }
+
+    /// The lock screen speaks for the feed while it listens and is on screen.
+    private func syncListenSession() {
+        let wanted = isListening && isVisible
+        if wanted, listenSession == nil {
+            listenSession = FeedListenSession(commands: .init(
+                play: { [weak self] in self?.setPausedFromRemote(false) },
+                pause: { [weak self] in self?.setPausedFromRemote(true) },
+                next: { [weak self] in self?.stepFromRemote(1) ?? false },
+                previous: { [weak self] in self?.stepFromRemote(-1) ?? false }
+            ))
+            nowPlayingKey = ""
+            listenSession?.claim()
+            if isViewLoaded { playbackStateChanged(engine.state) }
+        } else if !wanted, let listenSession {
+            listenSession.end()
+            self.listenSession = nil
+        }
+    }
+
+    private func updateNowPlaying(_ state: PlaybackState, duration: Int) {
+        guard let listenSession, let session = state.session, pages.indices.contains(currentIndex) else { return }
+        let key = "\(session.sessionId)|\(state.isPlaying)|\(duration)"
+        guard key != nowPlayingKey else { return }
+        if state.isPlaying, !nowPlayingKey.hasPrefix(session.sessionId + "|") {
+            listenSession.claim()
+        }
+        nowPlayingKey = key
+        listenSession.update(card: pages[currentIndex].card, durationSec: Double(duration), elapsedSec: state.currentSec, isPlaying: state.isPlaying)
+    }
+
+    private func setPausedFromRemote(_ paused: Bool) {
+        pausedByIndex[currentIndex] = paused
+        paused ? engine.pause() : engine.play()
+        activeCell?.setPaused(paused)
+    }
+
+    private func stepFromRemote(_ delta: Int) -> Bool {
+        let target = currentIndex + delta
+        guard pages.indices.contains(target) else { return false }
+        scrollToPage(target, animated: false)
+        return true
     }
 
     private func loadSubtitlesIfNeeded(_ session: PlaySessionData) {
@@ -642,6 +723,10 @@ final class ShortFeedViewController: UIViewController {
     private func playbackEnded() {
         if case .dramaBinge = kind, store.settings.autoplayNext, currentIndex + 1 < pages.count {
             scrollToPage(currentIndex + 1, animated: true)
+            return
+        }
+        if isListening, pages.indices.contains(currentIndex), case .shortVideo = pages[currentIndex], currentIndex + 1 < pages.count {
+            scrollToPage(currentIndex + 1, animated: UIApplication.shared.applicationState == .active)
             return
         }
         // Short videos and the drama recommend feed loop like the apps they come from.
@@ -942,6 +1027,8 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             let liked = actions?.liked ?? likedStateById[card.id] ?? false
             let likeDelta = actions == nil ? likeDeltaById[card.id] ?? 0 : 0
             let likeText = actions.map { MediaFormat.compactCount($0.likeCount) } ?? card.likeCountText
+            let commentText = actions.map(ShortFeedCell.commentText) ?? card.commentCountText
+            let listenTitle = Self.listenTitle(for: card)
             let collected = actions?.canCollect == true ? actions!.collected : store.isCollected(card)
             let followed = actions?.canFollow == true ? actions!.followed : followedAuthors.contains(card.authorId)
             let showBilingual = card.source == .tiktok && store.settings.subtitlesEnabled
@@ -951,6 +1038,9 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                 liked: liked,
                 likeDelta: likeDelta,
                 likeText: likeText,
+                commentText: commentText,
+                listenTitle: listenTitle,
+                isListening: isListening,
                 collected: collected,
                 followed: followed,
                 isPaused: paused,
@@ -1103,6 +1193,10 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         cell.onShare = { [weak self] anchorView in
             self?.presentShareActions(page, from: anchorView)
         }
+        cell.onToggleListen = { [weak self] in
+            guard let title = Self.listenTitle(for: card) else { return }
+            self?.toggleListening(title: title)
+        }
         cell.onSeek = { [weak self] newSeconds in
             guard let self else { return }
             self.elapsedByIndex[index] = newSeconds
@@ -1196,6 +1290,7 @@ private final class ShortFeedCell: UICollectionViewCell {
     var onTapDramaBarPrimary: (() -> Void)?
     var onOpenDetail: (() -> Void)?
     var onShare: ((UIView) -> Void)?
+    var onToggleListen: (() -> Void)?
     var onSeek: ((Int) -> Void)?
     var onRetry: (() -> Void)?
 
@@ -1245,6 +1340,15 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let shareItemStack = UIStackView()
     private let shareButton = ShortRailActionButton(type: .system)
     private let shareCountLabel = UILabel()
+
+    private let listenItemStack = UIStackView()
+    private let listenButton = ShortRailActionButton(type: .system)
+    private let listenLabel = UILabel()
+    /// Over the cover while the feed listens: the picture gives way, the sound goes on.
+    private let listeningBadge = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let listeningBadgeLabel = UILabel()
+    private var isListening = false
+    private var isVideoReady = false
 
     // Bottom-left metadata
     private let metaStack = UIStackView()
@@ -1326,9 +1430,10 @@ private final class ShortFeedCell: UICollectionViewCell {
         playerHost.addSubview(videoView)
     }
 
-    /// The cover stays up until the first video frame is on screen.
+    /// The cover stays up until the first video frame is on screen, and while the feed listens.
     func setVideoReady(_ ready: Bool) {
-        let coverAlpha: CGFloat = ready && !playerHost.subviews.isEmpty ? 0 : 1
+        isVideoReady = ready
+        let coverAlpha: CGFloat = ready && !playerHost.subviews.isEmpty && !isListening ? 0 : 1
         guard stageArtwork.alpha != coverAlpha else { return }
         UIView.animate(withDuration: 0.2) {
             self.stageArtwork.alpha = coverAlpha
@@ -1376,6 +1481,30 @@ private final class ShortFeedCell: UICollectionViewCell {
         playerHost.frame = contentView.bounds
         playerHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         contentView.insertSubview(playerHost, belowSubview: stageArtwork)
+
+        let badgeIcon = UIImageView(image: UIImage(systemName: "headphones", withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)))
+        badgeIcon.tintColor = .white
+        listeningBadgeLabel.font = .systemFont(ofSize: 14, weight: .semibold)
+        listeningBadgeLabel.textColor = .white
+        let badgeStack = UIStackView(arrangedSubviews: [badgeIcon, listeningBadgeLabel])
+        badgeStack.spacing = 6
+        badgeStack.alignment = .center
+        badgeStack.translatesAutoresizingMaskIntoConstraints = false
+        listeningBadge.contentView.addSubview(badgeStack)
+        listeningBadge.layer.cornerRadius = 18
+        listeningBadge.clipsToBounds = true
+        listeningBadge.isHidden = true
+        listeningBadge.isUserInteractionEnabled = false
+        listeningBadge.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(listeningBadge)
+        NSLayoutConstraint.activate([
+            badgeStack.leadingAnchor.constraint(equalTo: listeningBadge.contentView.leadingAnchor, constant: 14),
+            badgeStack.trailingAnchor.constraint(equalTo: listeningBadge.contentView.trailingAnchor, constant: -14),
+            badgeStack.centerYAnchor.constraint(equalTo: listeningBadge.contentView.centerYAnchor),
+            listeningBadge.heightAnchor.constraint(equalToConstant: 36),
+            listeningBadge.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            listeningBadge.centerYAnchor.constraint(equalTo: contentView.centerYAnchor, constant: 64),
+        ])
 
         bufferingSpinner.color = UIColor(white: 1, alpha: 0.85)
         bufferingSpinner.hidesWhenStopped = true
@@ -1702,6 +1831,11 @@ private final class ShortFeedCell: UICollectionViewCell {
         configureBorderlessRailItem(stack: collectItemStack, button: collectButton, image: ShortFeedRailGlyphs.star(), countLabel: collectCountLabel, action: #selector(didTapCollect))
         configureBorderlessRailItem(stack: episodesItemStack, button: episodesButton, image: ShortFeedRailGlyphs.episodes(), countLabel: episodesLabel, action: #selector(didTapEpisodes))
         configureBorderlessRailItem(stack: shareItemStack, button: shareButton, image: ShortFeedRailGlyphs.share(), countLabel: shareCountLabel, action: #selector(didTapShare))
+        configureBorderlessRailItem(
+            stack: listenItemStack, button: listenButton,
+            image: UIImage(systemName: "headphones", withConfiguration: UIImage.SymbolConfiguration(pointSize: 24, weight: .semibold)),
+            countLabel: listenLabel, action: #selector(didTapListen)
+        )
 
         rightRail.addArrangedSubview(avatarContainer)
         rightRail.addArrangedSubview(likeItemStack)
@@ -1709,6 +1843,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         rightRail.addArrangedSubview(collectItemStack)
         rightRail.addArrangedSubview(episodesItemStack)
         rightRail.addArrangedSubview(shareItemStack)
+        rightRail.addArrangedSubview(listenItemStack)
         rightRail.setCustomSpacing(18, after: avatarContainer)
 
         railTrailingConstraint = rightRail.trailingAnchor.constraint(equalTo: overlayContainer.trailingAnchor, constant: -8)
@@ -1854,6 +1989,9 @@ private final class ShortFeedCell: UICollectionViewCell {
         liked: Bool,
         likeDelta: Int,
         likeText: String,
+        commentText: String,
+        listenTitle: String?,
+        isListening: Bool,
         collected: Bool,
         followed: Bool,
         isPaused: Bool,
@@ -1879,9 +2017,11 @@ private final class ShortFeedCell: UICollectionViewCell {
         avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 18, avatarURL: card.authorAvatarURL)
         updateFollowed(followed)
         updateLike(liked: liked, baseText: likeText, delta: likeDelta)
-        commentCountLabel.text = card.commentCountText.isEmpty ? "评论" : card.commentCountText
+        commentCountLabel.text = commentText.isEmpty ? "评论" : commentText
         updateCollected(collected)
         shareCountLabel.text = "分享"
+        listenItemStack.isHidden = listenTitle == nil
+        setListening(isListening && listenTitle != nil, title: listenTitle ?? "")
 
         // Meta visibility
         authorButton.isHidden = false
@@ -1959,6 +2099,8 @@ private final class ShortFeedCell: UICollectionViewCell {
         commentCountLabel.text = card.commentCountText.isEmpty ? "评论" : card.commentCountText
         episodesLabel.text = "选集"
         shareCountLabel.text = "分享"
+        listenItemStack.isHidden = true
+        setListening(false, title: "")
 
         // Meta visibility: avoid repeating platform name or total episode count across badge, subtitle and drama bar.
         let cleanCategory = Self.nonRedundantDramaSubtitle(card.categoryTag, source: card.source, title: card.title)
@@ -2022,6 +2164,8 @@ private final class ShortFeedCell: UICollectionViewCell {
         commentCountLabel.text = card.commentCountText.isEmpty ? "评论" : card.commentCountText
         episodesLabel.text = "选集"
         shareCountLabel.text = "分享"
+        listenItemStack.isHidden = true
+        setListening(false, title: "")
 
         // Meta visibility: top bar carries "第 X / Y 集", keep bottom HUD quiet without redundant platform labels.
         authorButton.isHidden = true
@@ -2134,6 +2278,31 @@ private final class ShortFeedCell: UICollectionViewCell {
         timeLabel.text = "\(MediaFormat.clock(elapsed)) / \(MediaFormat.clock(totalDurationSec))"
     }
 
+    /// 听抖音: the rail button lit, the cover over the picture and a badge saying so.
+    func setListening(_ on: Bool, title: String) {
+        isListening = on
+        listenLabel.text = title
+        var config = listenButton.configuration
+        config?.baseForegroundColor = on ? currentAccent : UIColor(white: 1.0, alpha: 0.94)
+        listenButton.configuration = config
+        listenButton.accessibilityLabel = title
+        listenButton.accessibilityValue = on ? "已开启" : "未开启"
+        listeningBadgeLabel.text = "\(title)中"
+        listeningBadge.isHidden = !on
+        setVideoReady(isVideoReady)
+    }
+
+    static func commentText(_ actions: PlayActionState) -> String {
+        actions.commentCount > 0 ? MediaFormat.compactCount(actions.commentCount) : ""
+    }
+
+    /// The like and comment counts of the core's play session, which arrive after the cell is configured.
+    func updateCounts(from actions: PlayActionState) {
+        updateLike(liked: actions.liked, baseText: MediaFormat.compactCount(actions.likeCount), delta: 0)
+        let comments = Self.commentText(actions)
+        commentCountLabel.text = comments.isEmpty ? "评论" : comments
+    }
+
     func updateLike(liked: Bool, baseText: String, delta: Int) {
         var config = likeButton.configuration
         config?.baseForegroundColor = liked ? UIColor(hex: 0xFE2C55) : UIColor(white: 1.0, alpha: 0.94)
@@ -2241,6 +2410,10 @@ private final class ShortFeedCell: UICollectionViewCell {
     }
 
     // MARK: - Actions
+
+    @objc private func didTapListen() {
+        onToggleListen?()
+    }
 
     @objc private func handleSingleTap() {
         isPaused.toggle()

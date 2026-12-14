@@ -109,6 +109,13 @@ final class PlaybackEngine {
         set { player.isMuted = newValue }
     }
 
+    /// Keeps the sound going when the app leaves the screen or the phone locks (听抖音); otherwise
+    /// iOS pauses a video player in the background.
+    var continuesInBackground: Bool {
+        get { player.audiovisualBackgroundPlaybackPolicy == .continuesIfPossible }
+        set { player.audiovisualBackgroundPlaybackPolicy = newValue ? .continuesIfPossible : .automatic }
+    }
+
     /// Engines sharing a group do not pause each other; by default each engine is its own group.
     weak var group: AnyObject?
 
