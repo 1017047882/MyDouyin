@@ -774,6 +774,9 @@ func (a *app) view(c *ui.Context) {
 				a.topBar(c, p)
 				ui.Column(c.Key("main-body")).Grow(1).PaddingStart(a.pageLeft()).Children(func() {
 					if !p.plays() {
+						if p.query != "" && a.mode == modeDouyin {
+							a.searchHeader(c, p)
+						}
 						switch {
 						case p == a.picks:
 							a.tabsRow(c)
@@ -1060,7 +1063,8 @@ func (a *app) searchList(c *ui.Context) {
 		words = a.sugs
 	}
 	words = words[:min(10, len(words))]
-	hasRecent := a.hub != nil && len(a.hub.Searches(1)) > 0
+	history := a.searchHistory(a.shortVideoSource())
+	hasRecent := len(history.Searches(1)) > 0
 	if len(words) == 0 && !hasRecent {
 		return
 	}
@@ -1068,7 +1072,7 @@ func (a *app) searchList(c *ui.Context) {
 	ui.Column(c.Key("hot")).Absolute().Top(52).Left(left).Width(width).Padding(8, 6).Radius(12).
 		Background(pal.popover).Border(1, pal.popoverBd).Shadow(0, 10, 30, -6, pal.cardShadow).Children(func() {
 		if q == "" {
-			a.hubRecentRows(c, func(w string) {
+			a.hubRecentRows(c, history, func(w string) {
 				a.query = w
 				a.search(w)
 			})
@@ -1423,12 +1427,8 @@ func (a *app) topBar(c *ui.Context, p *page) {
 			if mine {
 				ui.Text(c, tl("我的")).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
 			} else if a.pages[0] != p || p.grid && p.playing {
-				ui.Text(c, tl(p.title)).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
-				if p.query != "" && !(p.grid && p.playing) { // 综合 as Douyin's search opens, or 视频 / 直播 (#358, #467)
-					tab := a.searchTabLabel(p)
-					if trSelect(c.Key("search-tab"), &tab, []string{"综合", "视频", "直播"}).Width(112).Label(tl("搜索分类")).Changed() {
-						a.setSearchTab(p, tab)
-					}
+				if p.query == "" || p.plays() || a.mode != modeDouyin {
+					ui.Text(c, tl(p.title)).FontSize(15).FontWeight(600).TextColor(pal.text).SingleLine().Shrink(1).MinWidth(0).MaxWidth(220)
 				}
 			} else { // a root, which the dock names: the mark, where 引力场 has it
 				a.brandSwitcher(c)
@@ -1554,6 +1554,9 @@ func (a *app) grid(c *ui.Context, p *page) {
 		inner -= 360 + 16
 	}
 	cols := max(2, int((inner+16)/(p.covers.minWidth()+16)))
+	if p.query != "" && a.mode == modeDouyin {
+		cols = a.searchColumns(p, cols)
+	}
 	colW := (inner - 16*float32(cols-1)) / float32(cols)
 	// 精选's first video spans span columns and two rows; the next ones take
 	// the rest of those two rows, side to a row.
@@ -1608,6 +1611,10 @@ func (a *app) grid(c *ui.Context, p *page) {
 			ui.Row(c.Key("grid-foot")).Padding(24, 0, 32, 0).Justify(ui.Center).Children(func() {
 				ui.Text(c, tl(text)).FontSize(12.5).TextColor(pal.faint)
 			})
+			return
+		}
+		if cols == 1 {
+			a.searchCard(c.Key(fmt.Sprint(row)), p, row, viewport)
 			return
 		}
 		if hasBig && row == 0 {
@@ -4227,10 +4234,7 @@ func (a *app) speedMenu(c *ui.Context) {
 	})
 }
 
-// volumeButton shows the volume, muted or not. Hovering the speaker opens the
-// slider; clicking the speaker mutes or unmutes. The speaker and the slider
-// hover as one, so moving up through the gap between them does not close it.
-func (a *app) volumeButton(c *ui.Context) {
+func (a *app) speakerButton(c *ui.Context) ui.Element {
 	// Silent is muted, or a slider dragged to zero: either way the speaker
 	// offers sound, and a click brings it back.
 	silent := a.muted || a.volume == 0
@@ -4246,7 +4250,12 @@ func (a *app) volumeButton(c *ui.Context) {
 			a.setVolume(a.volume, true)
 		}
 	}
+	return b
+}
 
+// The speaker and slider hover as one so the gap between them stays open.
+func (a *app) volumeButton(c *ui.Context) {
+	b := a.speakerButton(c)
 	a.volumeOpen = volumeHovered(b, a.volumeRect, a.volumeHeld)
 	if !a.volumeOpen {
 		a.volumeRect, a.volumeHeld = ui.Rect{}, false

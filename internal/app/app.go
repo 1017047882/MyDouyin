@@ -241,6 +241,7 @@ type page struct {
 	user       *dy.User   // an author's page: their profile atop the videos, once loaded
 	users      []dy.User  // a search's: the accounts found, atop the videos
 	searchLive []dy.Video // a search's: live rooms found alongside accounts/videos
+	searchCols int        // row width of the last search layout, for keeping the first visible result
 	searchTab  string     // per-page search tab override ("live" for 直播, "" follows a.searchVideos)
 
 	// verifyPath is the read the app's page asks to pass Douyin's
@@ -380,7 +381,9 @@ type app struct {
 	dySync, ttSync accountSync    // when each platform's account and follows were last fetched (platform.go)
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
-	pickPrev pickPreview // which of 精选's covers plays, and how (#210)
+	pickPrev     pickPreview // which of 精选's covers plays, and how (#210)
+	searchSingle bool        // Douyin search layout for this session
+	searchInline *slot       // the one result playing inside the list
 
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
@@ -691,10 +694,11 @@ type app struct {
 	settingsSave             settingsWriter
 	backup                   backupState // the settings' 备份 page (#189)
 
-	hub     *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
-	hubUI   hubUIState // its 历史 / 全部来源搜索 panel
-	hubRev  int        // counts what was recorded, so the panel reloads after one
-	hubLast hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
+	isolatedSearch map[hub.Source]bool
+	hub            *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
+	hubUI          hubUIState // its 历史 / 全部来源搜索 panel
+	hubRev         int        // counts what was recorded, so the panel reloads after one
+	hubLast        hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
 	mode                appMode
 	brandMenuOpen       bool
@@ -3880,14 +3884,14 @@ func (a *app) fill() {
 		}
 	}
 	defer a.preloadNextVideo(p)
-	if !p.plays() { // covers, the grid asking for more as it scrolls; only 精选's card previewing plays
+	if !p.plays() { // covers, the grid asking for more as it scrolls
 		if a.isHome(p) {
 			a.ensureOrbitLoaded()
 			a.sync()
 			return
 		}
 		for i, s := range p.list {
-			if a.previews(p, i) {
+			if s == a.searchInline || a.previews(p, i) {
 				a.prepare(s)
 			} else if s != a.held {
 				a.release(s)
@@ -4146,6 +4150,8 @@ func (a *app) empty(p *page) {
 
 // play plays p's video i, from its covers.
 func (a *app) play(p *page, i int) {
+	// The stage takes over the same slot and playback position.
+	a.searchInline = nil
 	p.idx, p.playing, a.paused, a.sheet = i, true, false, nil
 	if a.mode == modeDouyin {
 		a.resetModeSpeedToDefault(modeDouyin)
@@ -4843,6 +4849,10 @@ func (a *app) reloadStalledVideo(s *slot) bool {
 
 // release remembers progress and cancels work that can no longer be shown.
 func (a *app) release(s *slot) {
+	if a.searchInline == s {
+		a.searchInline = nil
+		a.dragging = false
+	}
 	if a.held == s {
 		a.held = nil
 	}
@@ -4911,7 +4921,7 @@ func (a *app) sync() {
 			} else {
 				s.play(a.pickPrev.sound)
 			}
-		case i == p.idx && !a.paused && p.plays():
+		case !a.paused && (s == a.searchInline || i == p.idx && p.plays()):
 			s.play(true)
 			s.clock.run(now)
 		default:
@@ -4931,7 +4941,7 @@ func (a *app) syncAwake() {
 	on, display := false, false
 	switch {
 	case a.isShortVideo():
-		if p := a.cur(); p.plays() && p.idx < len(p.list) {
+		if p := a.cur(); (p.plays() || a.searchInline != nil) && p.idx < len(p.list) {
 			s := p.list[p.idx]
 			on, display = s.vp != nil && s.vp.Playing() || s.albumOpen() && s.clock.running(), !a.listen
 		}
