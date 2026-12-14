@@ -150,6 +150,7 @@ import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.image.downloadCover
+import dev.margbug.mydouyin.tv.image.downloadImages
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.LongPhase
@@ -2481,6 +2482,7 @@ private fun CommentsListContent(
                                     comment, threads[replyThreadKey(i, comment)],
                                     toggleReplies = { vm.toggleCommentReplies(i, comment) },
                                     loadMoreReplies = { vm.loadCommentReplies(i, comment) },
+                                    saveImages = vm::downloadImages,
                                 )
                                 return@itemsIndexed
                             }
@@ -2562,7 +2564,13 @@ private fun copyComment(context: Context, text: String, success: String) {
 }
 
 @Composable
-private fun TouchCommentRow(comment: Comment, thread: ReplyThread?, toggleReplies: () -> Unit, loadMoreReplies: () -> Unit) {
+private fun TouchCommentRow(
+    comment: Comment,
+    thread: ReplyThread?,
+    toggleReplies: () -> Unit,
+    loadMoreReplies: () -> Unit,
+    saveImages: (List<String>) -> Unit,
+) {
     val accent = LocalAccent.current
     val expanded = thread?.expanded == true
     Row(Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
@@ -2570,7 +2578,7 @@ private fun TouchCommentRow(comment: Comment, thread: ReplyThread?, toggleReplie
         Column(Modifier.weight(1f)) {
             val label = listOf(comment.author, comment.timeText).filter { it.isNotBlank() }.joinToString("  ·  ")
             SelectableComment(label, comment.text)
-            CommentImages(comment.images)
+            CommentImages(comment.images, saveImages)
             val replyTotal = maxOf(comment.replyCount, comment.replies.size.toLong())
             Row(verticalAlignment = Alignment.CenterVertically) {
                 if (comment.likeCount > 0 || comment.replyCount > 0) {
@@ -2585,7 +2593,7 @@ private fun TouchCommentRow(comment: Comment, thread: ReplyThread?, toggleReplie
                 }
             }
             if (expanded) Column(Modifier.fillMaxWidth()) {
-                shownReplies(comment, thread).forEach { TouchReplyRow(it) }
+                shownReplies(comment, thread).forEach { TouchReplyRow(it, saveImages) }
                 val page = thread?.page
                 val error = thread?.error
                 when {
@@ -2611,13 +2619,13 @@ private fun TouchCommentRow(comment: Comment, thread: ReplyThread?, toggleReplie
 }
 
 @Composable
-private fun TouchReplyRow(reply: CommentReply) {
+private fun TouchReplyRow(reply: CommentReply, saveImages: (List<String>) -> Unit) {
     Row(Modifier.fillMaxWidth().padding(top = 4.dp)) {
         CommentAvatar(reply.avatar, reply.author, 24.dp, Modifier.padding(top = 10.dp, end = 8.dp))
         Column(Modifier.weight(1f)) {
             val who = if (reply.replyTo.isBlank()) reply.author else "${reply.author} ▸ ${reply.replyTo}"
             SelectableComment(listOf(who, reply.timeText).filter { it.isNotBlank() }.joinToString("  ·  "), reply.text)
-            CommentImages(reply.images)
+            CommentImages(reply.images, saveImages)
         }
     }
 }
@@ -2658,7 +2666,7 @@ private fun SelectableComment(label: String, text: String) {
 }
 
 @Composable
-private fun CommentImages(images: List<String>) {
+private fun CommentImages(images: List<String>, onSave: ((List<String>) -> Unit)?) {
     if (images.isEmpty()) return
     var selected by remember(images) { mutableIntStateOf(-1) }
     LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
@@ -2679,6 +2687,7 @@ private fun CommentImages(images: List<String>) {
                 onSelect = { selected = it },
                 onStep = { selected = (selected + it).coerceIn(images.indices) },
                 onClose = close,
+                onSave = onSave,
             )
         }
     }
@@ -2694,11 +2703,11 @@ private fun CommentRow(c: Comment, modifier: Modifier, onFocus: ((Boolean) -> Un
                 if (c.likeCount > 0 || c.replyCount > 0) Text("♥ ${c.likeCount}   回复 ${c.replyCount}", style = MaterialTheme.typography.labelSmall, color = TvColors.textFaint, modifier = Modifier.padding(top = 4.dp))
             }
         }
-        CommentImages(c.images)
+        CommentImages(c.images, onSave = null)
         for (reply in c.replies) {
             if (reply.images.isEmpty()) continue
             Text("${reply.author}：${reply.text}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, modifier = Modifier.padding(horizontal = 12.dp))
-            CommentImages(reply.images)
+            CommentImages(reply.images, onSave = null)
         }
     }
 }
