@@ -3173,6 +3173,20 @@ func TestHistoryLoadsAnew(t *testing.T) {
 	}
 }
 
+func TestDouyinHistoryAutoNext(t *testing.T) {
+	h := stub("观看历史", 4)
+	h.list[0].v.Live = &dy.Live{}
+	h.watchHistory, h.idx = true, 3
+	a := withRoots(&app{pages: []*page{h}, autoNext: true, posted: make(chan func(), 8)})
+	for _, want := range []int{2, 1, 1} {
+		a.advanceAfterFrame(h, h.list[h.idx])
+		(<-a.posted)()
+		if h.idx != want || a.toast != "" {
+			t.Fatalf("playing index %d, toast %q, want %d without crossing into live history", h.idx, a.toast, want)
+		}
+	}
+}
+
 // 观看历史's search field finds, on Enter, the videos whose caption or author
 // has every word typed, through all of the history: pages with none are gone
 // through, and 观看历史 itself stays as it was (#61).
@@ -3220,6 +3234,10 @@ func TestFindInHistory(t *testing.T) {
 		t.Fatal("Enter opened no results")
 	}
 	run(q)
+	q.idx = 1
+	if !a.hasAutoNext(q) {
+		t.Error("older history match should autoplay toward the newer one")
+	}
 	var found, kept []string
 	for _, s := range q.list {
 		found = append(found, s.v.ID)
