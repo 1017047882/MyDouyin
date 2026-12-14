@@ -2243,6 +2243,9 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 
 	radius := onOff(theater, float32(0), 8)
 	box := ui.Box(c.Key("bili-stage")).Grow(1).MinHeight(240).Clip().Background(ui.RGB(0, 0, 0))
+	if a.biliRight[0] == biliRightNone && a.biliRight[1] == biliRightNone {
+		a.coverMenu(box, b.img, bp.downloadCoverURL(), platformBili, biliPipTitle(bp), bp.video.BVID)
+	}
 	if attachFooter && !theater {
 		box.Radius(8, 8, 0, 0)
 	} else {
@@ -3437,7 +3440,11 @@ func (a *app) biliSideRow(c *ui.Context, b *biliApp, bp *biliPlayer, key, title,
 	if dur > 0 {
 		length = biliClock(dur)
 	}
-	return sideRow(c, key, title, cover != "", bmp, length, bp.drawerW, active, sub).Clicked()
+	row := sideRow(c, key, title, cover != "", bmp, length, bp.drawerW, active, sub)
+	if b != nil {
+		a.coverMenu(row, b.img, cover, platformBili, title, "")
+	}
+	return row.Clicked()
 }
 
 func (a *app) biliPartsDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {

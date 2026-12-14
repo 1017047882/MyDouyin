@@ -1579,6 +1579,7 @@ func (a *app) ytStage(c *ui.Context, y *ytApp, yp *ytPlayer) {
 		radius = 0
 	}
 	box := ui.Box(c.Key("yt-stage")).Grow(1).MinHeight(280).Radius(radius).Clip().Background(ui.RGB(0, 0, 0))
+	a.coverMenu(box, y.img, ytFirstNonEmpty(yp.detail.Cover, yp.video.Cover), "YouTube", yp.video.Title, yp.video.ID)
 	if nativePlayer(yp.pl.vp) {
 		box.Background(ui.Color{})
 	}
@@ -2216,6 +2217,9 @@ func (a *app) ytWatchFoot(c *ui.Context, yp *ytPlayer, winH float32) {
 			if watchQuiet(c, "yt-act-download", iconDownload, onOff(a.yt.downloading(yp.video.ID), "下载中…", "下载")).Clicked() {
 				a.ytChooseDownload(yp)
 			}
+			if cover := ytFirstNonEmpty(yp.detail.Cover, yp.video.Cover); cover != "" && watchQuiet(c, "yt-act-cover", iconImage, "下载封面").Clicked() {
+				a.downloadCover(cover, "YouTube", yp.video.Title, yp.video.ID, a.yt.img.fetch)
+			}
 			if watchQuiet(c, "yt-act-browser", iconGlobe, "浏览器打开").Clicked() {
 				u := "https://www.youtube.com/watch?v=" + yp.video.ID
 				go func() { _ = openExternalBrowser(u) }()
@@ -2370,6 +2374,7 @@ func (a *app) ytDrawerVideos(c *ui.Context, y *ytApp, yp *ytPlayer, width float3
 				})
 			}
 		})
+		a.coverMenu(row, y.img, v.Cover, "YouTube", v.Title, v.ID)
 		if row.Hovered() {
 			a.ytNoteCardHover(c, v)
 		}

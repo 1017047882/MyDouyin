@@ -2254,6 +2254,7 @@ func (a *app) hgPlayerView(c *ui.Context, h *hgApp, p *hgPage) {
 func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 	radius := onOff(a.theater, float32(0), 12)
 	box := ui.Box(c.Key("hg-stage")).Grow(1).Radius(radius).Clip().Background(ui.RGB(0, 0, 0))
+	a.coverMenu(box, h.img, hp.coverOf(hp.epIdx), platformHongguo, hp.series.Title, hp.series.ID)
 	if nativePlayer(hp.displayVP()) && !a.pipOn {
 		box.Background(ui.Color{})
 	}
@@ -2428,6 +2429,13 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 			ui.Row(c).Height(24).PaddingX(9).Radius(12).Shrink(0).AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
 				ui.Text(c, tl(episode)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 			})
+		}
+		if cover := hp.coverOf(hp.epIdx); cover != "" {
+			btn := iconButton(c.Key("hg-cover"), iconImage, 16, white, "下载封面")
+			hovered = hovered || btn.Hovered()
+			if btn.Clicked() {
+				a.downloadCover(cover, platformHongguo, hp.series.Title, hp.series.ID, h.img.fetch)
+			}
 		}
 		if hp.feed && a.hgFeedBar(c, compact) {
 			hovered = true

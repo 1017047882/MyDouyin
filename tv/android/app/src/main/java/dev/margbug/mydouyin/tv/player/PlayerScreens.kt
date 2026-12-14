@@ -148,6 +148,7 @@ import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
+import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.LongPhase
@@ -1097,7 +1098,7 @@ internal fun drawerTabs(s: PlaySession) = buildList {
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
     if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
     if (canShowLongComments(s)) add(DrawerTab.COMMENTS)
-    if (s.actions.canLike || s.actions.canCollect || s.actions.canFollow ||
+    if (s.cover.isNotBlank() || s.actions.canLike || s.actions.canCollect || s.actions.canFollow ||
         (s.source == Mode.DOUYIN && s.authorId.isNotEmpty()) ||
         canOpenPlayerDetail(s, null)
     ) add(DrawerTab.INTERACT)
@@ -1357,6 +1358,9 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                         }
                         if (s.source == Mode.DOUYIN && vm.authorIdOf(s).isNotEmpty()) {
                             item { PillButton("进入作者主页", { vm.openCurrentPlayerCreator() }, leading = "👤") }
+                        }
+                        if (s.cover.isNotBlank()) {
+                            item { PillButton("下载封面", { vm.downloadCover(vm.sessionCoverUrl(s)) }, leading = "↓") }
                         }
                         if (canOpenPlayerDetail(s, vm.playbackQueue?.current ?: vm.playOrigin)) {
                             item { PillButton("查看剧集详情", { vm.openCurrentPlayerDetail() }) }
@@ -2521,6 +2525,7 @@ private fun CommentRow(c: Comment, modifier: Modifier, onFocus: ((Boolean) -> Un
 
 internal sealed interface DockAction {
     data class Interact(val action: InteractAction) : DockAction
+    data object DownloadCover : DockAction
     data object RefreshDouyin : DockAction
     data object DislikeDouyin : DockAction
     data object OpenCreator : DockAction
@@ -2593,6 +2598,7 @@ internal fun shortFeedButtons(
         add(DockButton("刷新推荐", DockAction.RefreshDouyin, "↻"))
         add(DockButton("不感兴趣", DockAction.DislikeDouyin, "✕"))
     }
+    if (!session?.cover.isNullOrBlank()) add(DockButton("下载封面", DockAction.DownloadCover, "↓"))
     if (canOpenCreator) add(DockButton("主页", DockAction.OpenCreator, "👤", text = "作者主页"))
     if (canOpenDetail) add(DockButton("剧集详情", DockAction.OpenDetail, text = "查看剧集详情"))
     if (session?.source == Mode.HONGGUO || relatedCount > 0) {
@@ -2617,6 +2623,7 @@ internal fun shortFeedButtons(
 
 private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
     is DockAction.Interact -> interact(action.action)
+    DockAction.DownloadCover -> downloadCover(sessionCoverUrl(playback.session))
     DockAction.RefreshDouyin, DockAction.DislikeDouyin -> {
         if ((remote as? RemoteState.ShortFeed)?.phase == ShortPhase.ACTION_DOCK) intent(UiIntent.PickedFromList)
         if (action == DockAction.RefreshDouyin) refreshDouyinRecommend() else dislikeDouyinVideo()

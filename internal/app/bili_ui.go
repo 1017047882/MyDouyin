@@ -891,6 +891,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 		titleSize = 14
 	}
 	card := ui.Column(c.Key(wc.key)).Grow(1).Basis(0).MinWidth(0).Gap(8).AlignItems(ui.Stretch)
+	a.coverMenu(card, b.img, wc.cover, platformBili, wc.title, "")
 	hov := card.Hovered()
 	open := false
 	card.Children(func() {
@@ -1246,6 +1247,7 @@ func (a *app) biliVideoCard(c *ui.Context, b *biliApp, v bili.Video, spec biliGr
 
 func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spec biliGridSpec, customOpen func()) ui.Element {
 	wrap := ui.Column(c).AlignItems(ui.Stretch).Gap(onOff(spec.wide, float32(10), 8))
+	a.coverMenu(wrap, b.img, v.Cover, platformBili, v.Title, v.BVID)
 	cardHov := wrap.Hovered()
 	if spec.framed {
 		wrap.Padding(biliFramePadding).Radius(8).Background(pal.raised).Border(1, onOff(cardHov, pal.cardHoverBd, pal.cardBorder))

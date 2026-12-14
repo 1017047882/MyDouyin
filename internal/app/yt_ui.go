@@ -543,6 +543,7 @@ func (a *app) ytVideoCard(c *ui.Context, y *ytApp, v yt.Video) ui.Element {
 	wrap := ui.Column(c).AlignItems(ui.Stretch).Gap(8)
 	wrap.Children(func() {
 		mainBtn := ui.ButtonBase(c.Key("open")).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(tl(v.Title))
+		a.coverMenu(mainBtn, y.img, v.Cover, "YouTube", v.Title, v.ID)
 		mainBtn.Children(func() {
 			// A Short's cover is its 9:16 frame: shown whole on black, not cropped to a sliver.
 			coverBg, coverFit := pal.well, ui.Cover

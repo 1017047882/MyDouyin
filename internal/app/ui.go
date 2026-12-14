@@ -1689,6 +1689,7 @@ func (a *app) cardByline(c *ui.Context, p *page, v dy.Video, size float32, weigh
 func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) ui.Element {
 	v := s.v
 	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(tl(v.Desc))
+	a.dyCoverMenu(b, v, v.Cover)
 	previewing := a.previews(p, i) && s.vp != nil
 	b.Children(func() {
 		cover := ui.Box(c).AspectRatio(p.covers.ratio()).Radius(10).Clip().Background(pal.well)
@@ -1757,6 +1758,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		cover = v.WideCover
 	}
 	b := ui.ButtonBase(c).Grow(width).Basis(0).MinWidth(0).Height(height).Radius(12).Clip().Background(ui.RGB(0, 0, 0)).FocusRing(false).Label(tl(v.Desc))
+	a.dyCoverMenu(b, v, cover)
 	if nativePlayer(s.vp) {
 		b.Background(ui.Color{})
 	}
@@ -4641,6 +4643,10 @@ func (a *app) moreMenu(c *ui.Context, anchor ui.Element, s *slot) {
 				a.moreOpen = false
 				a.saveLiveClip(s)
 			}
+		}
+		if cover := dyPlayerCover(s.v); cover != "" && menuItem(c, iconImage, "下载封面").Clicked() {
+			a.moreOpen = false
+			a.downloadDyCover(s.v, cover)
 		}
 		if menuItem(c, iconLink, "复制链接").Clicked() {
 			a.moreOpen = false
