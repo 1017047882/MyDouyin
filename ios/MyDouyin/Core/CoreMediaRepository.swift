@@ -165,7 +165,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
             coverURL: client.imageURL(for: wire.cover, source: wire.source.rawValue),
             ref: wire.ref,
             extra: wire.extra,
-            authorAvatarURL: nil,
+            authorAvatarURL: client.imageURL(for: wire.extra["authorAvatar"]?.stringValue ?? "", source: wire.source.rawValue),
             rawSourceID: wire.source.rawValue
         )
     }
@@ -488,14 +488,13 @@ final class CoreMediaRepository: AsyncMediaRepository {
         (.fitCenter, "fit_center"), (.fitTop, "fit_top"), (.cropZoom, "crop_zoom"), (.stretchFill, "stretch_fill"),
     ]
 
-    /// Settings-page labels for the core's Bilibili audio tiers; a wire tier reads as its first label.
-    private static let biliAudioTiers: [(label: String, wire: String)] = [
-        ("无损（跳过杜比）", "flac"),
-        ("杜比全景声优先", ""),
+    /// The core's five Bilibili audio tiers (internal/bili audioTiers) with their settings-page labels.
+    static let biliAudioTiers: [(label: String, wire: String)] = [
+        ("杜比全景声", ""),
         ("Hi-Res 无损", "flac"),
-        ("192K 高品质", "192k"),
-        ("128K 省流", "132k"),
-        ("128K 省流", "64k"),
+        ("高音质 192K", "192k"),
+        ("标准 132K", "132k"),
+        ("流畅 64K", "64k"),
     ]
 
     private static let automaticQuality = "智能"
@@ -552,8 +551,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
         core.subtitleBilingual = app.subtitlesBilingual
         core.subtitleSize = keep(base.subtitleSize, app.subtitleFontScale)
         core.preferredQuality = app.preferredQuality == automaticQuality ? "" : app.preferredQuality
-        if let tier = biliAudioTiers.first(where: { $0.label == app.biliAudioTier }),
-           biliAudioTiers.first(where: { $0.wire == base.biliAudioQuality })?.label != app.biliAudioTier {
+        if let tier = biliAudioTiers.first(where: { $0.label == app.biliAudioTier }) {
             core.biliAudioQuality = tier.wire
         }
         core.skipLive = app.skipLiveInShortFeed

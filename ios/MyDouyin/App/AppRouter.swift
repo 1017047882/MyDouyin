@@ -9,11 +9,14 @@ protocol AppRouting: AnyObject {
     func openCreator(authorId: String, name: String, source: ModeID, from presenter: UIViewController)
     func openShortFeed(items: [MediaCard], startIndex: Int, from presenter: UIViewController)
     func openDramaBinge(card: MediaCard, episodeIndex: Int, from presenter: UIViewController)
+    func openDramaBinge(card: MediaCard, detail: MediaDetailData, episodeIndex: Int, from presenter: UIViewController)
     func openLongPlayer(card: MediaCard, episodeIndex: Int, multiLive: Bool, from presenter: UIViewController)
     func openNovelReader(book: MediaCard, chapterIndex: Int, from presenter: UIViewController)
     func openAudioPlayer(from presenter: UIViewController)
     func openComments(for card: MediaCard, from presenter: UIViewController)
     func openCompanion(from presenter: UIViewController)
+    /// The accounts & proxy page; with a mode, its login methods open right away.
+    func openAccounts(highlighting mode: ModeID?, from presenter: UIViewController)
     func switchToSearchTab()
     func switchToTab(_ tab: AppTab)
 }
@@ -96,8 +99,21 @@ final class AppRouter: AppRouting {
         presenter.present(vc, animated: true)
     }
 
+    /// Loads the series' episodes first; a detail screen that has them calls the `detail:` variant.
     func openDramaBinge(card: MediaCard, episodeIndex: Int, from presenter: UIViewController) {
-        let detail = store.repository.detail(for: card)
+        Task { [weak self, weak presenter] in
+            do {
+                let detail = try await self?.store.media().detail(for: card)
+                guard let self, let presenter, let detail else { return }
+                self.openDramaBinge(card: card, detail: detail, episodeIndex: episodeIndex, from: presenter)
+            } catch {
+                guard let presenter else { return }
+                ToastPresenter.show("打不开「\(card.title)」：\(error.localizedDescription)", in: presenter)
+            }
+        }
+    }
+
+    func openDramaBinge(card: MediaCard, detail: MediaDetailData, episodeIndex: Int, from presenter: UIViewController) {
         let vc = ShortFeedViewController(
             items: [card],
             startIndex: episodeIndex,
@@ -151,6 +167,16 @@ final class AppRouter: AppRouting {
         } else {
             let nav = UINavigationController(rootViewController: vc)
             presenter.present(nav, animated: true)
+        }
+    }
+
+    func openAccounts(highlighting mode: ModeID?, from presenter: UIViewController) {
+        let vc = AccountAndProxyViewController(store: store, loginMode: mode)
+        vc.hidesBottomBarWhenPushed = true
+        if let nav = presenter.navigationController {
+            nav.pushViewController(vc, animated: true)
+        } else {
+            presenter.present(UINavigationController(rootViewController: vc), animated: true)
         }
     }
 

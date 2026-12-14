@@ -7,6 +7,10 @@ extension Notification.Name {
     static let myDouyinLibraryDidChange = Notification.Name("MyDouyin.LibraryDidChange")
     static let myDouyinCompanionDidChange = Notification.Name("MyDouyin.CompanionDidChange")
     static let myDouyinCoreStateDidChange = Notification.Name("MyDouyin.CoreStateDidChange")
+    /// A mode's login changed (`auth.updated`, a login or a logout): its channels and feeds may differ.
+    static let myDouyinAuthDidChange = Notification.Name("MyDouyin.AuthDidChange")
+    /// The core refused a settings change; `userInfo["message"]` says why and the settings were rolled back.
+    static let myDouyinSettingsSaveFailed = Notification.Name("MyDouyin.SettingsSaveFailed")
 }
 
 /// Bridge from AppStore / MiniAudioBar / AppRouter into the native audio player engine.
@@ -20,11 +24,26 @@ protocol AudioPlaybackControlling: AnyObject {
     func stop()
 }
 
+/// Why a screen got no data source.
+enum AppStoreError: LocalizedError {
+    case coreUnavailable(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .coreUnavailable(let reason): return reason
+        }
+    }
+}
+
 /// Central single-source-of-truth state container on `@MainActor`.
+///
+/// The Go core is the data source. `MockMediaRepository` backs the app only when
+/// MyDouyinCore is not linked (`CoreRuntimeState.unavailable`) or `-mock` is passed.
 @MainActor
 final class AppStore {
     static let shared = AppStore(repository: MockMediaRepository.shared)
 
+    /// Synchronous demo data: the whole app in mock mode, and the players' own fallbacks.
     let repository: MediaRepository
 
     /// Live Go core transport, attached once `CoreRuntime.shared.start()` succeeds.
@@ -33,8 +52,18 @@ final class AppStore {
     private(set) var coreState: CoreRuntimeState = .stopped
     var isCoreReady: Bool { coreClient != nil }
 
+    /// Demo data instead of the core.
+    var usesMockData: Bool { forcesMock || coreState == .unavailable }
+    private let forcesMock = ProcessInfo.processInfo.arguments.contains("-mock")
+
     /// Native audio playback controller (implemented by `AudioPlaybackManager` in Wave 2B).
     var audioPlaybackDelegate: (any AudioPlaybackControlling)?
+
+    private var bootTask: Task<Void, Never>?
+    private var eventStream: CoreEventStream?
+    private var eventTask: Task<Void, Never>?
+    private var bridge: NativeReverseBridge?
+    private var eventsConnectedBefore = false
 
     func attachCore(state: CoreRuntimeState, client: CoreClient?, repository: CoreMediaRepository?) {
         self.coreState = state
@@ -58,43 +87,321 @@ final class AppStore {
         .readListen: .fanqie,
     ]
     private(set) var selectedChannelByMode: [ModeID: String] = [:]
-    private(set) var hongguoFilter: String = "双星"
-    private(set) var hongguoCompactList: Bool = false
+    private(set) var hongguoCompactList: Bool = UserDefaults.standard.bool(forKey: LocalSettingsKey.hongguoCompactList)
 
     var settings = AppSettings() {
         didSet {
+            guard settings != oldValue else { return }
+            persistLocalSettings()
+            if !isApplyingCoreSettings, coreSettingsBase != nil {
+                scheduleCoreSettingsSave()
+            }
             NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
         }
     }
 
-    private(set) var modeStatuses: [ModeID: ModeStatusInfo]
-    private(set) var watchHistory: [MediaCard]
-    private(set) var collections: [MediaCard]
-    private(set) var bookshelf: [MediaCard]
-    private(set) var tvboxSources: [TvboxSourceItem]
-    private(set) var companions: [CompanionDevice]
-    private(set) var recentSearches: [String] = ["乐山跷脚牛肉", "我只是个开乐坊的", "人生切割术", "4K 航拍"]
+    private(set) var modeStatuses: [ModeID: ModeStatusInfo] = [:]
+    /// Each mode's login state and the ways it can sign in, from GET /api/v1/auth/status.
+    private(set) var authStates: [ModeID: CoreAuthState] = [:]
+    private(set) var watchHistory: [MediaCard] = []
+    private(set) var collections: [MediaCard] = []
+    private(set) var tvboxSources: [TvboxSourceItem] = []
+    private(set) var companionStatus: CompanionStatusSnapshot?
+    private(set) var recentSearches: [String] = []
+    private var channelsByMode: [ModeID: [ChannelTab]] = [:]
+
+    var companions: [CompanionDevice] { companionStatus?.devices ?? [] }
 
     /// Persistent background audio track (Ximalaya / audiobook) powering the floating mini bar.
     private(set) var activeAudio: AudioTrackState?
 
     init(repository: MediaRepository) {
         self.repository = repository
-        self.modeStatuses = repository.modeStatuses()
-        self.watchHistory = repository.initialHistory()
-        self.collections = repository.initialCollections()
-        self.bookshelf = repository.initialBookshelf()
-        self.tvboxSources = repository.tvboxSources()
-        self.companions = repository.companions()
+        settings = Self.loadLocalSettings(over: AppSettings())
+        if forcesMock {
+            seedMockData()
+        }
     }
+
+    // MARK: - Core lifecycle
+
+    /// Starts the Go core once and loads the app's state from it; later calls do nothing.
+    func bootstrapCore() {
+        guard bootTask == nil, !forcesMock else { return }
+        bootTask = Task { await self.runBootstrap() }
+    }
+
+    private func runBootstrap() async {
+        let state = await CoreRuntime.shared.start()
+        guard let endpoint = state.endpoint else {
+            attachCore(state: state, client: nil, repository: nil)
+            if usesMockData {
+                seedMockData()
+            }
+            return
+        }
+        do {
+            let client = try CoreClient(endpoint: endpoint)
+            let repository = CoreMediaRepository(client: client)
+            let bridge = NativeReverseBridge(client: client)
+            bridge.start()
+            self.bridge = bridge
+            startEvents(client: client)
+            attachCore(state: state, client: client, repository: repository)
+            await refreshAll()
+        } catch {
+            attachCore(state: .failed(error.localizedDescription), client: nil, repository: nil)
+        }
+    }
+
+    /// The data source screens read: the core once it runs (waiting for it to start), else demo data.
+    func media() async throws -> any AsyncMediaRepository {
+        if let coreRepository { return coreRepository }
+        if usesMockData { return MockAsyncMediaRepository() }
+        bootstrapCore()
+        await bootTask?.value
+        if let coreRepository { return coreRepository }
+        if usesMockData { return MockAsyncMediaRepository() }
+        throw AppStoreError.coreUnavailable(coreStateDescription)
+    }
+
+    /// The core's client for calls without a repository counterpart (auth, companion, sources).
+    func client() async throws -> CoreClient {
+        if let coreClient { return coreClient }
+        if !usesMockData {
+            bootstrapCore()
+            await bootTask?.value
+            if let coreClient { return coreClient }
+        }
+        throw AppStoreError.coreUnavailable(usesMockData ? "演示数据模式下不可用（内核未链接）" : coreStateDescription)
+    }
+
+    var coreStateDescription: String {
+        switch coreState {
+        case .stopped: return "内核未启动"
+        case .running(let endpoint): return "运行中 · \(endpoint.apiBaseUrl)"
+        case .unavailable: return "未链接 MyDouyinCore，使用演示数据"
+        case .failed(let reason): return "内核启动失败：\(reason)"
+        }
+    }
+
+    /// Writes what is still pending (a debounced settings save) before the app is suspended.
+    func flushPendingState() {
+        guard pendingCoreSave != nil else { return }
+        let application = UIApplication.shared
+        let save = Task { try? await saveSettingsToCore() }
+        let taskID = application.beginBackgroundTask(withName: "MyDouyin.saveSettings") { save.cancel() }
+        Task {
+            await save.value
+            application.endBackgroundTask(taskID)
+        }
+    }
+
+    /// Stops the event stream, the bridge and the core; waits up to two seconds for the core to stop.
+    func shutdown() {
+        eventTask?.cancel()
+        eventTask = nil
+        eventStream?.stop()
+        eventStream = nil
+        bridge?.stop()
+        bridge = nil
+        let stopped = DispatchSemaphore(value: 0)
+        Task.detached {
+            await CoreRuntime.shared.stop()
+            stopped.signal()
+        }
+        _ = stopped.wait(timeout: .now() + 2)
+    }
+
+    // MARK: - Events
+
+    private func startEvents(client: CoreClient) {
+        let stream = CoreEventStream(client: client)
+        eventStream = stream
+        let events = stream.start { [weak self] in
+            await self?.eventsConnected()
+        }
+        eventTask = Task { [weak self] in
+            for await event in events {
+                await self?.handle(event)
+            }
+        }
+    }
+
+    /// A reconnect may have missed events: refetch what they would have refreshed.
+    private func eventsConnected() async {
+        guard eventsConnectedBefore else {
+            eventsConnectedBefore = true
+            return
+        }
+        await refreshAll()
+    }
+
+    private func handle(_ event: CoreEvent) async {
+        switch event.type {
+        case CoreEvent.authUpdated:
+            await refreshModeStatuses()
+        case CoreEvent.companionStatus, CoreEvent.companionHandoff:
+            async let companion: Void = refreshCompanion()
+            async let history: Void = refreshHistory()
+            _ = await (companion, history)
+        case "history.updated":
+            await refreshHistory()
+        case CoreEvent.remoteSourceAdded:
+            await refreshTvboxSources()
+        default:
+            break
+        }
+    }
+
+    // MARK: - Fetching
+
+    /// Settings, logins, history, MyTV sources and companion status, in parallel.
+    func refreshAll() async {
+        async let settings: Void = refreshSettings()
+        async let statuses: Void = refreshModeStatuses()
+        async let history: Void = refreshHistory()
+        async let sources: Void = refreshTvboxSources()
+        async let companion: Void = refreshCompanion()
+        _ = await (settings, statuses, history, sources, companion)
+    }
+
+    func refreshModeStatuses() async {
+        guard let coreRepository, let coreClient else { return }
+        async let modes = coreClient.modes()
+        async let auth = coreClient.authStatus()
+        guard let modes = try? await modes, let auth = try? await auth else { return }
+        let statuses = coreRepository.mapModeStatuses(modes, auth: auth)
+        var states: [ModeID: CoreAuthState] = [:]
+        for (key, state) in auth.modes {
+            if let mode = ModeID(rawValue: key) { states[mode] = state }
+        }
+        let loginChanged = statuses.mapValues(\.signedIn) != modeStatuses.mapValues(\.signedIn)
+        modeStatuses = statuses
+        authStates = states
+        if loginChanged {
+            channelsByMode.removeAll()
+            NotificationCenter.default.post(name: .myDouyinAuthDidChange, object: self)
+        }
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+
+    func refreshHistory() async {
+        guard let coreRepository, let items = try? await coreRepository.history(limit: 60) else { return }
+        watchHistory = items
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    func refreshTvboxSources() async {
+        guard let coreRepository, let items = try? await coreRepository.tvboxSources() else { return }
+        tvboxSources = items
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    func refreshCompanion() async {
+        guard let coreRepository, let snapshot = try? await coreRepository.companionStatus() else { return }
+        companionStatus = snapshot
+        NotificationCenter.default.post(name: .myDouyinCompanionDidChange, object: self)
+    }
+
+    // MARK: - Settings persistence
+
+    /// What the core last confirmed; nil until the core's settings are loaded.
+    private var coreSettingsBase: CoreSettings?
+    private var isApplyingCoreSettings = false
+    private var pendingCoreSave: Task<Void, Never>?
+
+    private func refreshSettings() async {
+        guard let coreClient, let core = try? await coreClient.settings() else { return }
+        applyCoreSettings(core)
+    }
+
+    private func applyCoreSettings(_ core: CoreSettings) {
+        coreSettingsBase = core
+        isApplyingCoreSettings = true
+        settings = CoreMediaRepository.appSettings(from: core, local: settings)
+        isApplyingCoreSettings = false
+    }
+
+    private func scheduleCoreSettingsSave() {
+        guard let base = coreSettingsBase,
+              CoreMediaRepository.coreSettings(from: settings, base: base) != base else { return }
+        pendingCoreSave?.cancel()
+        pendingCoreSave = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(600))
+            guard !Task.isCancelled, let self else { return }
+            self.pendingCoreSave = nil
+            do {
+                try await self.saveSettingsToCore()
+            } catch {
+                NotificationCenter.default.post(
+                    name: .myDouyinSettingsSaveFailed, object: self,
+                    userInfo: ["message": error.localizedDescription]
+                )
+            }
+        }
+    }
+
+    /// Writes the core settings now (PUT /api/v1/settings). On a refusal (an invalid proxy URL, an
+    /// unknown tier) the app's settings roll back to the core's and the error is thrown.
+    func saveSettingsToCore() async throws {
+        pendingCoreSave?.cancel()
+        pendingCoreSave = nil
+        guard let coreClient, let base = coreSettingsBase else { return }
+        let wanted = CoreMediaRepository.coreSettings(from: settings, base: base)
+        guard wanted != base else { return }
+        do {
+            applyCoreSettings(try await coreClient.saveSettings(wanted))
+        } catch {
+            applyCoreSettings(base)
+            throw error
+        }
+    }
+
+    private enum LocalSettingsKey {
+        static let appearance = "MyDouyin.local.appearance"
+        static let readerPaperTheme = "MyDouyin.local.readerPaperTheme"
+        static let readerFontSize = "MyDouyin.local.readerFontSize"
+        static let readerPagedMode = "MyDouyin.local.readerPagedMode"
+        static let readerAutoScrollWPM = "MyDouyin.local.readerAutoScrollWPM"
+        static let hongguoCompactList = "MyDouyin.local.hongguoCompactList"
+    }
+
+    /// The settings only the iOS app has; the core knows nothing of them.
+    private static func loadLocalSettings(over base: AppSettings) -> AppSettings {
+        let defaults = UserDefaults.standard
+        var settings = base
+        if let raw = defaults.string(forKey: LocalSettingsKey.appearance), let value = AppAppearanceMode(rawValue: raw) {
+            settings.appearance = value
+        }
+        if let raw = defaults.string(forKey: LocalSettingsKey.readerPaperTheme), let value = ReaderPaperTheme(rawValue: raw) {
+            settings.readerPaperTheme = value
+        }
+        if defaults.object(forKey: LocalSettingsKey.readerFontSize) != nil {
+            settings.readerFontSize = CGFloat(defaults.double(forKey: LocalSettingsKey.readerFontSize))
+        }
+        settings.readerPagedMode = defaults.bool(forKey: LocalSettingsKey.readerPagedMode)
+        settings.readerAutoScrollWPM = defaults.integer(forKey: LocalSettingsKey.readerAutoScrollWPM)
+        return settings
+    }
+
+    private func persistLocalSettings() {
+        let defaults = UserDefaults.standard
+        defaults.set(settings.appearance.rawValue, forKey: LocalSettingsKey.appearance)
+        defaults.set(settings.readerPaperTheme.rawValue, forKey: LocalSettingsKey.readerPaperTheme)
+        defaults.set(Double(settings.readerFontSize), forKey: LocalSettingsKey.readerFontSize)
+        defaults.set(settings.readerPagedMode, forKey: LocalSettingsKey.readerPagedMode)
+        defaults.set(settings.readerAutoScrollWPM, forKey: LocalSettingsKey.readerAutoScrollWPM)
+    }
+
+    // MARK: - Modes & channels
 
     var visibleGroups: [ModeGroup] {
         ModeGroup.allCases.filter { !visibleModes(in: $0).isEmpty }
     }
 
     func visibleModes(in group: ModeGroup) -> [ModeID] {
-        let filtered = group.modes.filter { !settings.hiddenModes.contains($0) }
-        return filtered
+        group.modes.filter { !settings.hiddenModes.contains($0) }
     }
 
     func primaryMode(for group: ModeGroup) -> ModeID {
@@ -115,36 +422,45 @@ final class AppStore {
         let visible = visibleModes(in: group)
         guard !visible.isEmpty else { return }
         if activeMode.group == group, visible.count > 1, let idx = visible.firstIndex(of: activeMode) {
-            let next = visible[(idx + 1) % visible.count]
-            selectMode(next)
+            selectMode(visible[(idx + 1) % visible.count])
         } else {
             selectMode(primaryMode(for: group))
         }
     }
 
+    /// The mode's channels as last loaded; empty until `loadChannels(for:)` finishes once.
+    func channels(for mode: ModeID) -> [ChannelTab] {
+        if let cached = channelsByMode[mode] { return cached }
+        return usesMockData ? repository.channels(for: mode) : []
+    }
+
+    /// Fetches the mode's channels (GET /api/v1/modes/{mode}/channels) and caches them.
+    func loadChannels(for mode: ModeID) async throws -> [ChannelTab] {
+        let tabs = try await media().channels(for: mode)
+        channelsByMode[mode] = tabs
+        return tabs
+    }
+
     func activeChannelId(for mode: ModeID) -> String {
-        if let saved = selectedChannelByMode[mode] {
+        let tabs = channels(for: mode)
+        if let saved = selectedChannelByMode[mode], tabs.isEmpty || tabs.contains(where: { $0.id == saved }) {
             return saved
         }
-        return repository.channels(for: mode).first?.id ?? "default"
+        return tabs.first?.id ?? ""
     }
 
     func selectChannel(_ channelId: String, for mode: ModeID) {
         selectedChannelByMode[mode] = channelId
     }
 
-    func setHongguoFilter(_ value: String) {
-        hongguoFilter = value
-    }
-
     func toggleHongguoLayout() {
         hongguoCompactList.toggle()
+        UserDefaults.standard.set(hongguoCompactList, forKey: LocalSettingsKey.hongguoCompactList)
     }
 
     func cycleAppearance() {
         let all = AppAppearanceMode.allCases
-        let next = all[(all.firstIndex(of: settings.appearance)! + 1) % all.count]
-        settings.appearance = next
+        settings.appearance = all[(all.firstIndex(of: settings.appearance)! + 1) % all.count]
     }
 
     func toggleModeVisibility(_ mode: ModeID) -> Bool {
@@ -163,12 +479,20 @@ final class AppStore {
         return true
     }
 
-    func toggleSignIn(for mode: ModeID) {
-        guard var status = modeStatuses[mode] else { return }
-        status.signedIn.toggle()
-        status.accountName = status.signedIn ? "\(mode.label)用户" : ""
-        modeStatuses[mode] = status
-        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    // MARK: - Accounts
+
+    /// POST /api/v1/auth/{mode}/logout, then the new login state.
+    func logout(_ mode: ModeID) async throws {
+        try await client().logout(mode: CoreModeID(mode))
+        await refreshModeStatuses()
+    }
+
+    /// Hands cookies to the mode (POST /api/v1/auth/{mode}/import), then the new login state.
+    @discardableResult
+    func importCookies(_ cookies: [CoreCookie], for mode: ModeID) async throws -> CoreAuthState {
+        let state = try await client().importAuth(mode: CoreModeID(mode), payload: cookies)
+        await refreshModeStatuses()
+        return state
     }
 
     // MARK: - Library & History
@@ -179,9 +503,19 @@ final class AppStore {
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
     }
 
+    /// Drops the card from history at once, then from the core's (DELETE /api/v1/hub/history).
     func removeHistory(_ card: MediaCard) {
         watchHistory.removeAll { $0.id == card.id && $0.source == card.source }
         NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+        guard let coreClient else { return }
+        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
+        Task { [weak self] in
+            do {
+                try await coreClient.deleteHistory(source: source, id: card.id)
+            } catch {
+                await self?.refreshHistory()
+            }
+        }
     }
 
     func toggleCollection(_ card: MediaCard) -> Bool {
@@ -189,15 +523,52 @@ final class AppStore {
             collections.remove(at: idx)
             NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
             return false
-        } else {
-            collections.insert(card, at: 0)
-            NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
-            return true
         }
+        collections.insert(card, at: 0)
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+        return true
+    }
+
+    /// Mirrors a collect the core confirmed, so `isCollected` agrees with it.
+    func setCollected(_ collected: Bool, card: MediaCard) {
+        guard collected != isCollected(card) else { return }
+        _ = toggleCollection(card)
+    }
+
+    /// Collects (追剧, 书架, 收藏) or un-collects the card in its platform account (POST /api/v1/play/interact).
+    /// The local mark flips at once and flips back when the core refuses; demo data only flips it.
+    func setCollectedRemotely(_ collected: Bool, card: MediaCard) async throws {
+        setCollected(collected, card: card)
+        guard !usesMockData else { return }
+        do {
+            _ = try await client().interact(CoreInteraction(
+                source: CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue),
+                id: card.id, authorId: card.authorId, action: "collect", on: collected
+            ))
+        } catch {
+            setCollected(!collected, card: card)
+            throw error
+        }
+    }
+
+    /// Follows or unfollows a creator (POST /api/v1/play/interact with `follow`); returns the core's answer.
+    func setFollowing(_ on: Bool, source: ModeID, id: String, authorId: String) async throws -> Bool {
+        guard !usesMockData else { return on }
+        let actions = try await client().interact(CoreInteraction(
+            source: CoreModeID(source), id: id, authorId: authorId, action: "follow", on: on
+        ))
+        return actions.followed
     }
 
     func isCollected(_ card: MediaCard) -> Bool {
         collections.contains { $0.id == card.id && $0.source == card.source }
+    }
+
+    // MARK: - Search history
+
+    /// The core's recent queries, from a `suggest` reply.
+    func updateRecentSearches(_ words: [String]) {
+        recentSearches = words
     }
 
     func addRecentSearch(_ word: String) {
@@ -210,8 +581,15 @@ final class AppStore {
         }
     }
 
-    func clearRecentSearches() {
-        recentSearches.removeAll()
+    /// Removes one recent query, or all of them for an empty `word` (DELETE /api/v1/search/recent).
+    func removeRecentSearch(_ word: String) {
+        if word.isEmpty {
+            recentSearches.removeAll()
+        } else {
+            recentSearches.removeAll { $0 == word }
+        }
+        guard let coreClient else { return }
+        Task { try? await coreClient.deleteRecent(query: word) }
     }
 
     // MARK: - Audio Bar State (Ximalaya)
@@ -253,10 +631,7 @@ final class AppStore {
             delegate.selectEpisode(index: index)
             return
         }
-        guard var track = activeAudio, index >= 0, index < track.playlist.count else { return }
-        track.currentIndex = index
-        track.currentSec = 0
-        track.isPlaying = true
+        guard let track = activeAudio, index >= 0, index < track.playlist.count else { return }
         activeAudio = AudioTrackState(
             card: track.card,
             trackTitle: track.playlist[index].title,
@@ -293,40 +668,133 @@ final class AppStore {
         NotificationCenter.default.post(name: .myDouyinAudioDidChange, object: self)
     }
 
-    // MARK: - Companion Actions
+    // MARK: - Companion
 
-    func activateCompanion(id: String) {
-        companions = companions.map { peer in
-            CompanionDevice(
-                id: peer.id,
-                name: peer.name,
-                host: peer.host,
-                port: peer.port,
-                version: peer.version,
-                online: peer.online,
-                active: peer.id == id,
-                capabilities: peer.capabilities,
-                lastSyncText: peer.id == id ? "刚刚同步" : peer.lastSyncText
-            )
-        }
-        NotificationCenter.default.post(name: .myDouyinCompanionDidChange, object: self)
+    /// POST /api/v1/companion/activate, then the new status.
+    func activateCompanion(id: String) async throws {
+        _ = try await client().activateCompanion(peerId: id)
+        await refreshCompanion()
+        await refreshHistory()
     }
 
-    func addManualCompanion(name: String, host: String, port: Int) {
-        let peer = CompanionDevice(
-            id: "peer-\(UUID().uuidString.prefix(6))",
-            name: name.isEmpty ? "伴侣 \(host)" : name,
-            host: host,
-            port: port,
-            version: "v0.3.12",
-            online: true,
-            active: true,
-            capabilities: ["账号加密同步", "TVBox T3 引擎", "历史续播"],
-            lastSyncText: "刚刚配对"
+    /// POST /api/v1/companion/pair with the desktop's 6-digit code, then the new status.
+    func pairCompanion(host: String, port: Int, code: String) async throws -> CorePairResult {
+        let result = try await client().pairCompanion(CorePairRequest(host: host, port: port, code: code))
+        await refreshCompanion()
+        return result
+    }
+
+    /// POST /api/v1/companion/sync, then the refreshed status and history.
+    func syncCompanion() async throws -> CoreCompanionSyncResult {
+        let result = try await client().companionSync()
+        await refreshCompanion()
+        await refreshHistory()
+        return result
+    }
+
+    /// DELETE /api/v1/companion/pair: forgets the active desktop.
+    func unpairCompanion() async throws {
+        try await client().unpairCompanion()
+        await refreshCompanion()
+    }
+
+    /// DELETE /api/v1/companion/saved/{id}.
+    func removeSavedCompanion(id: String) async throws {
+        try await client().removeSavedCompanion(peerId: id)
+        await refreshCompanion()
+    }
+
+    // MARK: - Demo data
+
+    private func seedMockData() {
+        modeStatuses = repository.modeStatuses()
+        watchHistory = repository.initialHistory()
+        collections = repository.initialCollections()
+        tvboxSources = repository.tvboxSources()
+        let devices = repository.companions()
+        let active = devices.first(where: \.active)
+        companionStatus = CompanionStatusSnapshot(
+            paired: active != nil, online: active?.online ?? false,
+            activePeerId: active?.id ?? "", activePeerName: active?.name ?? "",
+            capabilities: active?.capabilities ?? [], devices: devices
         )
-        companions = [peer] + companions.map {
-            CompanionDevice(id: $0.id, name: $0.name, host: $0.host, port: $0.port, version: $0.version, online: $0.online, active: false, capabilities: $0.capabilities, lastSyncText: $0.lastSyncText)
-        }
+        recentSearches = ["乐山跷脚牛肉", "我只是个开乐坊的", "人生切割术", "4K 航拍"]
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
         NotificationCenter.default.post(name: .myDouyinCompanionDidChange, object: self)
+        NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+}
+
+/// `MockMediaRepository` behind the async interface, so a screen has one code path for core and demo data.
+struct MockAsyncMediaRepository: AsyncMediaRepository {
+    private static let unsupported = AppStoreError.coreUnavailable("演示数据模式下不可用（内核未链接）")
+
+    func modeStatuses() async throws -> [ModeID: ModeStatusInfo] {
+        await MainActor.run { MockMediaRepository.shared.modeStatuses() }
+    }
+
+    func channels(for mode: ModeID) async throws -> [ChannelTab] {
+        await MainActor.run { MockMediaRepository.shared.channels(for: mode) }
+    }
+
+    func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult {
+        guard cursor.isEmpty else {
+            throw Self.unsupported
+        }
+        let snapshot = await MainActor.run { MockMediaRepository.shared.feed(mode: mode, channelId: channelId, filterChip: nil) }
+        return PagedFeedResult(snapshot: snapshot, filters: [], nextCursor: "", hasMore: false)
+    }
+
+    func detail(for card: MediaCard) async throws -> MediaDetailData {
+        await MainActor.run { MockMediaRepository.shared.detail(for: card) }
+    }
+
+    func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult {
+        let items = await MainActor.run { MockMediaRepository.shared.comments(for: card) }
+        return PagedCommentResult(items: items, nextCursor: "", hasMore: false)
+    }
+
+    func chapter(bookId: String, itemId: String) async throws -> ReadChapterData {
+        throw Self.unsupported
+    }
+
+    func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData] {
+        await MainActor.run { MockMediaRepository.shared.search(query: query, mode: mode) }
+    }
+
+    func hotKeywords(for mode: ModeID) async throws -> [String] {
+        await MainActor.run { MockMediaRepository.shared.hotKeywords(for: mode) }
+    }
+
+    func history(limit: Int) async throws -> [MediaCard] {
+        await MainActor.run { Array(AppStore.shared.watchHistory.prefix(limit)) }
+    }
+
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, keepLive: Bool) async throws -> PlaySessionData {
+        throw Self.unsupported
+    }
+
+    func tvboxSources() async throws -> [TvboxSourceItem] {
+        await MainActor.run { MockMediaRepository.shared.tvboxSources() }
+    }
+
+    func liveGroups() async throws -> [LiveGroupItem] {
+        throw Self.unsupported
+    }
+
+    func diskList(sourceId: String, path: String) async throws -> [DiskEntryItem] {
+        throw Self.unsupported
+    }
+
+    func companionStatus() async throws -> CompanionStatusSnapshot {
+        throw Self.unsupported
+    }
+
+    func settings(local: AppSettings) async throws -> AppSettings {
+        local
+    }
+
+    func saveSettings(_ settings: AppSettings) async throws -> AppSettings {
+        settings
     }
 }

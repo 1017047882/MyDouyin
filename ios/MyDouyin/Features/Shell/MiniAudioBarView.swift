@@ -161,7 +161,8 @@ final class MiniAudioBarView: UIView {
             mood: track.card.artworkMood,
             monogram: "",
             bookStyle: false,
-            showBottomScrim: false
+            showBottomScrim: false,
+            coverURL: track.card.coverURL
         )
         titleLabel.text = track.trackTitle
         subtitleLabel.text = "\(track.anchor) · \(track.albumTitle)"
@@ -342,6 +343,7 @@ final class UnifiedBottomDockView: UIView {
         let accent = Theme.accent(for: track.card.source)
         audioControlButton.configure(
             mood: track.card.artworkMood,
+            coverURL: track.card.coverURL,
             progress: track.progress,
             accent: accent,
             accessibilityLabel: "展开播放器：\(track.trackTitle)"
@@ -602,7 +604,7 @@ private final class AudioOrbControl: UIControl {
         CATransaction.commit()
     }
 
-    func configure(mood: ArtworkMood, progress: Double, accent: UIColor, accessibilityLabel: String) {
+    func configure(mood: ArtworkMood, coverURL: URL?, progress: Double, accent: UIColor, accessibilityLabel: String) {
         currentProgress = min(max(CGFloat(progress), 0.04), 1.0)
         currentAccent = accent
         self.accessibilityLabel = accessibilityLabel
@@ -611,7 +613,8 @@ private final class AudioOrbControl: UIControl {
             mood: mood,
             monogram: "",
             bookStyle: false,
-            showBottomScrim: false
+            showBottomScrim: false,
+            coverURL: coverURL
         )
         CATransaction.begin()
         CATransaction.setDisableActions(true)

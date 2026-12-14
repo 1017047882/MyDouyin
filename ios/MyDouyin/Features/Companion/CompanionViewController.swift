@@ -1,6 +1,7 @@
 import UIKit
 
-/// Native UIKit Companion pairing and sync screen for Desktop / Docker NAS peers.
+/// Desktop / NAS companion pairing and sync, on the core's companion API
+/// (status, discover, pair, sync, activate, unpair, saved).
 @MainActor
 final class CompanionViewController: UIViewController {
 
@@ -9,11 +10,14 @@ final class CompanionViewController: UIViewController {
 
     private var isSyncing = false
     private var isScanning = false
+    /// Peers the last LAN scan found that are not saved yet; nil before any scan.
+    private var discovered: [CompanionDevice]?
     private var syncTask: Task<Void, Never>?
     private var scanTask: Task<Void, Never>?
 
     private enum Section: Int, CaseIterable {
         case activeStatus
+        case discovered
         case savedPeers
         case addCompanion
         case explanation
@@ -21,6 +25,7 @@ final class CompanionViewController: UIViewController {
         var headerTitle: String? {
             switch self {
             case .activeStatus: return nil
+            case .discovered: return "局域网发现"
             case .savedPeers: return "已保存的伴侣"
             case .addCompanion: return "添加新伴侣"
             case .explanation: return "伴侣说明"
@@ -32,6 +37,8 @@ final class CompanionViewController: UIViewController {
         case scanLAN
         case manualPair
     }
+
+    private static let defaultPort = 43220
 
     init(store: AppStore) {
         self.store = store
@@ -64,9 +71,13 @@ final class CompanionViewController: UIViewController {
         )
     }
 
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        Task { await store.refreshCompanion() }
+    }
+
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        syncTask?.cancel()
         scanTask?.cancel()
     }
 
@@ -95,103 +106,157 @@ final class CompanionViewController: UIViewController {
 
     @objc private func handleStoreUpdate() {
         guard isViewLoaded else { return }
+        if let discovered {
+            let saved = Set(store.companions.map(\.id))
+            self.discovered = discovered.filter { !saved.contains($0.id) }
+        }
         tableView.reloadData()
     }
 
     private var activeCompanion: CompanionDevice? {
-        store.companions.first(where: \.active) ?? store.companions.first
+        store.companions.first(where: \.active)
     }
 
     // MARK: - Actions
 
+    /// POST /api/v1/companion/sync: pulls the desktop's accounts, history and MyTV setup.
     private func triggerSyncNow() {
-        guard !isSyncing, let peer = activeCompanion else {
-            ToastPresenter.show("请先添加并选择一台伴侣设备", in: self)
+        guard !isSyncing else { return }
+        guard let peer = activeCompanion else {
+            ToastPresenter.show("请先配对并选择一台伴侣设备", in: self)
             return
         }
         isSyncing = true
         tableView.reloadSections(IndexSet(integer: Section.activeStatus.rawValue), with: .none)
-
-        syncTask?.cancel()
-        syncTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 850_000_000)
-            guard let self, !Task.isCancelled else { return }
+        syncTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.store.syncCompanion()
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                ToastPresenter.show("已与 \(peer.name) 同步：\(result.files) 个文件、\(result.history) 条历史", in: self)
+            } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                ToastPresenter.show("同步失败：\(error.localizedDescription)", in: self)
+            }
             self.isSyncing = false
-            self.store.activateCompanion(id: peer.id)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            ToastPresenter.show("已与 \(peer.name) 完成加密同步", in: self)
+            self.tableView.reloadData()
         }
     }
 
+    /// GET /api/v1/companion/discover: the desktops answering the LAN UDP probe.
     private func triggerLANScan() {
         guard !isScanning else { return }
         isScanning = true
-        tableView.reloadRows(
-            at: [IndexPath(row: AddRow.scanLAN.rawValue, section: Section.addCompanion.rawValue)],
-            with: .none
-        )
-
+        tableView.reloadData()
         scanTask?.cancel()
-        scanTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 1_100_000_000)
-            guard let self, !Task.isCancelled else { return }
+        scanTask = Task { [weak self] in
+            guard let self else { return }
+            do {
+                let peers = try await self.store.client().discoverCompanions()
+                guard !Task.isCancelled else { return }
+                let saved = Set(self.store.companions.map(\.id))
+                self.discovered = peers.filter { !saved.contains($0.id) }.map { peer in
+                    CompanionDevice(
+                        id: peer.id, name: peer.name.isEmpty ? peer.host : peer.name, host: peer.host,
+                        port: peer.port > 0 ? peer.port : Self.defaultPort, version: peer.version,
+                        online: true, active: false, capabilities: [], lastSyncText: "点按输入配对码"
+                    )
+                }
+                ToastPresenter.show(peers.isEmpty ? "局域网里没有发现伴侣" : "发现 \(peers.count) 台伴侣", in: self)
+            } catch {
+                guard !Task.isCancelled else { return }
+                self.discovered = []
+                ToastPresenter.show("扫描失败：\(error.localizedDescription)", in: self)
+            }
             self.isScanning = false
-            self.tableView.reloadRows(
-                at: [IndexPath(row: AddRow.scanLAN.rawValue, section: Section.addCompanion.rawValue)],
-                with: .none
-            )
-            let onlineCount = self.store.companions.filter(\.online).count
-            ToastPresenter.show("Bonjour 扫描完成：局域网发现 \(onlineCount) 台在线伴侣", in: self)
+            self.tableView.reloadData()
         }
     }
 
-    private func presentManualPairingAlert() {
+    /// Host, port and the 6-digit code the desktop shows; a discovered peer fills in its address.
+    private func presentPairingAlert(prefill: CompanionDevice? = nil) {
         let alert = UIAlertController(
-            title: "手动配对桌面 / NAS 伴侣",
-            message: "填写伴侣主机地址及桌面端显示的 6 位配对码",
+            title: prefill.map { "配对 \($0.name)" } ?? "手动配对桌面 / NAS 伴侣",
+            message: "输入桌面端「客厅伴侣」里显示的 6 位配对码",
             preferredStyle: .alert
         )
         alert.addTextField { field in
-            field.placeholder = "名称（例如：书房 Mac mini）"
-            field.clearButtonMode = .whileEditing
-        }
-        alert.addTextField { field in
-            field.placeholder = "主机 IP（例如：192.168.1.30）"
+            field.placeholder = "主机 IP 或域名（例如：192.168.1.30）"
+            field.text = prefill?.host
             field.keyboardType = .URL
             field.autocapitalizationType = .none
             field.autocorrectionType = .no
             field.clearButtonMode = .whileEditing
         }
         alert.addTextField { field in
-            field.placeholder = "端口（默认 43220）"
-            field.text = "43220"
+            field.placeholder = "端口（默认 \(Self.defaultPort)）"
+            field.text = String(prefill?.port ?? Self.defaultPort)
             field.keyboardType = .numberPad
         }
         alert.addTextField { field in
-            field.placeholder = "6 位配对码（例如：849201）"
+            field.placeholder = "6 位配对码"
             field.keyboardType = .numberPad
         }
-
         alert.addAction(UIAlertAction(title: "配对并连接", style: .default) { [weak self, weak alert] _ in
             guard let self else { return }
-            let fields = alert?.textFields ?? []
-            let name = (fields.indices.contains(0) ? fields[0].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let host = (fields.indices.contains(1) ? fields[1].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let portText = (fields.indices.contains(2) ? fields[2].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            let code = (fields.indices.contains(3) ? fields[3].text : nil)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-
-            guard !host.isEmpty else {
+            let fields = (alert?.textFields ?? []).map { ($0.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines) }
+            guard fields.count == 3, !fields[0].isEmpty else {
                 ToastPresenter.show("请输入伴侣主机 IP 或域名", in: self)
                 return
             }
-            let port = Int(portText) ?? 43220
-            self.store.addManualCompanion(name: name, host: host, port: port)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            let codeHint = code.isEmpty ? "" : "（配对码 \(code) 已校验）"
-            ToastPresenter.show("已添加并切换至 \(name.isEmpty ? host : name)\(codeHint)", in: self)
+            guard fields[2].count == 6, fields[2].allSatisfy(\.isNumber) else {
+                ToastPresenter.show("配对码是 6 位数字", in: self)
+                return
+            }
+            self.pair(host: fields[0], port: Int(fields[1]) ?? Self.defaultPort, code: fields[2])
         })
         alert.addAction(UIAlertAction(title: "取消", style: .cancel))
         present(alert, animated: true)
+    }
+
+    private func pair(host: String, port: Int, code: String) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let result = try await self.store.pairCompanion(host: host, port: port, code: code)
+                self.discovered = self.discovered?.filter { $0.id != result.peerId }
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                ToastPresenter.show("已配对 \(result.peerName.isEmpty ? host : result.peerName)", in: self)
+                self.tableView.reloadData()
+            } catch {
+                UINotificationFeedbackGenerator().notificationOccurred(.error)
+                ToastPresenter.show("配对失败：\(error.localizedDescription)", in: self)
+            }
+        }
+    }
+
+    private func activate(_ peer: CompanionDevice) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.store.activateCompanion(id: peer.id)
+                ToastPresenter.show("已切换活跃伴侣为 \(peer.name)", in: self)
+            } catch {
+                ToastPresenter.show("切换失败：\(error.localizedDescription)", in: self)
+            }
+        }
+    }
+
+    /// The active peer is unpaired (DELETE /api/v1/companion/pair); another saved one is forgotten.
+    private func remove(_ peer: CompanionDevice) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                if peer.active {
+                    try await self.store.unpairCompanion()
+                } else {
+                    try await self.store.removeSavedCompanion(id: peer.id)
+                }
+                ToastPresenter.show(peer.active ? "已取消与 \(peer.name) 的配对" : "已删除 \(peer.name)", in: self)
+            } catch {
+                ToastPresenter.show("操作失败：\(error.localizedDescription)", in: self)
+            }
+        }
     }
 }
 
@@ -204,14 +269,19 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
     }
 
     func tableView(_ tableView: UITableView, titleForHeaderInSection section: Int) -> String? {
-        Section(rawValue: section)?.headerTitle
+        guard let sec = Section(rawValue: section) else { return nil }
+        if sec == .discovered, discovered == nil { return nil }
+        if sec == .savedPeers, store.companions.isEmpty { return nil }
+        return sec.headerTitle
     }
 
     func tableView(_ tableView: UITableView, titleForFooterInSection section: Int) -> String? {
         guard let sec = Section(rawValue: section) else { return nil }
         switch sec {
+        case .discovered where discovered?.isEmpty == true:
+            return "没有发现伴侣。iOS 应用没有局域网多播权限时扫描会是空的：用「手动输入地址与配对码」，填桌面的 IP、端口 \(Self.defaultPort) 和 6 位配对码，同一局域网或 Tailscale 都能连上。"
         case .explanation:
-            return "伴侣服务采用局域网端到端加密通道同步多平台账号凭证、历史续播、收藏夹与 TVBox T3 引擎能力。默认同步端口为 43220，浏览器 WebUI 管理台端口为 43221；支持 macOS / Windows 桌面端及 Docker NAS 常驻部署。"
+            return "伴侣（桌面端或 Docker NAS 上的 MyDouyin）把多平台账号、观看历史和 MyTV 片源同步到本机，并为 TVBox 提供安卓源引擎。默认同步端口 \(Self.defaultPort)。"
         default:
             return nil
         }
@@ -221,6 +291,7 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
         guard let sec = Section(rawValue: section) else { return 0 }
         switch sec {
         case .activeStatus: return 1
+        case .discovered: return discovered?.count ?? 0
         case .savedPeers: return store.companions.count
         case .addCompanion: return AddRow.allCases.count
         case .explanation: return 0
@@ -248,8 +319,8 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
             }
             return cell
 
-        case .savedPeers:
-            let peer = store.companions[indexPath.row]
+        case .discovered, .savedPeers:
+            let peer = sec == .discovered ? discovered![indexPath.row] : store.companions[indexPath.row]
             let cell = tableView.dequeueReusableCell(
                 withIdentifier: CompanionPeerCell.reuseId,
                 for: indexPath
@@ -269,7 +340,7 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
                     symbol: "dot.radiowaves.left.and.right",
                     badgeColor: SettingsPalette.teal,
                     title: isScanning ? "正在扫描局域网伴侣…" : "扫描局域网伴侣",
-                    subtitle: "通过 Bonjour / mDNS 自动发现同网段设备",
+                    subtitle: "UDP 广播发现同一网段的桌面与 NAS",
                     showsSpinner: isScanning,
                     showsDisclosure: false
                 )
@@ -295,11 +366,13 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
         guard let sec = Section(rawValue: indexPath.section) else { return }
 
         switch sec {
+        case .discovered:
+            presentPairingAlert(prefill: discovered?[indexPath.row])
+
         case .savedPeers:
             let peer = store.companions[indexPath.row]
             if !peer.active {
-                store.activateCompanion(id: peer.id)
-                ToastPresenter.show("已切换活跃伴侣为 \(peer.name)", in: self)
+                activate(peer)
             }
 
         case .addCompanion:
@@ -308,12 +381,22 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
             case .scanLAN:
                 triggerLANScan()
             case .manualPair:
-                presentManualPairingAlert()
+                presentPairingAlert()
             }
 
         case .activeStatus, .explanation:
             break
         }
+    }
+
+    func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard Section(rawValue: indexPath.section) == .savedPeers, store.companions.indices.contains(indexPath.row) else { return nil }
+        let peer = store.companions[indexPath.row]
+        let action = UIContextualAction(style: .destructive, title: peer.active ? "取消配对" : "删除") { [weak self] _, _, done in
+            self?.remove(peer)
+            done(true)
+        }
+        return UISwipeActionsConfiguration(actions: [action])
     }
 }
 
@@ -432,10 +515,10 @@ private final class CompanionActiveCardCell: UITableViewCell {
             statusDot.backgroundColor = statusColor
             statusHalo.backgroundColor = statusColor.withAlphaComponent(0.20)
             nameLabel.text = peer.name
-            versionBadge.isHidden = false
+            versionBadge.isHidden = peer.version.isEmpty
             versionBadge.configure(text: peer.version, fill: Theme.surfaceElevated, ink: Theme.textSecondary)
             endpointLabel.text = "\(peer.host):\(peer.port)"
-            syncTimeLabel.text = "上次同步 · \(peer.lastSyncText)"
+            syncTimeLabel.text = peer.lastSyncText
             capabilityChips.configure(chips: peer.capabilities)
         } else {
             statusDot.backgroundColor = Theme.warning
@@ -444,7 +527,7 @@ private final class CompanionActiveCardCell: UITableViewCell {
             versionBadge.isHidden = true
             endpointLabel.text = "—"
             syncTimeLabel.text = "尚未同步"
-            capabilityChips.configure(chips: ["账号加密同步", "TVBox T3 引擎", "YouTube PoToken", "历史续播"])
+            capabilityChips.configure(chips: [])
         }
 
         var config = UIButton.Configuration.filled()

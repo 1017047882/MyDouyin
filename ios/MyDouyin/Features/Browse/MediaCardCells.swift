@@ -239,7 +239,8 @@ final class HeroSpotlightCell: UICollectionViewCell {
             topLeftAccent: accent.withAlphaComponent(0.92),
             progress: card.progressFraction,
             progressAccent: accent,
-            showBottomScrim: false
+            showBottomScrim: false,
+            coverURL: card.coverURL
         )
 
         titleLabel.text = card.title
@@ -385,10 +386,11 @@ final class ShortVideoCardCell: UICollectionViewCell {
             topLeftText: card.badge.isEmpty ? nil : card.badge,
             bottomRightText: card.formattedDuration.isEmpty ? nil : card.formattedDuration,
             progress: card.progressFraction,
-            progressAccent: accent
+            progressAccent: accent,
+            coverURL: card.coverURL
         )
         titleLabel.text = card.title
-        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 9)
+        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 9, avatarURL: card.authorAvatarURL)
         authorLabel.text = card.author
         likesLabel.text = card.likeCountText
         heartIcon.isHidden = card.likeCountText.isEmpty
@@ -498,7 +500,8 @@ final class DramaPosterCardCell: UICollectionViewCell {
             bottomRightText: bottomTag,
             progress: card.progressFraction,
             progressAccent: accent,
-            bookStyle: card.source == .fanqie
+            bookStyle: card.source == .fanqie,
+            coverURL: card.coverURL
         )
 
         titleLabel.text = card.title
@@ -604,7 +607,8 @@ final class LandscapeVideoCardCell: UICollectionViewCell {
             monogram: card.artworkMonogram,
             bottomRightText: card.formattedDuration.isEmpty ? nil : card.formattedDuration,
             progress: card.progressFraction,
-            progressAccent: accent
+            progressAccent: accent,
+            coverURL: card.coverURL
         )
 
         modeIconView.isHidden = !showModeBadge
@@ -726,7 +730,8 @@ final class LiveRoomCardCell: UICollectionViewCell {
         artworkView.configure(
             mood: card.artworkMood,
             monogram: card.artworkMonogram,
-            topRightText: card.categoryTag.isEmpty ? nil : card.categoryTag
+            topRightText: card.categoryTag.isEmpty ? nil : card.categoryTag,
+            coverURL: card.coverURL
         )
         livePill.configure(
             text: "LIVE",
@@ -745,7 +750,7 @@ final class LiveRoomCardCell: UICollectionViewCell {
             )
         }
         titleLabel.text = card.title
-        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 9)
+        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 9, avatarURL: card.authorAvatarURL)
         streamerLabel.text = card.author
         qualityLabel.text = card.publishedText
     }
@@ -892,7 +897,8 @@ final class BookListRowCell: UICollectionViewCell {
             mood: card.artworkMood,
             monogram: card.artworkMonogram,
             bookStyle: true,
-            showBottomScrim: false
+            showBottomScrim: false,
+            coverURL: card.coverURL
         )
         titleLabel.text = card.title
         authorLabel.text = card.author
@@ -1064,7 +1070,8 @@ final class AudioRowCell: UICollectionViewCell {
             progress: card.progressFraction,
             progressAccent: accent,
             bookStyle: true,
-            showBottomScrim: false
+            showBottomScrim: false,
+            coverURL: card.coverURL
         )
 
         titleLabel.text = card.title
@@ -1213,7 +1220,8 @@ final class HongguoCompactRowCell: UICollectionViewCell {
             progress: card.progressFraction,
             progressAccent: accent,
             bookStyle: true,
-            showBottomScrim: false
+            showBottomScrim: false,
+            coverURL: card.coverURL
         )
         titleLabel.text = card.title
 
@@ -1515,7 +1523,8 @@ final class CinematicHeroCell: UICollectionViewCell {
         artworkView.configure(
             mood: card.artworkMood,
             monogram: "",
-            showBottomScrim: false
+            showBottomScrim: false,
+            coverURL: card.coverURL
         )
 
         titleLabel.text = card.title
@@ -1815,7 +1824,8 @@ final class RankedPosterCardCell: UICollectionViewCell {
             progress: card.progressFraction,
             progressAccent: accent,
             bookStyle: card.source == .fanqie,
-            showBottomScrim: card.progressFraction > 0.01
+            showBottomScrim: card.progressFraction > 0.01,
+            coverURL: card.coverURL
         )
 
         titleLabel.text = card.title

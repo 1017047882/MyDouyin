@@ -171,6 +171,12 @@ final class MainShellController: UIViewController {
             name: .myDouyinAudioDidChange,
             object: store
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSettingsSaveFailed(_:)),
+            name: .myDouyinSettingsSaveFailed,
+            object: store
+        )
     }
 
     func selectTab(_ tab: AppTab) {
@@ -853,6 +859,14 @@ final class MainShellController: UIViewController {
     @objc private func handleSettingsDidChange() {
         rebuildSidebarModeRows()
         syncAccentColors()
+    }
+
+    /// A toggle the core refused (a debounced save) rolled back; say why over whatever is on screen.
+    @objc private func handleSettingsSaveFailed(_ note: Notification) {
+        let message = note.userInfo?["message"] as? String ?? ""
+        var top: UIViewController = self
+        while let presented = top.presentedViewController { top = presented }
+        ToastPresenter.show("设置未保存：\(message)", in: top)
     }
 
     @objc private func handleAudioDidChange() {

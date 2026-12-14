@@ -16,6 +16,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         AppPlatformChrome.configureWindowScene(windowScene)
 
         let store = AppStore.shared
+        store.bootstrapCore()
         let router = AppRouter(store: store)
         self.router = router
 
@@ -52,6 +53,10 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         applyLaunchArgumentsIfPresent(store: store, router: router, shell: shell, window: window)
     }
 
+    func sceneDidEnterBackground(_ scene: UIScene) {
+        AppStore.shared.flushPendingState()
+    }
+
     /// Supports deterministic preview / screenshot launches (`-appearance light|dark -screen <name>`).
     private func applyLaunchArgumentsIfPresent(
         store: AppStore,
@@ -76,7 +81,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         guard let screenIdx = args.firstIndex(of: "-screen"), screenIdx + 1 < args.count else { return }
         let target = args[screenIdx + 1].lowercased()
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(350))
             let activeVC = shell.activeNavigationController.topViewController ?? shell
             switch target {
             case "browse", "douyin":
@@ -97,7 +103,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 shell.selectTab(.discover)
             case "dramabinge":
                 store.selectMode(.hongguo)
-                if let card = store.repository.feed(mode: .hongguo, channelId: "recommend", filterChip: nil).gridItems.first {
+                if let card = await Self.firstCard(of: .hongguo, store: store) {
                     router.openDramaBinge(card: card, episodeIndex: 11, from: shell)
                 }
             case "bili":
@@ -111,7 +117,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 shell.selectTab(.discover)
             case "ximalaya":
                 store.selectMode(.ximalaya)
-                if let track = store.repository.feed(mode: .ximalaya, channelId: "featured", filterChip: nil).gridItems.first {
+                if let track = await Self.firstCard(of: .ximalaya, store: store) {
                     store.startAudio(from: track)
                 }
                 shell.selectTab(.discover)
@@ -129,28 +135,31 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 router.openCompanion(from: shell.activeNavigationController.topViewController ?? shell)
             case "detail":
                 store.selectMode(.hongguo)
-                if let card = store.repository.feed(mode: .hongguo, channelId: "orbit", filterChip: nil).gridItems.first {
+                if let card = await Self.firstCard(of: .hongguo, store: store) {
                     router.openDetail(for: card, from: activeVC)
                 }
             case "creator":
-                router.openCreator(authorId: "u-yolo", name: "与我同行Yolo", source: .douyin, from: activeVC)
+                if let card = await Self.firstCard(of: .douyin, store: store) {
+                    router.openCreator(authorId: card.authorId, name: card.author, source: .douyin, from: activeVC)
+                }
             case "shortplayer":
-                let items = store.repository.feed(mode: .douyin, channelId: "recommend", filterChip: nil).gridItems
-                router.openShortFeed(items: items, startIndex: 0, from: shell)
+                if let feed = await Self.firstFeed(of: .douyin, store: store) {
+                    router.openShortFeed(items: feed.gridItems, startIndex: 0, from: shell)
+                }
             case "longplayer":
-                if let card = store.repository.feed(mode: .bili, channelId: "app", filterChip: nil).gridItems.first {
+                if let card = await Self.firstCard(of: .bili, store: store) {
                     router.openLongPlayer(card: card, episodeIndex: 0, multiLive: false, from: shell)
                 }
             case "livequad":
-                if let card = store.repository.feed(mode: .live, channelId: "all", filterChip: nil).gridItems.first {
+                if let card = await Self.firstCard(of: .live, store: store) {
                     router.openLongPlayer(card: card, episodeIndex: 0, multiLive: true, from: shell)
                 }
             case "reader":
-                if let book = store.repository.feed(mode: .fanqie, channelId: "shelf", filterChip: nil).gridItems.first {
+                if let book = await Self.firstCard(of: .fanqie, store: store) {
                     router.openNovelReader(book: book, chapterIndex: 17, from: shell)
                 }
             case "audioplayer":
-                if let track = store.repository.feed(mode: .ximalaya, channelId: "featured", filterChip: nil).gridItems.first {
+                if let track = await Self.firstCard(of: .ximalaya, store: store) {
                     store.startAudio(from: track)
                     router.openAudioPlayer(from: shell)
                 }
@@ -158,5 +167,18 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 break
             }
         }
+    }
+
+    /// The first page of the mode's first channel, from the core or the demo data.
+    private static func firstFeed(of mode: ModeID, store: AppStore) async -> FeedSnapshot? {
+        guard let media = try? await store.media(),
+              let channel = try? await store.loadChannels(for: mode).first,
+              let page = try? await media.feed(mode: mode, channelId: channel.id, cursor: "", filter: [:]) else { return nil }
+        return page.snapshot
+    }
+
+    private static func firstCard(of mode: ModeID, store: AppStore) async -> MediaCard? {
+        guard let feed = await firstFeed(of: mode, store: store) else { return nil }
+        return feed.gridItems.first ?? feed.shelves.first?.items.first ?? feed.hero
     }
 }

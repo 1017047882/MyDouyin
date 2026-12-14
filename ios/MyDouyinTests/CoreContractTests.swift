@@ -364,7 +364,7 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(app.defaultMode, .tvbox)
         XCTAssertEqual(app.hiddenModes, [.tiktok])
         XCTAssertEqual(app.preferredQuality, "1080P")
-        XCTAssertEqual(app.biliAudioTier, "无损（跳过杜比）")
+        XCTAssertEqual(app.biliAudioTier, "Hi-Res 无损")
         XCTAssertEqual(app.shortVideoScale, .fitCenter)
         XCTAssertEqual(CoreMediaRepository.coreSettings(from: app, base: core), core, "core → app → core keeps every field")
 
@@ -372,7 +372,7 @@ final class CoreContractTests: XCTestCase {
         edited.appearance = .dark
         edited.danmakuDensity = 0.6
         edited.preferredQuality = "智能"
-        edited.biliAudioTier = "192K 高品质"
+        edited.biliAudioTier = "高音质 192K"
         edited.hiddenModes = [.renren, .youtube]
         edited.shortVideoScale = .cropZoom
         edited.overseasProxyURL = "socks5://127.0.0.1:1080"

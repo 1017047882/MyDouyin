@@ -21,6 +21,10 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         return config
     }
 
+    func applicationWillTerminate(_ application: UIApplication) {
+        AppStore.shared.shutdown()
+    }
+
     override func buildMenu(with builder: any UIMenuBuilder) {
         super.buildMenu(with: builder)
         AppPlatformChrome.buildMenus(with: builder)
