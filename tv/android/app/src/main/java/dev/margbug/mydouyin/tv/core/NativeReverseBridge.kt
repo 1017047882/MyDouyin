@@ -111,10 +111,10 @@ class NativeReverseBridge(
     private val scope: CoroutineScope,
 ) {
     private val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
-    @Volatile private var spider: LocalSpider? = null
+    @Volatile private var spider: SpiderConnection? = null
 
     @Synchronized fun setLocalT3(enabled: Boolean) {
-        if (enabled && spider == null) spider = LocalSpider(context.applicationContext)
+        if (enabled && spider == null) spider = SpiderConnection(context.applicationContext)
         if (!enabled) {
             val old = spider
             spider = null
@@ -193,7 +193,8 @@ class NativeReverseBridge(
             "/health", "/spider/call", "/spider/cancel", "/spider/reset" -> {
                 val runtime = spider
                 if (runtime == null) BridgeResponse(request.id, error = "local T3 disabled")
-                else BridgeResponse(request.id, runtime.handle(request.method, request.params))
+                else runCatching { BridgeResponse(request.id, runtime.handle(request)) }
+                    .getOrElse { BridgeResponse(request.id, error = "T3 service: ${it.javaClass.simpleName}") }
             }
             "webview.eval" -> runCatching {
                 val params = CoreJson.decodeFromJsonElement<WebEvalParams>(request.params)
