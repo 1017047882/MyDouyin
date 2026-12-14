@@ -47,6 +47,7 @@ import dev.margbug.mydouyin.tv.core.NativeReverseBridge
 import dev.margbug.mydouyin.tv.core.PairRequest
 import dev.margbug.mydouyin.tv.core.PlayRequest
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.PostBody
 import dev.margbug.mydouyin.tv.core.QrStart
 import dev.margbug.mydouyin.tv.core.QualityOption
 import dev.margbug.mydouyin.tv.core.ReadChapter
@@ -171,6 +172,7 @@ data class DynamicPostUi(
     val card: MediaCard,
     val selectedImageIndex: Int = 0,
     val fullscreenImage: Boolean = false,
+    val body: PostBody? = null,
 )
 
 /** Computes the initial episode/chapter group so DetailScreen opens on the resumed chapter's range. */
@@ -814,6 +816,7 @@ class AppViewModel internal constructor(
     var restoreFocusKey by mutableStateOf<String?>(null)
     var detail by mutableStateOf<DetailUi?>(null)
         private set
+    private var postJob: Job? = null
     var dynamicPost by mutableStateOf<DynamicPostUi?>(null)
         private set
     var creator by mutableStateOf<CreatorUi?>(null)
@@ -1012,7 +1015,7 @@ class AppViewModel internal constructor(
         val activeDynamic = dynamicPost
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.DYNAMIC_POST && activeDynamic != null && activeDynamic.fullscreenImage) {
             if (input.phase == KeyPhase.DOWN) {
-                val total = parseDynamicPost(activeDynamic.card).allImages.size
+                val total = activeDynamic.body?.images?.size ?: parseDynamicPost(activeDynamic.card).allImages.size
                 when (input.key) {
                     RemoteKey.BACK, RemoteKey.OK -> {
                         setDynamicPostFullscreen(false)
@@ -1071,6 +1074,7 @@ class AppViewModel internal constructor(
         if (prev is RemoteState.Modal && prev.kind == ModalKind.DYNAMIC_POST &&
             (t.state as? RemoteState.Modal)?.kind != ModalKind.DYNAMIC_POST
         ) {
+            postJob?.cancel()
             dynamicPost = null
         }
         if (prev is RemoteState.Modal &&
@@ -1542,8 +1546,27 @@ class AppViewModel internal constructor(
     }
 
     fun openDynamicPost(card: MediaCard) {
+        postJob?.cancel()
         dynamicPost = DynamicPostUi(card)
         intent(UiIntent.OpenModal(ModalKind.DYNAMIC_POST))
+        val c = client ?: return
+        val opusId = card.extra["opusId"] ?: return
+        val ref = buildJsonObject {
+            put("opusId", opusId)
+            card.extra["cvid"]?.let { put("cvid", it) }
+        }
+        postJob = viewModelScope.launch {
+            val body = runCatching {
+                withContext(Dispatchers.Default) { c.detail(card.copy(extra = ref)).postBody }
+            }.getOrNull() ?: return@launch
+            val current = dynamicPost ?: return@launch
+            if (body.blocks.isEmpty()) return@launch
+            dynamicPost = current.copy(
+                body = body,
+                selectedImageIndex = current.selectedImageIndex.coerceIn(0, body.images.lastIndex.coerceAtLeast(0)),
+                fullscreenImage = current.fullscreenImage && body.images.isNotEmpty(),
+            )
+        }
     }
 
     fun selectDynamicPostImage(index: Int, total: Int) {

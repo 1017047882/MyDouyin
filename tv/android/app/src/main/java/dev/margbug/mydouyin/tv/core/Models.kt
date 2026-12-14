@@ -259,6 +259,20 @@ object OptionalCardSerializer : KSerializer<MediaCard?> {
 }
 
 @Serializable
+data class PostRun(val text: String, val url: String = "")
+
+@Serializable
+data class PostBlock(
+    val kind: String,
+    val runs: List<PostRun> = emptyList(),
+    val imageIndex: Int = 0,
+    val ratio: Float = 0f,
+)
+
+@Serializable
+data class PostBody(val title: String = "", val blocks: List<PostBlock>, val images: List<String> = emptyList())
+
+@Serializable
 data class Detail(
     @Serializable(with = OptionalCardSerializer::class)
     val card: MediaCard? = null,
@@ -276,6 +290,7 @@ data class Detail(
     val collected: Boolean = false,
     val canFollow: Boolean = false,
     val followed: Boolean = false,
+    val postBody: PostBody? = null,
 )
 
 @Serializable

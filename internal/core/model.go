@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"time"
 
+	"douyin/internal/bili"
 	"douyin/internal/media"
 )
 
@@ -147,21 +148,22 @@ type Route struct {
 }
 
 type Detail struct {
-	Card               MediaCard   `json:"card"`
-	Description        string      `json:"description"`
-	Tags               []string    `json:"tags"`
-	Year               string      `json:"year"`
-	Area               string      `json:"area"`
-	Actors             []string    `json:"actors"`
-	Routes             []Route     `json:"routes"`
-	ResumeRouteID      string      `json:"resumeRouteId"`
-	ResumeEpisodeIndex int         `json:"resumeEpisodeIndex"`
-	ResumePositionSec  int         `json:"resumePositionSec"`
-	Related            []MediaCard `json:"related"`
-	CanCollect         bool        `json:"canCollect"`
-	Collected          bool        `json:"collected"`
-	CanFollow          bool        `json:"canFollow"`
-	Followed           bool        `json:"followed"`
+	PostBody           *bili.PostBody `json:"postBody,omitempty"`
+	Card               MediaCard      `json:"card"`
+	Description        string         `json:"description"`
+	Tags               []string       `json:"tags"`
+	Year               string         `json:"year"`
+	Area               string         `json:"area"`
+	Actors             []string       `json:"actors"`
+	Routes             []Route        `json:"routes"`
+	ResumeRouteID      string         `json:"resumeRouteId"`
+	ResumeEpisodeIndex int            `json:"resumeEpisodeIndex"`
+	ResumePositionSec  int            `json:"resumePositionSec"`
+	Related            []MediaCard    `json:"related"`
+	CanCollect         bool           `json:"canCollect"`
+	Collected          bool           `json:"collected"`
+	CanFollow          bool           `json:"canFollow"`
+	Followed           bool           `json:"followed"`
 }
 
 type Comment struct {

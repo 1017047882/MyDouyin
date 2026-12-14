@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"douyin/internal/bili"
 )
 
 var updateContract = flag.Bool("update-contract", false, "rewrite testdata/contract_fixtures.json from Go wire types")
@@ -130,6 +132,14 @@ func contractFixtures() map[string]any {
 			},
 			NextCursor: "",
 			HasMore:    false,
+		},
+		"dynamicDetail": Detail{
+			Card: MediaCard{ID: "dyn:202", Source: ModeBili, Title: "图文标题"},
+			PostBody: &bili.PostBody{Title: "图文标题", Images: []string{"https://example.com/post.jpg"}, Blocks: []bili.PostBlock{
+				{Kind: "heading", Runs: []bili.PostRun{{Text: "第一节"}}},
+				{Kind: "image", Ratio: 1.5},
+				{Kind: "quote", Runs: []bili.PostRun{{Text: "来源", URL: "https://example.com/"}}},
+			}},
 		},
 		"detail": Detail{
 			Card:        card,

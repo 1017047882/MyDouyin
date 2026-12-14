@@ -77,6 +77,12 @@ class ContractJsonTest {
         assertEquals("BV1xx411c7mD", detail.card!!.id)
         assertEquals(2700, detail.routes.single().episodes.single().durationSec)
         assertTrue(detail.canCollect)
+        assertNull(detail.postBody)
+        val article = fixture("dynamicDetail", Detail.serializer()).postBody!!
+        assertEquals(listOf("heading", "image", "quote"), article.blocks.map { it.kind })
+        assertEquals("https://example.com/post.jpg", article.images[article.blocks[1].imageIndex])
+        assertEquals(1.5f, article.blocks[1].ratio)
+        assertEquals("https://example.com/", article.blocks.last().runs.single().url)
 
         val placeholderDetail = CoreJson.decodeFromString(Detail.serializer(), """{"card":{},"routes":[]}""")
         assertNull("placeholder card {} is read as absent", placeholderDetail.card)

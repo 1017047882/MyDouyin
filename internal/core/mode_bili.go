@@ -493,6 +493,12 @@ func (b *biliMode) dynamicPostCard(v bili.Video) (MediaCard, bool) {
 		"dynamicType": kind,
 		"dynamicId":   postID,
 	}
+	if post != nil && post.BodyRef.OpusID != "" {
+		extra["opusId"] = post.BodyRef.OpusID
+		if post.BodyRef.CVID != "" {
+			extra["cvid"] = post.BodyRef.CVID
+		}
+	}
 	if avatar := b.e.ImageURL(ModeBili, bili.NormalizeImageURL(v.Owner.Avatar)); avatar != "" {
 		extra["authorAvatar"] = avatar
 	}
@@ -749,6 +755,23 @@ const (
 )
 
 func (b *biliMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
+	if id, ok := strings.CutPrefix(q.ID, "dyn:"); ok {
+		svc, ok := b.service().(bili.PostBodyService)
+		if !ok {
+			return Detail{}, ErrUnsupported("动态正文暂不可用")
+		}
+		opusID, _ := q.Extra["opusId"].(string)
+		if opusID == "" {
+			opusID = id
+		}
+		cvid, _ := q.Extra["cvid"].(string)
+		body, err := svc.PostBody(ctx, bili.PostRef{OpusID: opusID, CVID: cvid})
+		if err != nil {
+			return Detail{}, err
+		}
+		body.Images = b.proxyBiliImages(body.Images)
+		return Detail{Card: MediaCard{ID: q.ID, Source: ModeBili, Title: body.Title}, PostBody: &body}, nil
+	}
 	t, err := parseBiliID(q.ID)
 	if err != nil {
 		return Detail{}, err
