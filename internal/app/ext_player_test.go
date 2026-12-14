@@ -771,9 +771,7 @@ func TestExtEnhanceSettingsPersistenceAndMpvArgs(t *testing.T) {
 	}
 	tt.Frame()
 	for _, label := range []string{"画质超分", "清晰增强", "120 帧"} {
-		if err := clickScrolled(tt, label); err != nil {
-			t.Fatalf("click %q: %v; texts=%q", label, err, tt.Texts())
-		}
+		clickScrolled(t, tt, label)
 		tt.Frame()
 	}
 	want := extEnhance{Upscale: "hq", Picture: "vivid", Interp: "120"}

@@ -63,28 +63,34 @@ func newPipTester(a *app, width, height int) *ui.Tester {
 // newTester shows a's window at its usual size.
 func newTester(a *app) *ui.Tester { return newTesterSized(a, 1100, 760) }
 
-// clickScrolled clicks label in the settings body, scrolling it down first
-// when the row is below the fold.
+// clickScrolled clicks label in the settings body, scrolling the row into view
+// when it starts out of view.
 //
-// How many rows fit in the settings body depends on the UI font's line height:
-// CI renders with fonts-wqy-microhei, while a desktop with 思源黑体 / Source Han
-// Sans fits fewer rows in the same 1100x760 tester, so a fixed scroll count per
-// test made the row land one line out of view ("has no visible area", or
-// "outside the window" once it is off the bottom edge).
-func clickScrolled(tt *ui.Tester, label string) error {
-	var err error
-	for range 12 {
-		if err = tt.Click(label); err == nil {
-			return nil
+// How many rows fit depends on the UI font's line height. CI installs
+// fonts-wqy-microhei; a desktop without it renders taller lines, fits fewer
+// rows in the same tester, and a fixed scroll count per test leaves the row one
+// line out of view ("has no visible area", or "outside the window" once it is
+// past the bottom edge).
+func clickScrolled(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	for range 40 {
+		err := tt.Click(label)
+		if err == nil {
+			return
 		}
 		msg := err.Error()
 		if !strings.Contains(msg, "no visible area") && !strings.Contains(msg, "outside the window") {
-			return err
+			t.Fatalf("click %s: %v", label, err)
 		}
-		tt.Scroll(640, 420, 0, 100)
+		dy := float32(120)
+		if r, ok := tt.Find(label); ok && r.Y < 300 {
+			dy = -120
+		}
+		tt.Scroll(600, 360, 0, dy)
+		tt.Advance(100 * time.Millisecond)
 		tt.Frame()
 	}
-	return err
+	t.Fatalf("could not scroll %q into view", label)
 }
 
 // ready gives s a player, as once its video has loaded.
