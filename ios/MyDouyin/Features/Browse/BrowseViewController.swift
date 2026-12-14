@@ -8,8 +8,8 @@ final class BrowseViewController: UIViewController {
 
     private enum BrowseSection {
         case cinematicHero(items: [MediaCard])
-        /// The page's server filter groups, one chip row each.
-        case filterBar(groups: [FilterGroupItem])
+        /// The page's server filter groups, one chip row each; folded, only the first row shows.
+        case filterBar(groups: [FilterGroupItem], expanded: Bool)
         case status(BrowseStatus)
         case diskRows([DiskRow])
         case multiLiveCallout
@@ -28,7 +28,7 @@ final class BrowseViewController: UIViewController {
         var itemCount: Int {
             switch self {
             case .cinematicHero(let items): return items.count
-            case .filterBar(let groups): return groups.count
+            case .filterBar(let groups, let expanded): return expanded ? groups.count : min(groups.count, 1)
             case .status: return 1
             case .diskRows(let rows): return rows.count
             case .multiLiveCallout: return 1
@@ -168,6 +168,8 @@ final class BrowseViewController: UIViewController {
     private var sections: [BrowseSection] = []
     /// The chosen value per filter group key; reset when the channel changes.
     private var selectedFilter: [String: String] = [:]
+    /// The filter rows past the first are open; reset with `selectedFilter`.
+    private var filtersExpanded = false
     private var feedStates: [FeedKey: FeedState] = [:]
     private var feedTasks: [FeedKey: Task<Void, Never>] = [:]
     private var diskStack: [DiskLocation] = []
@@ -356,6 +358,33 @@ final class BrowseViewController: UIViewController {
         }
         updateCollectionViewInsets()
         refreshBottomOverlayInset()
+        updateEdgeFade(channelCollectionView)
+        updateEdgeFade(immersiveChannelCollectionView)
+    }
+
+    /// Fades a tab strip's edge where titles run on past it, so a cut title reads as "more this way".
+    private func updateEdgeFade(_ strip: UICollectionView) {
+        let mask: CAGradientLayer
+        if let existing = strip.layer.mask as? CAGradientLayer {
+            mask = existing
+        } else {
+            mask = CAGradientLayer()
+            mask.startPoint = CGPoint(x: 0, y: 0.5)
+            mask.endPoint = CGPoint(x: 1, y: 0.5)
+            strip.layer.mask = mask
+        }
+        let width = max(strip.bounds.width, 1)
+        let fade = min(18 / width, 0.25)
+        let clippedLeft = strip.contentOffset.x > 1
+        let clippedRight = strip.contentOffset.x + width < strip.contentSize.width - 1
+        let solid = UIColor.black.cgColor
+        mask.colors = [clippedLeft ? UIColor.clear.cgColor : solid, solid, solid, clippedRight ? UIColor.clear.cgColor : solid]
+        mask.locations = [0, NSNumber(value: fade), NSNumber(value: 1 - fade), 1]
+        // The mask lives in the scroll view's bounds, which move as it scrolls.
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mask.frame = strip.bounds
+        CATransaction.commit()
     }
 
     /// Synchronizes active mode/channel from `AppStore` when switched externally (e.g. shortcuts / deep links).
@@ -1037,6 +1066,7 @@ final class BrowseViewController: UIViewController {
         channels = store.channels(for: mode)
         channelsError = nil
         selectedFilter = [:]
+        filtersExpanded = false
         diskStack = []
         loadChannels(for: mode)
 
@@ -1076,6 +1106,7 @@ final class BrowseViewController: UIViewController {
 
         if renderedMode != mode || renderedChannelId != currentChannel?.id {
             selectedFilter = [:]
+            filtersExpanded = false
             diskStack = []
         }
         renderedMode = mode
@@ -1353,7 +1384,7 @@ final class BrowseViewController: UIViewController {
 
         if !state.filters.isEmpty {
             let heroCount = hasHero(result) ? 1 : 0
-            result.insert(.filterBar(groups: state.filters), at: heroCount)
+            result.insert(.filterBar(groups: state.filters, expanded: filtersExpanded), at: heroCount)
         }
 
         let hasCards = !feed.gridItems.isEmpty || !feed.shelves.isEmpty || feed.hero != nil
@@ -1765,6 +1796,11 @@ final class BrowseViewController: UIViewController {
 
 extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDelegate, UICollectionViewDelegateFlowLayout {
     func scrollViewDidScroll(_ scrollView: UIScrollView) {
+        if scrollView === channelCollectionView || scrollView === immersiveChannelCollectionView,
+           let strip = scrollView as? UICollectionView {
+            updateEdgeFade(strip)
+            return
+        }
         guard scrollView === collectionView else { return }
         syncBrowseHeaderWithScroll()
         let remaining = scrollView.contentSize.height - scrollView.contentOffset.y - scrollView.bounds.height
@@ -1832,16 +1868,31 @@ extension BrowseViewController: UICollectionViewDataSource, UICollectionViewDele
             )
             return cell
 
-        case .filterBar(let groups):
+        case .filterBar(let groups, let expanded):
             guard let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: FilterChipBarCell.reuseId,
                 for: indexPath
             ) as? FilterChipBarCell else { return UICollectionViewCell() }
             let group = groups.indices.contains(indexPath.item) ? groups[indexPath.item] : nil
+            // The first row carries the fold toggle, with how many folded rows are set.
+            var toggle: FilterChipBarCell.Toggle?
+            if indexPath.item == 0, groups.count > 1 {
+                let setCount = groups.dropFirst().filter { group in
+                    let chosen = selectedFilter[group.key] ?? ""
+                    return !chosen.isEmpty && chosen != group.options.first?.value
+                }.count
+                toggle = FilterChipBarCell.Toggle(expanded: expanded, activeCount: setCount) { [weak self] in
+                    guard let self else { return }
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    self.filtersExpanded.toggle()
+                    self.reloadFeedContent(scrollToTop: false)
+                }
+            }
             cell.configure(
                 group: group,
                 selectedValue: group.map { selectedFilter[$0.key] ?? $0.options.first?.value ?? "" } ?? "",
                 accent: Theme.accent(for: store.activeMode),
+                toggle: toggle,
                 onSelect: { [weak self] value in
                     guard let self, let group else { return }
                     self.selectFilter(value, for: group)
@@ -2715,10 +2766,22 @@ private final class BottomTabVeilView: UIView {
 private final class FilterChipBarCell: UICollectionViewCell {
     static let reuseId = "FilterChipBarCell"
 
+    /// The 筛选 button that folds the rows below the first.
+    struct Toggle {
+        let expanded: Bool
+        /// Folded rows set to something other than their first option.
+        let activeCount: Int
+        let action: () -> Void
+    }
+
     private let scrollView = UIScrollView()
     private let chipStack = UIStackView()
+    private let toggleButton = UIButton(type: .system)
+    private var scrollTrailingToToggle: NSLayoutConstraint!
+    private var scrollTrailingToEdge: NSLayoutConstraint!
     private var options: [FilterOptionItem] = []
     private var onSelect: ((String) -> Void)?
+    private var onToggle: (() -> Void)?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2736,11 +2799,24 @@ private final class FilterChipBarCell: UICollectionViewCell {
         chipStack.translatesAutoresizingMaskIntoConstraints = false
         scrollView.addSubview(chipStack)
 
+        toggleButton.isHidden = true
+        toggleButton.setContentHuggingPriority(.required, for: .horizontal)
+        toggleButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        toggleButton.addTarget(self, action: #selector(didTapToggle), for: .touchUpInside)
+        toggleButton.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(toggleButton)
+
+        scrollTrailingToToggle = scrollView.trailingAnchor.constraint(equalTo: toggleButton.leadingAnchor)
+        scrollTrailingToEdge = scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor)
+
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 4),
             scrollView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
             scrollView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            scrollView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            scrollTrailingToEdge,
+
+            toggleButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Theme.Space.md),
+            toggleButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
             chipStack.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor),
             chipStack.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor),
@@ -2758,9 +2834,33 @@ private final class FilterChipBarCell: UICollectionViewCell {
         group: FilterGroupItem?,
         selectedValue: String,
         accent: UIColor,
+        toggle: Toggle?,
         onSelect: @escaping (String) -> Void
     ) {
         self.onSelect = onSelect
+        onToggle = toggle?.action
+        toggleButton.isHidden = toggle == nil
+        // Off before on, so the two trailing pins never hold at once.
+        let pin = toggle == nil ? scrollTrailingToEdge! : scrollTrailingToToggle!
+        let unpin = toggle == nil ? scrollTrailingToToggle! : scrollTrailingToEdge!
+        unpin.isActive = false
+        pin.isActive = true
+        if let toggle {
+            var cfg = UIButton.Configuration.plain()
+            cfg.contentInsets = NSDirectionalEdgeInsets(top: 4, leading: 8, bottom: 4, trailing: 0)
+            cfg.imagePlacement = .trailing
+            cfg.imagePadding = 2
+            cfg.image = UIImage(
+                systemName: toggle.expanded ? "chevron.up" : "chevron.down",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+            )
+            let title = toggle.activeCount > 0 && !toggle.expanded ? "筛选·\(toggle.activeCount)" : "筛选"
+            cfg.attributedTitle = AttributedString(title, attributes: AttributeContainer([
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+            ]))
+            cfg.baseForegroundColor = toggle.activeCount > 0 || toggle.expanded ? accent : Theme.textSecondary
+            toggleButton.configuration = cfg
+        }
 
         let newOptions = group?.options ?? []
         if newOptions != options {
@@ -2781,6 +2881,10 @@ private final class FilterChipBarCell: UICollectionViewCell {
     @objc private func didTapOption(_ sender: UIControl) {
         guard options.indices.contains(sender.tag) else { return }
         onSelect?(options[sender.tag].value)
+    }
+
+    @objc private func didTapToggle() {
+        onToggle?()
     }
 }
 
