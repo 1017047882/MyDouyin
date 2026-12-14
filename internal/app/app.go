@@ -77,6 +77,7 @@ type slot struct {
 	dmTo      time.Duration // how far into the video they are loaded
 	dmLoading bool
 	lastAt    time.Duration // where the view last saw it, which a loop goes back from
+	ranOut    bool          // a seek ran into the end and looped it: watch takes it for the loop (#739)
 	reported  bool          // queued to tell Douyin it was watched (watched.go)
 	comments  *sheet        // its comments, fetched ahead once it played a moment
 
@@ -1854,11 +1855,26 @@ func (a *app) shareTo(v dy.Video, u dy.Sharee) {
 	}()
 }
 
+// seekRunsOut reports whether a seek from at to target, while a video dur long
+// plays, runs into its last second. It ends the video, as playing on to the
+// end does, rather than landing there: Media Foundation may never confirm a
+// seek that close to the end and keeps reporting its target, short of every
+// end check, while the picture loops the last frames (#739).
+func seekRunsOut(paused bool, at, target, dur time.Duration) bool {
+	return !paused && dur > 2*time.Second && target > at && target >= dur-time.Second
+}
+
 // seek has s's video go on from t: its picture a few frames on, its sound
-// at once, its bullet comments loaded again from there.
+// at once, its bullet comments loaded again from there. A seek that runs into
+// the end loops it to the start, as the looping player does, and watch takes
+// that for the end: 连播 goes on to the next video.
 func (a *app) seek(s *slot, t time.Duration) {
 	if s.dec == nil && (s.live == nil || s.v.Live != nil) {
 		return
+	}
+	s.ranOut = seekRunsOut(a.paused, s.at(), t, s.v.Duration)
+	if s.ranOut {
+		t = 0
 	}
 	t = max(0, min(t, s.v.Duration-time.Second))
 	if s.live != nil {
@@ -5453,7 +5469,9 @@ func (a *app) watch(s *slot, at time.Duration) bool {
 			a.preloadNextVideo(a.cur())
 		}
 	}
-	if s.seeking {
+	looped := s.ranOut
+	s.ranOut = false
+	if s.seeking && !looped {
 		// AVPlayer seeks asynchronously; the old position is not a loop.
 		if s.live != nil {
 			if s.live.Seeking() {
@@ -5474,7 +5492,7 @@ func (a *app) watch(s *slot, at time.Duration) bool {
 		s.reported = true
 		a.markWatched(s.v)
 	}
-	looped := at+time.Second < s.lastAt
+	looped = looped || at+time.Second < s.lastAt
 	if looped {
 		s.clearDanmaku()
 		s.dmFrom, s.dmTo, s.dmLoading = 0, 0, false
