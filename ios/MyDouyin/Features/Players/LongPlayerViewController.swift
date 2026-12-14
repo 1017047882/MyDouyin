@@ -35,6 +35,10 @@ final class LongPlayerViewController: UIViewController {
     private var commentsLoadedFor = ""
     private var isLoadingComments = false
     private var commentsError: String?
+    /// The core answered `unsupported` for this card's comments (plugins such as 懂片帝, TVBox, live).
+    private var commentsUnsupported = false
+    /// The stage fills the screen without rotating: vertical videos, and iPad / Mac.
+    private var fillsScreen = false
     private var danmakuSessionId = ""
     private var lastPlayingVisual: Bool?
     /// Extra live streams of the grid, by room index; the main `engine` plays the room it opened with.
@@ -84,6 +88,7 @@ final class LongPlayerViewController: UIViewController {
     private let liveGridButton = UIButton(type: .system)
     private let pipButton = UIButton(type: .system)
     private let moreButton = UIButton(type: .system)
+    private let fullscreenButton = UIButton(type: .system)
 
     private let centerPlayBadge = UIImageView()
 
@@ -266,6 +271,67 @@ final class LongPlayerViewController: UIViewController {
         coordinator.animate { _ in
             self.applyOrientationLayout(for: size)
             self.view.layoutIfNeeded()
+        }
+    }
+
+    override var supportedInterfaceOrientations: UIInterfaceOrientationMask {
+        traitCollection.userInterfaceIdiom == .phone ? .allButUpsideDown : .all
+    }
+
+    override var prefersStatusBarHidden: Bool { isFullscreen }
+    override var prefersHomeIndicatorAutoHidden: Bool { isFullscreen }
+
+    // MARK: - Fullscreen
+
+    private var isFullscreen: Bool {
+        isFullscreen(at: view.bounds.size)
+    }
+
+    /// A phone turned sideways plays full screen; an iPad or Mac window in landscape is only wide.
+    private func isFullscreen(at size: CGSize) -> Bool {
+        fillsScreen || traitCollection.userInterfaceIdiom == .phone && size.width > size.height
+    }
+
+    private var isVerticalVideo: Bool {
+        let size = engine.state.videoSize
+        if size.width > 0, size.height > 0 { return size.height > size.width }
+        return session?.card.isVertical ?? card.isVertical
+    }
+
+    /// A landscape video on a phone turns the phone sideways; a vertical one, or any on iPad / Mac,
+    /// fills the screen where it is.
+    @objc private func didTapFullscreen() {
+        if isFullscreen {
+            exitFullscreen()
+        } else if traitCollection.userInterfaceIdiom == .phone, !isVerticalVideo {
+            requestOrientation(.landscapeRight)
+        } else {
+            setFillsScreen(true)
+        }
+    }
+
+    private func exitFullscreen() {
+        if fillsScreen {
+            setFillsScreen(false)
+        } else {
+            requestOrientation(.portrait)
+        }
+    }
+
+    private func setFillsScreen(_ on: Bool) {
+        fillsScreen = on
+        UIView.animate(withDuration: 0.25) {
+            self.applyOrientationLayout(for: self.view.bounds.size)
+            self.view.layoutIfNeeded()
+        }
+    }
+
+    /// Turns the window; where it cannot turn, the stage fills the screen instead.
+    private func requestOrientation(_ mask: UIInterfaceOrientationMask) {
+        guard let scene = view.window?.windowScene else { return }
+        setNeedsUpdateOfSupportedInterfaceOrientations()
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: mask)) { [weak self] _ in
+            Task { @MainActor in self?.setFillsScreen(mask != .portrait) }
         }
     }
 
@@ -546,6 +612,10 @@ final class LongPlayerViewController: UIViewController {
         configureHUDTextButton(episodesSheetButton, title: "选集")
         episodesSheetButton.addTarget(self, action: #selector(didTapEpisodesSheet), for: .touchUpInside)
 
+        configurePlainHUDIcon(fullscreenButton, systemName: "arrow.up.left.and.arrow.down.right", size: 15)
+        fullscreenButton.accessibilityLabel = "全屏"
+        fullscreenButton.addTarget(self, action: #selector(didTapFullscreen), for: .touchUpInside)
+
         controlsRow.addArrangedSubview(playPauseButton)
         controlsRow.addArrangedSubview(nextEpisodeButton)
         controlsRow.addArrangedSubview(UIView())
@@ -553,6 +623,7 @@ final class LongPlayerViewController: UIViewController {
         controlsRow.addArrangedSubview(qualityButton)
         controlsRow.addArrangedSubview(speedButton)
         controlsRow.addArrangedSubview(episodesSheetButton)
+        controlsRow.addArrangedSubview(fullscreenButton)
 
         bottomBar.addArrangedSubview(scrubRow)
         bottomBar.addArrangedSubview(controlsRow)
@@ -605,6 +676,13 @@ final class LongPlayerViewController: UIViewController {
     private var commentCountDisplay: String {
         if let count = actions?.commentCount, count > 0 { return MediaFormat.compactCount(count) }
         return card.commentCountText.isEmpty ? "\(comments.count)" : card.commentCountText
+    }
+
+    /// With a core, only what the site offers for this video, once its session says so; demo data offers all.
+    private func offers(_ action: PlayAction) -> Bool {
+        guard store.coreClient != nil else { return true }
+        guard let actions else { return false }
+        return action.isOffered(by: actions, source: card.source)
     }
 
     private var isFollowingAuthor: Bool { actions?.canFollow == true ? actions!.followed : isFollowed }
@@ -704,9 +782,17 @@ final class LongPlayerViewController: UIViewController {
     }
 
     private func applyOrientationLayout(for size: CGSize) {
-        let isLandscape = size.width > size.height
+        let isLandscape = size.width > size.height || fillsScreen
         let useMultiGrid = useGrid
         portraitDetailContainer.isHidden = isLandscape
+        let fullscreen = isFullscreen(at: size)
+        fullscreenButton.setImage(UIImage(
+            systemName: fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        ), for: .normal)
+        fullscreenButton.accessibilityLabel = fullscreen ? "退出全屏" : "全屏"
+        setNeedsStatusBarAppearanceUpdate()
+        setNeedsUpdateOfHomeIndicatorAutoHidden()
 
         if isLandscape {
             stagePortraitTop.isActive = false
@@ -1099,11 +1185,16 @@ final class LongPlayerViewController: UIViewController {
         guard tabButtons.count >= 2 else { return }
         tabButtons[0].setTitle("简介", for: .normal)
         tabButtons[1].setTitle("评论 \(commentCountDisplay)", for: .normal)
+        tabButtons[1].isHidden = commentsUnsupported
+        if commentsUnsupported, activeTabIndex == 1 {
+            didTapPortraitTab(tabButtons[0])
+        }
+        updateTabUnderline(animated: false)
     }
 
     private func updateTabUnderline(animated: Bool) {
         guard tabButtons.indices.contains(activeTabIndex) else { return }
-        let width = tabBarContainer.bounds.width / CGFloat(max(tabButtons.count, 1))
+        let width = tabBarContainer.bounds.width / CGFloat(max(tabButtons.filter { !$0.isHidden }.count, 1))
         guard width > 0 else { return }
         let lineW: CGFloat = 32
         tabUnderlineWidth.constant = lineW
@@ -1198,7 +1289,7 @@ final class LongPlayerViewController: UIViewController {
         followButton.addTarget(self, action: #selector(didTapFollowAuthor), for: .touchUpInside)
 
         authorBar.addArrangedSubview(authorControl)
-        authorBar.addArrangedSubview(followButton)
+        if offers(.follow) { authorBar.addArrangedSubview(followButton) }
         detailContentStack.addArrangedSubview(authorBar)
         detailContentStack.setCustomSpacing(12, after: authorBar)
 
@@ -1283,23 +1374,27 @@ final class LongPlayerViewController: UIViewController {
         actionsRow.alignment = .center
         actionsRow.spacing = 0
 
-        let liked = isLikedNow
-        let likeText = actions.map { $0.likeCount > 0 ? MediaFormat.compactCount($0.likeCount) : "" } ?? card.likeCountText
-        let likeCaption = likeText.isEmpty ? (liked ? "已赞" : "点赞") : likeText
-        actionsRow.addArrangedSubview(makeBorderlessActionItem(
-            icon: liked ? "hand.thumbsup.fill" : "hand.thumbsup",
-            caption: likeCaption,
-            active: liked,
-            action: #selector(didTapLikeAction)
-        ))
+        if offers(.like) {
+            let liked = isLikedNow
+            let likeText = actions.map { $0.likeCount > 0 ? MediaFormat.compactCount($0.likeCount) : "" } ?? card.likeCountText
+            let likeCaption = likeText.isEmpty ? (liked ? "已赞" : "点赞") : likeText
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: liked ? "hand.thumbsup.fill" : "hand.thumbsup",
+                caption: likeCaption,
+                active: liked,
+                action: #selector(didTapLikeAction)
+            ))
+        }
 
-        let collected = isCollectedNow
-        actionsRow.addArrangedSubview(makeBorderlessActionItem(
-            icon: collected ? "star.fill" : "star",
-            caption: collected ? "已收藏" : "收藏",
-            active: collected,
-            action: #selector(didTapCollectAction)
-        ))
+        if offers(.collect) {
+            let collected = isCollectedNow
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: collected ? "star.fill" : "star",
+                caption: collected ? "已收藏" : "收藏",
+                active: collected,
+                action: #selector(didTapCollectAction)
+            ))
+        }
 
         if let actions, PlayAction.coin.isOffered(by: actions, source: card.source) {
             actionsRow.addArrangedSubview(makeBorderlessActionItem(
@@ -1310,12 +1405,14 @@ final class LongPlayerViewController: UIViewController {
             ))
         }
 
-        actionsRow.addArrangedSubview(makeBorderlessActionItem(
-            icon: "bubble.right",
-            caption: commentCountDisplay,
-            active: false,
-            action: #selector(didTapOpenCommentsSheet)
-        ))
+        if !commentsUnsupported {
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: "bubble.right",
+                caption: commentCountDisplay,
+                active: false,
+                action: #selector(didTapOpenCommentsSheet)
+            ))
+        }
 
         actionsRow.addArrangedSubview(makeBorderlessActionItem(
             icon: "arrowshape.turn.up.right",
@@ -1812,6 +1909,7 @@ final class LongPlayerViewController: UIViewController {
         refreshPortraitTabTitles()
         rebuildPortraitTabContent()
         rebuildMoreMenu()
+        loadCommentsIfNeeded()
     }
 
     private func startDanmakuIfNeeded() {
@@ -1867,6 +1965,7 @@ final class LongPlayerViewController: UIViewController {
         comments = detail.comments
         commentsLoadedFor = ""
         commentsError = nil
+        commentsUnsupported = false
         isFollowed = detail.followed
         isLiked = false
         actions = nil
@@ -1919,7 +2018,12 @@ final class LongPlayerViewController: UIViewController {
             self.commentsLoadedFor = target.id
             switch result {
             case .success(let page): self.comments = page.items
-            case .failure(let error): self.commentsError = PlaybackEngine.message(for: error)
+            case .failure(let error):
+                if case .server(_, let detail)? = error as? CoreClientError, detail.code == "unsupported" {
+                    self.commentsUnsupported = true
+                    self.rebuildPortraitTabContent()
+                }
+                self.commentsError = PlaybackEngine.message(for: error)
             }
             self.refreshPortraitTabTitles()
             if self.activeTabIndex == 1 { self.rebuildPortraitTabContent() }
@@ -2057,6 +2161,10 @@ final class LongPlayerViewController: UIViewController {
     // MARK: - Actions
 
     @objc private func didTapBack() {
+        if isFullscreen {
+            exitFullscreen()
+            return
+        }
         closeAllPlayback()
         dismiss(animated: true)
     }
@@ -2141,6 +2249,7 @@ final class LongPlayerViewController: UIViewController {
         comments = detail.comments
         commentsLoadedFor = ""
         commentsError = nil
+        commentsUnsupported = false
         isFollowed = detail.followed
         actions = tileEngine(sender.tag)?.state.session?.actions
         isDescriptionExpanded = false
