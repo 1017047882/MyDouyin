@@ -3,6 +3,7 @@
 package media
 
 import (
+	"image"
 	"io"
 	"strings"
 	"time"
@@ -191,6 +192,12 @@ func (p *SourcePlayer) Close() {
 	p.VideoPlayer.Close()
 }
 
+// CurrentImage borrows the presented Source Reader frame on the UI thread.
+func (p *SourcePlayer) CurrentImage() *image.RGBA {
+	img, _ := p.dec.current.Image.(*image.RGBA)
+	return img
+}
+
 // Draw advances at most to the last decoded sample. A stalled reader must
 // leave Position still so the audio synchronizer and watchdog see the stall.
 func (p *SourcePlayer) Draw(c *ui.Context) ui.Element {
@@ -233,6 +240,7 @@ func (p *SourcePlayer) Draw(c *ui.Context) ui.Element {
 			break
 		}
 		if due.Image != nil {
+			p.dec.current = due
 			p.bitmap.Update(due.Image)
 			p.pictures++
 		}
