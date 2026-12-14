@@ -2,6 +2,7 @@ package dev.margbug.mydouyin.tv.core
 
 import android.annotation.SuppressLint
 import android.content.Context
+import android.content.MutableContextWrapper
 import android.graphics.Bitmap
 import android.net.ConnectivityManager
 import android.net.LinkProperties
@@ -148,6 +149,7 @@ class NativeReverseBridge(
         setLocalT3(false)
         bridgeJob?.cancel()
         Handler(Looper.getMainLooper()).post {
+            discardDouyinLogin()
             webView?.destroy()
             webView = null
             pageUrl = null
@@ -209,7 +211,8 @@ class NativeReverseBridge(
     // One hidden WebView, kept across calls: YouTube's BotGuard and base.js signing keep state in the
     // page, so a call for the URL already loaded runs in it again instead of reloading it.
     // Touched on the main thread only, except [pending], which the JS interface thread also reads.
-    private var webView: WebView? = null
+    @Volatile private var webView: WebView? = null
+    private var verifiedLogin: WebView? = null
     private var pageUrl: String? = null
     private var pageReady: CompletableDeferred<Unit>? = null
     private val pending = ConcurrentHashMap<String, CancellableContinuation<String>>()
@@ -234,6 +237,43 @@ class NativeReverseBridge(
 
     private class PageReloadedException : IllegalStateException("页面正在跳转刷新")
 
+    private fun installCallback(view: WebView) {
+        view.addJavascriptInterface(object {
+            @JavascriptInterface fun done(id: String, value: String?) {
+                if (webView === view) pending.remove(id)?.resume(value.orEmpty())
+            }
+            @JavascriptInterface fun fail(id: String, message: String?) {
+                if (webView === view) pending.remove(id)?.resumeWithException(IllegalStateException(message ?: "script failed"))
+            }
+        }, JS_CALLBACK)
+    }
+
+    private fun isDouyinPage(view: WebView): Boolean {
+        val url = view.url ?: return false
+        return WebLoginSite.DOUYIN.allowsNavigation(url) && url.toHttpUrlOrNull()?.host == "www.douyin.com"
+    }
+
+    // Install before the first navigation. WebView exposes new JS interfaces only
+    // after a reload, which would lose the signing state established during login.
+    internal fun prepareDouyinLogin(view: WebView): () -> Boolean {
+        installCallback(view)
+        return {
+            discardDouyinLogin()
+            if (!isDouyinPage(view)) false else {
+                view.webViewClient = WebViewClient()
+                (view.context as? MutableContextWrapper)?.baseContext = context.applicationContext
+                verifiedLogin = view
+                true
+            }
+        }
+    }
+
+    internal fun discardDouyinLogin() {
+        verifiedLogin?.destroy()
+        verifiedLogin = null
+        if (pageUrl == WebLoginSite.DOUYIN.loginUrl || pageUrl == VERIFIED_DOUYIN) pageUrl = null
+    }
+
     /**
      * Runs [WebEvalParams.js] (an expression whose value may be a Promise resolving to a JSON string,
      * internal/core/web.go bridgeEval) in the page at [WebEvalParams.url]. `evaluateJavascript` does not
@@ -246,11 +286,15 @@ class NativeReverseBridge(
                 if (seeds.isNotEmpty() && !params.blank) {
                     val manager = CookieManager.getInstance()
                     val changedLogin = withContext(Dispatchers.IO) { seedWebCookies(manager, params.url, seeds) }
-                    if (changedLogin) pageUrl = null
+                    if (changedLogin) {
+                        pageUrl = null
+                        if (WebLoginSite.DOUYIN.allowsNavigation(params.url)) discardDouyinLogin()
+                    }
                 }
+                val localLogin = seeds.any { it.name == "sessionid" && it.localWeb }
                 var value: String? = null
                 for (attempt in 0..1) {
-                    val view = page(params.url, params.blank)
+                    val view = page(params.url, params.blank, localLogin)
                     try {
                         value = suspendCancellableCoroutine { cont ->
                             val id = "e${++seq}"
@@ -272,17 +316,33 @@ class NativeReverseBridge(
 
     /** The WebView with [url] loaded, or a blank page at its origin, loading it only when it is not the page already open. */
     @SuppressLint("SetJavaScriptEnabled", "JavascriptInterface")
-    private suspend fun page(url: String, blank: Boolean): WebView {
+    internal suspend fun page(url: String, blank: Boolean, localLogin: Boolean): WebView {
+        // CookieManager is shared, so a successful login can leave an already
+        // loaded guest page looking current. Swap views only under evalLock.
+        val login = !blank && url == WebLoginSite.DOUYIN.loginUrl && localLogin
+        val key = when {
+            blank -> "blank:$url"
+            login -> VERIFIED_DOUYIN
+            else -> url
+        }
+        val verified = if (login) verifiedLogin?.takeIf(::isDouyinPage) else null
+        if (verified != null) {
+            verifiedLogin = null
+            webView?.webViewClient = WebViewClient()
+            webView?.destroy()
+            webView = null
+            pageUrl = key
+            pageReady = CompletableDeferred(Unit)
+        } else if (verifiedLogin != null && WebLoginSite.DOUYIN.allowsNavigation(url)) {
+            discardDouyinLogin()
+        }
         val view = webView ?: try {
-            WebView(context).also { v ->
-                configureReverseWebView(v)
-                v.webChromeClient = WebChromeClient()
-                v.addJavascriptInterface(object {
-                    @JavascriptInterface fun done(id: String, value: String?) { pending.remove(id)?.resume(value.orEmpty()) }
-                    @JavascriptInterface fun fail(id: String, message: String?) {
-                        pending.remove(id)?.resumeWithException(IllegalStateException(message ?: "script failed"))
-                    }
-                }, JS_CALLBACK)
+            (verified ?: WebView(context)).also { v ->
+                if (verified == null) {
+                    configureReverseWebView(v)
+                    v.webChromeClient = WebChromeClient()
+                    installCallback(v)
+                }
                 v.webViewClient = object : WebViewClient() {
                     override fun onPageStarted(view: WebView, startedUrl: String?, favicon: Bitmap?) {
                         // A WAF challenge or redirect navigating the page invalidates any in-flight
@@ -334,7 +394,6 @@ class NativeReverseBridge(
             // Many TV ROMs ship without a WebView provider.
             throw IllegalStateException("此电视系统没有可用的 WebView：${t.message}")
         }
-        val key = if (blank) "blank:$url" else url
         if (pageUrl != key) {
             val userAgent = if (WebLoginSite.entries.any { it.allowsNavigation(url) }) {
                 DESKTOP_CHROME_USER_AGENT
@@ -359,6 +418,10 @@ class NativeReverseBridge(
             }
         }
         pageReady?.await()
+        if (login && !isDouyinPage(view)) {
+            pageUrl = null
+            throw IllegalStateException("抖音登录页已跳转，请在本机重新完成网页验证")
+        }
         return view
     }
 
@@ -385,6 +448,7 @@ class NativeReverseBridge(
             return if (info.port > 0) "http://$host:${info.port}" else ""
         }
 
+        private const val VERIFIED_DOUYIN = "verified:douyin"
         private const val JS_CALLBACK = "__mydouyinBridge"
 
         /** The first Chrome whose JavaScript has both async functions (55) and `catch {}` (66). */
@@ -415,6 +479,7 @@ internal class SeedCookie(
     val path: String = "/",
     val httpOnly: Boolean = false,
     val expires: Long = 0,
+    val localWeb: Boolean = false,
 )
 
 private val douyinWriteCookies = setOf("sessionid", "sessionid_ss", "sid_tt", "sid_guard", "passport_csrf_token", "passport_csrf_token_default")

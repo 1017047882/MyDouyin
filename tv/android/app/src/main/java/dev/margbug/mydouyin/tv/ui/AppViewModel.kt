@@ -3054,7 +3054,9 @@ class AppViewModel internal constructor(
         if (webLogin?.importing != true) webLogin = null
     }
 
-    internal fun finishWebLogin(cookieHeader: String?) {
+    internal fun prepareDouyinLogin(view: android.webkit.WebView) = bridge?.prepareDouyinLogin(view)
+
+    internal fun finishWebLogin(cookieHeader: String?, onImported: () -> Unit = {}) {
         val current = webLogin ?: return
         val c = client ?: return
         if (current.importing) return
@@ -3077,6 +3079,7 @@ class AppViewModel internal constructor(
                 return@launch
             }
 
+            onImported()
             webLogin = null
             auth = auth.copy(modes = auth.modes + (m.id to result))
             modes = modes.map { if (it.id == m) it.copy(signedIn = true, needsLogin = false) else it }
@@ -3098,6 +3101,7 @@ class AppViewModel internal constructor(
         val c = client ?: return
         viewModelScope.launch {
             runCatching { c.logout(m) }.onSuccess {
+                if (m == Mode.DOUYIN) bridge?.discardDouyinLogin()
                 if ((remote as? RemoteState.Modal)?.kind == ModalKind.LOGOUT) closeModal()
                 showToast("已退出 ${m.fallbackLabel}")
                 refreshAuth()
