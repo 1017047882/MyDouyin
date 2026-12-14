@@ -221,10 +221,7 @@ private final class PluginMarketCell: UITableViewCell {
         actionButton.setContentHuggingPriority(.required, for: .horizontal)
         spinner.hidesWhenStopped = true
 
-        let titleRow = UIStackView(arrangedSubviews: [titleLabel, statusLabel])
-        titleRow.spacing = Theme.Space.sm
-        titleRow.alignment = .firstBaseline
-        let text = UIStackView(arrangedSubviews: [titleRow, summaryLabel, metaLabel])
+        let text = UIStackView(arrangedSubviews: [titleLabel, statusLabel, summaryLabel, metaLabel])
         text.axis = .vertical
         text.spacing = 3
         text.alignment = .leading
