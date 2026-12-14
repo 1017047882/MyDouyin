@@ -255,14 +255,17 @@ type CommentPostRequest struct {
 }
 
 type PlayRequest struct {
-	Source       Mode           `json:"source"`
-	ID           string         `json:"id"`
-	RouteID      string         `json:"routeId"`
-	EpisodeIndex int            `json:"episodeIndex"`
-	EpisodeID    string         `json:"episodeId"`
-	Quality      string         `json:"quality"`
-	AudioQuality string         `json:"audioQuality,omitempty"`
-	Extra        map[string]any `json:"extra"`
+	Source       Mode   `json:"source"`
+	ID           string `json:"id"`
+	RouteID      string `json:"routeId"`
+	EpisodeIndex int    `json:"episodeIndex"`
+	EpisodeID    string `json:"episodeId"`
+	Quality      string `json:"quality"`
+	AudioQuality string `json:"audioQuality,omitempty"`
+	// AudioTrack is the language track to play (an AudioTracks ID); "" is
+	// the original one.
+	AudioTrack string         `json:"audioTrack,omitempty"`
+	Extra      map[string]any `json:"extra"`
 	// KeepLive keeps the older live sessions playing beside this live one
 	// (a live grid) instead of releasing them.
 	KeepLive bool `json:"keepLive,omitempty"`
@@ -346,6 +349,7 @@ type PlaySession struct {
 	SkipOutroSec        int               `json:"skipOutroSec"`
 	Qualities           []Quality         `json:"qualities"`
 	AudioQualities      []Quality         `json:"audioQualities,omitempty"`
+	AudioTracks         []Quality         `json:"audioTracks,omitempty"` // a dubbed video's languages, when it has more than one
 	Routes              []RouteRef        `json:"routes"`
 	Episodes            []Episode         `json:"episodes"`
 	CurrentEpisodeIndex int               `json:"currentEpisodeIndex"`
@@ -442,6 +446,18 @@ type AuthState struct {
 	CanQR    bool   `json:"canQr"`
 	// CanImport is whether POST /auth/{mode}/import takes cookies.
 	CanImport bool `json:"canImport"`
+	// MultiAccount is whether the mode keeps several logins
+	// (GET /auth/{mode}/accounts); a QR login while signed in adds one.
+	MultiAccount bool `json:"multiAccount,omitempty"`
+}
+
+// SavedAccount is one login a mode keeps (GET /auth/{mode}/accounts).
+type SavedAccount struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Handle string `json:"handle,omitempty"`
+	Avatar string `json:"avatar,omitempty"`
+	Active bool   `json:"active"`
 }
 
 // DownloadRequest is POST /api/v1/downloads: what to play, as a PlayRequest

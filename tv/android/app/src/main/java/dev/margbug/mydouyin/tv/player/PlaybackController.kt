@@ -1009,7 +1009,7 @@ class PlaybackController(
             if (isLowRamDevice) LOW_RAM_TARGET_BUFFER_BYTES else DEFAULT_TARGET_BUFFER_BYTES
 
         /** The rates the speed pickers offer. */
-        val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f)
+        val SPEEDS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 2f, 2.5f, 3f)
 
         internal fun normalizeDefaultSpeed(value: Float): Float = if (value in SPEEDS) value else 1f
 

@@ -95,6 +95,7 @@ import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwitch
 import dev.margbug.mydouyin.tv.ui.modeSupportsQrLogin
 import dev.margbug.mydouyin.tv.ui.nextBiliAudioTier
 import dev.margbug.mydouyin.tv.ui.nextDefaultMode
+import dev.margbug.mydouyin.tv.ui.nextYouTubeQuality
 import dev.margbug.mydouyin.tv.ui.plainNotes
 import dev.margbug.mydouyin.tv.ui.platformSettingsVisibility
 import dev.margbug.mydouyin.tv.ui.release
@@ -103,6 +104,7 @@ import dev.margbug.mydouyin.tv.ui.sleepTimerSettingsSummary
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import dev.margbug.mydouyin.tv.ui.theme.LocalAccent
 import dev.margbug.mydouyin.tv.ui.tvboxProxySummary
+import dev.margbug.mydouyin.tv.ui.youtubeQualityLabel
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -795,6 +797,27 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                         onClick = {
                             set { it.copy(biliAudioQuality = nextBiliAudioTier(it.biliAudioQuality)) }
                         },
+                    )
+                }
+                if (Mode.YOUTUBE !in hidden) {
+                    PhoneHairlineDivider()
+                    SettingsValueRow(
+                        icon = PhoneIcons.Play,
+                        iconTint = Color(0xFFFF0033),
+                        title = "YouTube 默认画质",
+                        subtitle = "无该档时取不超过它的最高画质",
+                        value = youtubeQualityLabel(s.youtubeQuality),
+                        onClick = {
+                            set { it.copy(youtubeQuality = nextYouTubeQuality(it.youtubeQuality)) }
+                        },
+                    )
+                    PhoneHairlineDivider()
+                    SettingsValueRow(
+                        icon = if (vm.youtubeList) PhoneIcons.ListIcon else PhoneIcons.Grid,
+                        iconTint = Color(0xFFFF0033),
+                        title = "YouTube 浏览布局",
+                        value = if (vm.youtubeList) "单列列表" else "网格",
+                        onClick = vm::toggleYouTubeLayout,
                     )
                 }
 

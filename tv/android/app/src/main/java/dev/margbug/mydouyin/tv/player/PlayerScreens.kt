@@ -162,6 +162,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.BottomScrim
 import dev.margbug.mydouyin.tv.ui.Cover
+import dev.margbug.mydouyin.tv.ui.cardMeta
 import dev.margbug.mydouyin.tv.ui.FullscreenImageOverlay
 import dev.margbug.mydouyin.tv.ui.KeyHint
 import dev.margbug.mydouyin.tv.ui.Load
@@ -981,6 +982,7 @@ private fun TouchLongControls(vm: AppViewModel, s: PlaySession, seekPreview: Mut
                     DrawerTab.COLLECTION -> drawerEpisodes(s, tab).let { if (it.current >= 0) "$tabLabel ${it.current + 1}/${it.episodes.size}" else tabLabel }
                     DrawerTab.QUALITY -> s.qualities.firstOrNull { it.active }?.let { "$tabLabel ${it.label}" } ?: tabLabel
                     DrawerTab.AUDIO_QUALITY -> s.audioQualities.firstOrNull { it.active }?.let { "$tabLabel ${it.label}" } ?: tabLabel
+                    DrawerTab.AUDIO_TRACK -> s.audioTracks.firstOrNull { it.active }?.let { "$tabLabel ${it.label}" } ?: tabLabel
                     DrawerTab.SPEED -> "倍速 ${speedText(pb.speed)}"
                     DrawerTab.COMMENTS -> commentTabLabel(s.actions.commentCount)
                     DrawerTab.SLEEP -> sleepTimerButtonLabel(vm.sleepTimer.state)
@@ -1078,7 +1080,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
 }
 
 internal enum class DrawerTab(val label: String) {
-    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
+    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), AUDIO_TRACK("音轨"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
 
     fun labelFor(source: Mode): String = when {
         source == Mode.XIMALAYA && this == ROUTES -> "选集区间"
@@ -1147,6 +1149,7 @@ internal fun drawerTabs(s: PlaySession) = buildList {
     if (!s.isLive && s.chapters.isNotEmpty()) add(DrawerTab.CHAPTERS)
     if (s.qualities.isNotEmpty()) add(DrawerTab.QUALITY)
     if (s.audioQualities.isNotEmpty()) add(DrawerTab.AUDIO_QUALITY)
+    if (s.audioTracks.size > 1) add(DrawerTab.AUDIO_TRACK)
     if (!s.isLive) add(DrawerTab.SPEED)
     if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
@@ -1364,6 +1367,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
                     DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
                     DrawerTab.AUDIO_QUALITY -> itemsIndexed(s.audioQualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, selected = q.active) }
+                    DrawerTab.AUDIO_TRACK -> itemsIndexed(s.audioTracks, key = { i, t -> "${t.id}:$i" }) { _, t -> PillButton(t.label, { if (!t.active) vm.switchAudioTrack(t.id); picked() }, selected = t.active) }
                     DrawerTab.SPEED -> items(PlaybackController.SPEEDS) { sp ->
                         PillButton(speedText(sp), { pb.setPlaybackSpeed(sp); picked() }, selected = pb.speed == sp)
                     }
@@ -2403,7 +2407,7 @@ private fun RelatedWorkRow(card: MediaCard, modifier: Modifier, onClick: () -> U
                     }
                 }
                 Text(card.title, style = MaterialTheme.typography.labelLarge, color = TvColors.text, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                val meta = card.subtitle.ifEmpty { card.author }
+                val meta = cardMeta(card)
                 if (meta.isNotEmpty()) {
                     Text(meta, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
@@ -2894,6 +2898,14 @@ private fun PlaybackOptionsPanel(vm: AppViewModel, s: PlaySession, modifier: Mod
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 s.audioQualities.forEachIndexed { i, q ->
                     PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, focusFirst(s.qualities.isEmpty() && i == audioFocused), selected = q.active)
+                }
+            }
+        }
+        if (s.audioTracks.size > 1) {
+            Text("音轨", style = MaterialTheme.typography.titleMedium, color = TvColors.text)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                s.audioTracks.forEach { t ->
+                    PillButton(t.label, { if (!t.active) vm.switchAudioTrack(t.id); picked() }, selected = t.active)
                 }
             }
         }

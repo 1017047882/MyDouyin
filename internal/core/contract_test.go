@@ -46,6 +46,8 @@ func contractFixtures() map[string]any {
 	settings.DanmakuBlock = []string{"剧透"}
 	settings.PreferredQuality = "1080P"
 	settings.BiliAudioQuality = "flac"
+	settings.YouTubeQuality = 1440
+	settings.DefaultSpeed = 2.5
 	settings.HideDouyinPicks = true
 	settings.HiddenModes = []Mode{ModeTikTok}
 	settings.NewModesDisabled = true
@@ -176,6 +178,7 @@ func contractFixtures() map[string]any {
 			EpisodeID:    "",
 			Quality:      "",
 			AudioQuality: "30280",
+			AudioTrack:   "ja.3",
 			Extra:        map[string]any{},
 		},
 		"playSession": PlaySession{
@@ -202,6 +205,7 @@ func contractFixtures() map[string]any {
 			SkipOutroSec:      0,
 			Qualities:         []Quality{{ID: "80", Label: "1080P 高清", Active: true}},
 			AudioQualities:    []Quality{{ID: "30251", Label: "Hi-Res 无损"}, {ID: "30280", Label: "高音质 192K", Active: true}},
+			AudioTracks:       []Quality{{ID: "ja.3", Label: "日本語（原声）", Active: true}, {ID: "en.4", Label: "English"}},
 			Routes:            []RouteRef{{ID: "route-0", Name: "主线路", Active: true}, {ID: "season", Name: "合集", Episodes: []Episode{{Index: 0, ID: "BV1", Title: "合集第一个"}}}},
 			Episodes:          []Episode{},
 			Chapters:          []Chapter{{Title: "正文", StartSec: 15, EndSec: 90, Cover: "https://example.com/chapter.jpg"}},
@@ -393,8 +397,13 @@ func contractFixtures() map[string]any {
 			"modes": map[Mode]AuthState{
 				ModeBili: {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
 				ModeLive: {SignedIn: false, Account: "", CanQR: false, CanImport: true},
+				ModeYouTube: {SignedIn: true, Account: "Alice", CanQR: true, MultiAccount: true},
 			},
 		},
+		"authAccounts": accountsResponse{Accounts: []SavedAccount{
+			{ID: "dev-a", Name: "Alice", Handle: "@alice", Avatar: "http://127.0.0.1:43210/api/v1/image?url=a", Active: true},
+			{ID: "dev-b", Name: "Bob"},
+		}},
 		"proxyUpdate": map[string]any{
 			"proxyUrl": "http://127.0.0.1:7890",
 		},

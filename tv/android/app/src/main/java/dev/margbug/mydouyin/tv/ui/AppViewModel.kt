@@ -53,6 +53,7 @@ import dev.margbug.mydouyin.tv.core.QrStart
 import dev.margbug.mydouyin.tv.core.QualityOption
 import dev.margbug.mydouyin.tv.core.ReadChapter
 import dev.margbug.mydouyin.tv.core.ReadProgress
+import dev.margbug.mydouyin.tv.core.SavedAccount
 import dev.margbug.mydouyin.tv.core.SearchResponse
 import dev.margbug.mydouyin.tv.core.SearchSection
 import dev.margbug.mydouyin.tv.core.SuggestResponse
@@ -257,6 +258,10 @@ const val READER_TOUCH_FONT_MAX = 36
 const val READER_TOUCH_FONT_DEFAULT = 18
 
 private const val PREF_HONGGUO_LIST = "hongguoList"
+private const val PREF_YOUTUBE_LIST = "youtubeList"
+
+/** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
+internal const val YOUTUBE_WATCH_LATER = "VLWL"
 internal const val PREF_THEME_MODE = "themeMode"
 internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
@@ -514,7 +519,7 @@ private fun PlaySession.playableNextCard(): MediaCard? = nextCard?.takeIf { next
 }
 
 internal fun prefetchKey(r: PlayRequest): String =
-    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}"
+    "${r.source.id}|${r.id}|${r.routeId}|${r.episodeIndex}|${r.episodeId}|${r.quality}|${r.audioQuality}|${r.audioTrack}"
 
 internal fun nextPrefetchRequest(
     session: PlaySession?,
@@ -808,6 +813,15 @@ class AppViewModel internal constructor(
     fun toggleHongguoLayout() {
         hongguoList = !hongguoList
         modePreferences.edit().putBoolean(PREF_HONGGUO_LIST, hongguoList).apply()
+    }
+
+    /** YouTube's browse grid as one column of full-width rows (#758), switched in its header or in settings. */
+    var youtubeList by mutableStateOf(modePreferences.getBoolean(PREF_YOUTUBE_LIST, false))
+        private set
+
+    fun toggleYouTubeLayout() {
+        youtubeList = !youtubeList
+        modePreferences.edit().putBoolean(PREF_YOUTUBE_LIST, youtubeList).apply()
     }
 
     var themeMode by mutableStateOf(loadThemeMode(modePreferences, isTv))
@@ -1914,6 +1928,10 @@ class AppViewModel internal constructor(
                 .onSuccess { a ->
                     detail = detail?.copy(load = Load.Ready(det.copy(collected = a.collected, followed = a.followed)))
                     if (card.source == Mode.FANQIE || card.source == Mode.XIMALAYA) invalidateMode(card.source)
+                    if (card.source == Mode.YOUTUBE && action == InteractAction.COLLECT) {
+                        feeds.remove(feedKey(Mode.YOUTUBE, "library"))
+                        showToast(actionToast(card.source, action, a))
+                    }
                 }
                 .onFailure(::showError)
         }
@@ -2026,6 +2044,12 @@ class AppViewModel internal constructor(
         val r = playback.request ?: return
         val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
         resolve(r.copy(audioQuality = id), resumeSec)
+    }
+
+    /** Plays a dubbed video's other language from where it is (#758). */
+    fun switchAudioTrack(id: String) {
+        val r = playback.request ?: return
+        resolve(r.copy(audioTrack = id), (playback.positionMs() / 1000).toInt())
     }
 
     fun switchRoute(id: String) {
@@ -2621,6 +2645,9 @@ class AppViewModel internal constructor(
                     if (s.source == Mode.DOUYIN && (action == InteractAction.FOLLOW || action == InteractAction.LIKE || action == InteractAction.COLLECT)) {
                         feeds.remove(feedKey(Mode.DOUYIN, "mine"))
                     }
+                    if (s.source == Mode.YOUTUBE && action == InteractAction.COLLECT) {
+                        feeds.remove(feedKey(Mode.YOUTUBE, "library"))
+                    }
                     showToast(actionToast(s.source, action, a))
                 }
                 .onFailure(::showError)
@@ -2638,6 +2665,8 @@ class AppViewModel internal constructor(
         InteractAction.LIKE -> if (a.liked) "已点赞" else "已取消点赞"
         InteractAction.COLLECT -> if (source == Mode.XIMALAYA) {
             if (a.collected) "已订阅" else "已取消订阅"
+        } else if (source == Mode.YOUTUBE) {
+            if (a.collected) "已加入稍后观看" else "已从稍后观看移除"
         } else {
             if (a.collected) "已收藏" else "已取消收藏"
         }
@@ -2984,6 +3013,30 @@ class AppViewModel internal constructor(
                         }
                     }
                     showToast(if (online) "已从「已上线」移除「${card.title}」" else "已取消预约「${card.title}」")
+                }
+                .onFailure(::showError)
+        }
+    }
+
+    /** Whether [list] is the 稍后观看 shelf of YouTube's 媒体库. */
+    internal fun isYouTubeWatchLater(list: List<MediaCard>): Boolean =
+        feeds[feedKey(Mode.YOUTUBE, "library")]?.load?.valueOrNull?.shelves
+            ?.any { it.id == YOUTUBE_WATCH_LATER && it.items === list } == true
+
+    fun removeFromWatchLater(card: MediaCard) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { c.interact(InteractRequest(Mode.YOUTUBE, card.id, InteractAction.COLLECT, false, card.authorId)) }
+                .onSuccess {
+                    val key = feedKey(Mode.YOUTUBE, "library")
+                    feeds[key]?.let { st ->
+                        val page = st.load.valueOrNull ?: return@let
+                        val shelves = page.shelves.map { sh ->
+                            if (sh.id == YOUTUBE_WATCH_LATER) sh.copy(items = sh.items.filterNot { it.id == card.id }) else sh
+                        }
+                        feeds[key] = st.copy(load = Load.Ready(page.copy(shelves = shelves)))
+                    }
+                    showToast("已从稍后观看移除「${card.title}」")
                 }
                 .onFailure(::showError)
         }
@@ -3344,9 +3397,42 @@ class AppViewModel internal constructor(
     var accountMode by mutableStateOf(Mode.YOUTUBE)
         private set
 
+    /** The logins [accountMode] keeps, when it keeps several (`AuthModeStatus.multiAccount`). */
+    var savedAccounts by mutableStateOf<List<SavedAccount>>(emptyList())
+        private set
+
     fun openAccount(m: Mode) {
         accountMode = m
+        savedAccounts = emptyList()
         intent(UiIntent.OpenModal(ModalKind.LOGOUT))
+        val c = client ?: return
+        if (auth.modes[m.id]?.multiAccount != true) return
+        viewModelScope.launch {
+            runCatching { c.accounts(m) }.onSuccess { if (accountMode == m) savedAccounts = it }.onFailure(::showError)
+        }
+    }
+
+    /** Makes a saved login the mode's session; the AuthUpdated event that follows reloads its feeds. */
+    fun switchAccount(m: Mode, account: SavedAccount) {
+        changeAccount(m, "已切换到 ${account.name}") { it.switchAccount(m, account.id) }
+    }
+
+    fun removeAccount(m: Mode, account: SavedAccount) {
+        changeAccount(m, "已移除 ${account.name}") { it.removeAccount(m, account.id) }
+    }
+
+    private fun changeAccount(m: Mode, done: String, change: suspend (CoreClient) -> List<SavedAccount>) {
+        val c = client ?: return
+        viewModelScope.launch {
+            runCatching { change(c) }.onSuccess { left ->
+                savedAccounts = left
+                if (left.isEmpty() && (remote as? RemoteState.Modal)?.kind == ModalKind.LOGOUT) closeModal()
+                showToast(done)
+                refreshAuth()
+                loadModes()
+                invalidateMode(m)
+            }.onFailure(::showError)
+        }
     }
 
     fun logout(m: Mode) {

@@ -37,7 +37,11 @@ const (
 func validTapToPause(v string) bool { return v == TapToPauseDouble || v == TapToPauseSingle }
 
 // Keep in sync with PlaybackController.SPEEDS on Android.
-var playbackSpeeds = []float64{0.5, 0.75, 1, 1.25, 1.5, 2}
+var playbackSpeeds = []float64{0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3}
+
+// youtubeQualities are the heights YouTubeQuality takes, 0 for 自动, as the
+// desktop's 固定画质 offers them (#128).
+var youtubeQualities = []int{0, 2160, 1440, 1080, 720, 480, 360, 240, 144}
 
 // maxDanmakuLines bounds Settings.DanmakuLines; the TV offers 2 to 6 (#748).
 const maxDanmakuLines = 12
@@ -73,7 +77,10 @@ type Settings struct {
 	// TVBox lines, 人人视频 and live rooms have qualities of their own.
 	PreferredQuality  string `json:"preferredQuality"`
 	HongguoResolution int    `json:"hongguoResolution"`
-	BiliAudioQuality  string `json:"biliAudioQuality"`
+	// YouTubeQuality is the height a YouTube video starts at unless picked in
+	// the player, or the highest below it the video has; 0 is 自动 (#758).
+	YouTubeQuality   int    `json:"youtubeQuality"`
+	BiliAudioQuality string `json:"biliAudioQuality"`
 	// HiddenModes lists platforms the user chose to hide; at least one mode in
 	// AllModes always remains visible.
 	HiddenModes []Mode `json:"hiddenModes,omitempty"`
@@ -124,6 +131,9 @@ func openSettings(path string) *settingsStore {
 	}
 	if !slices.Contains(playbackSpeeds, st.s.DefaultSpeed) {
 		st.s.DefaultSpeed = defaultSettings.DefaultSpeed
+	}
+	if !slices.Contains(youtubeQualities, st.s.YouTubeQuality) {
+		st.s.YouTubeQuality = 0
 	}
 	reconcileModes(&st.s, st.all)
 	return st
@@ -239,6 +249,9 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	}
 	if next.DanmakuLines < 0 || next.DanmakuLines > maxDanmakuLines {
 		return old, old, errBadRequest("弹幕行数超出范围")
+	}
+	if !slices.Contains(youtubeQualities, next.YouTubeQuality) {
+		return old, old, errBadRequest("未知 YouTube 画质")
 	}
 	if !bili.ValidAudioTier(next.BiliAudioQuality) {
 		return old, old, errBadRequest("未知 B 站音质：" + next.BiliAudioQuality)

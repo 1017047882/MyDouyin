@@ -37,6 +37,22 @@
       }
     ]
   },
+  "authAccounts": {
+    "accounts": [
+      {
+        "id": "dev-a",
+        "name": "Alice",
+        "handle": "@alice",
+        "avatar": "http://127.0.0.1:43210/api/v1/image?url=a",
+        "active": true
+      },
+      {
+        "id": "dev-b",
+        "name": "Bob",
+        "active": false
+      }
+    ]
+  },
   "authStatus": {
     "modes": {
       "bili": {
@@ -50,6 +66,13 @@
         "account": "",
         "canQr": false,
         "canImport": true
+      },
+      "youtube": {
+        "signedIn": true,
+        "account": "Alice",
+        "canQr": true,
+        "canImport": false,
+        "multiAccount": true
       }
     }
   },
@@ -567,6 +590,7 @@
     "episodeId": "",
     "quality": "",
     "audioQuality": "30280",
+    "audioTrack": "ja.3",
     "extra": {}
   },
   "playSession": {
@@ -608,6 +632,18 @@
         "id": "30280",
         "label": "高音质 192K",
         "active": true
+      }
+    ],
+    "audioTracks": [
+      {
+        "id": "ja.3",
+        "label": "日本語（原声）",
+        "active": true
+      },
+      {
+        "id": "en.4",
+        "label": "English",
+        "active": false
       }
     ],
     "routes": [
@@ -839,11 +875,12 @@
     "shortVideoScale": "fit_center",
     "skipIntroOutro": true,
     "loudnessNorm": true,
-    "defaultSpeed": 1,
+    "defaultSpeed": 2.5,
     "tiktokRegion": "US",
     "defaultMode": "tvbox",
     "preferredQuality": "1080P",
     "hongguoResolution": 0,
+    "youtubeQuality": 1440,
     "biliAudioQuality": "flac",
     "hiddenModes": [
       "tiktok"

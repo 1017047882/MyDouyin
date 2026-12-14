@@ -42,7 +42,7 @@ func TestDefaultSpeedMigrationAndValidation(t *testing.T) {
 		}
 	}
 	store := openSettings(path)
-	for _, speed := range []float64{0.5, 0.75, 1, 1.25, 1.5, 2} {
+	for _, speed := range []float64{0.5, 0.75, 1, 1.25, 1.5, 2, 2.5, 3} {
 		patch, err := json.Marshal(map[string]float64{"defaultSpeed": speed})
 		if err != nil {
 			t.Fatal(err)
@@ -57,11 +57,34 @@ func TestDefaultSpeedMigrationAndValidation(t *testing.T) {
 	if _, _, err := store.Patch([]byte(`{"defaultSpeed":1.75}`)); err == nil || asError(err).Code != "bad_request" {
 		t.Errorf("unsupported speed error = %v", err)
 	}
-	if got := openSettings(path).Get().DefaultSpeed; got != 2 {
+	if got := openSettings(path).Get().DefaultSpeed; got != 3 {
 		t.Errorf("invalid patch changed saved speed to %v", got)
 	}
 	if _, _, err := store.Patch([]byte(`{"defaultSpeed":0}`)); err != nil || openSettings(path).Get().DefaultSpeed != 1 {
 		t.Errorf("zero should reset speed to 1, err = %v", err)
+	}
+}
+
+func TestYouTubeQualityPersistsAndRejectsUnknownHeights(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "tv-settings.json")
+	store := openSettings(path)
+	if got := store.Get().YouTubeQuality; got != 0 {
+		t.Fatalf("new install YouTube quality = %d, want 自动", got)
+	}
+	if _, _, err := store.Patch([]byte(`{"youtubeQuality":1440}`)); err != nil {
+		t.Fatal(err)
+	}
+	if got := openSettings(path).Get().YouTubeQuality; got != 1440 {
+		t.Fatalf("saved YouTube quality = %d", got)
+	}
+	if _, _, err := store.Patch([]byte(`{"youtubeQuality":1000}`)); err == nil || asError(err).Code != "bad_request" {
+		t.Errorf("unknown height error = %v", err)
+	}
+	if err := os.WriteFile(path, []byte(`{"youtubeQuality":999}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if got := openSettings(path).Get().YouTubeQuality; got != 0 {
+		t.Errorf("damaged YouTube quality loaded as %d, want 自动", got)
 	}
 }
 
