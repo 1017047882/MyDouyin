@@ -1146,23 +1146,23 @@ private final class ShortFeedCell: UICollectionViewCell {
     private let followDotButton = UIButton(type: .system)
 
     private let likeItemStack = UIStackView()
-    private let likeButton = UIButton(type: .system)
+    private let likeButton = ShortRailActionButton(type: .system)
     private let likeCountLabel = UILabel()
 
     private let commentItemStack = UIStackView()
-    private let commentButton = UIButton(type: .system)
+    private let commentButton = ShortRailActionButton(type: .system)
     private let commentCountLabel = UILabel()
 
     private let collectItemStack = UIStackView()
-    private let collectButton = UIButton(type: .system)
+    private let collectButton = ShortRailActionButton(type: .system)
     private let collectCountLabel = UILabel()
 
     private let episodesItemStack = UIStackView()
-    private let episodesButton = UIButton(type: .system)
+    private let episodesButton = ShortRailActionButton(type: .system)
     private let episodesLabel = UILabel()
 
     private let shareItemStack = UIStackView()
-    private let shareButton = UIButton(type: .system)
+    private let shareButton = ShortRailActionButton(type: .system)
     private let shareCountLabel = UILabel()
 
     // Bottom-left metadata
@@ -1354,14 +1354,14 @@ private final class ShortFeedCell: UICollectionViewCell {
 
         pauseIndicator.image = UIImage(
             systemName: "play.fill",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 54, weight: .semibold)
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 56, weight: .semibold)
         )
-        pauseIndicator.tintColor = UIColor(white: 1.0, alpha: 0.86)
+        pauseIndicator.tintColor = UIColor(white: 1.0, alpha: 0.48)
         pauseIndicator.alpha = 0
         pauseIndicator.isUserInteractionEnabled = false
         pauseIndicator.layer.shadowColor = UIColor.black.cgColor
-        pauseIndicator.layer.shadowOpacity = 0.42
-        pauseIndicator.layer.shadowRadius = 14
+        pauseIndicator.layer.shadowOpacity = 0.26
+        pauseIndicator.layer.shadowRadius = 10
         pauseIndicator.layer.shadowOffset = .zero
         pauseIndicator.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(pauseIndicator)
@@ -1571,11 +1571,11 @@ private final class ShortFeedCell: UICollectionViewCell {
     private func setupRightRail() {
         rightRail.axis = .vertical
         rightRail.alignment = .center
-        rightRail.spacing = 16
+        rightRail.spacing = 14
         rightRail.translatesAutoresizingMaskIntoConstraints = false
         overlayContainer.addSubview(rightRail)
 
-        // Avatar 46x46 + red follow dot (shortVideo only)
+        // Avatar 48x48 + crimson follow dot (shortVideo only), matching Douyin's 3:2 ratio against 32pt rail glyphs
         avatarContainer.translatesAutoresizingMaskIntoConstraints = false
         avatarButton.translatesAutoresizingMaskIntoConstraints = false
         avatarButton.addTarget(self, action: #selector(didTapAvatar), for: .touchUpInside)
@@ -1597,13 +1597,13 @@ private final class ShortFeedCell: UICollectionViewCell {
         avatarContainer.addSubview(followDotButton)
 
         NSLayoutConstraint.activate([
-            avatarContainer.widthAnchor.constraint(equalToConstant: 50),
-            avatarContainer.heightAnchor.constraint(equalToConstant: 56),
+            avatarContainer.widthAnchor.constraint(equalToConstant: 52),
+            avatarContainer.heightAnchor.constraint(equalToConstant: 58),
 
             avatarButton.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
             avatarButton.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
-            avatarButton.widthAnchor.constraint(equalToConstant: 46),
-            avatarButton.heightAnchor.constraint(equalToConstant: 46),
+            avatarButton.widthAnchor.constraint(equalToConstant: 48),
+            avatarButton.heightAnchor.constraint(equalToConstant: 48),
 
             avatarView.topAnchor.constraint(equalTo: avatarButton.topAnchor),
             avatarView.leadingAnchor.constraint(equalTo: avatarButton.leadingAnchor),
@@ -1616,11 +1616,11 @@ private final class ShortFeedCell: UICollectionViewCell {
             followDotButton.heightAnchor.constraint(equalToConstant: 20),
         ])
 
-        configureBorderlessRailItem(stack: likeItemStack, button: likeButton, symbol: "heart.fill", pointSize: 29, countLabel: likeCountLabel, action: #selector(didTapLike))
-        configureBorderlessRailItem(stack: commentItemStack, button: commentButton, symbol: "ellipsis.bubble.fill", pointSize: 27, countLabel: commentCountLabel, action: #selector(didTapComment))
-        configureBorderlessRailItem(stack: collectItemStack, button: collectButton, symbol: "star.fill", pointSize: 28, countLabel: collectCountLabel, action: #selector(didTapCollect))
-        configureBorderlessRailItem(stack: episodesItemStack, button: episodesButton, symbol: "list.bullet.rectangle", pointSize: 26, countLabel: episodesLabel, action: #selector(didTapEpisodes))
-        configureBorderlessRailItem(stack: shareItemStack, button: shareButton, symbol: "arrowshape.turn.up.right.fill", pointSize: 26, countLabel: shareCountLabel, action: #selector(didTapShare))
+        configureBorderlessRailItem(stack: likeItemStack, button: likeButton, image: ShortFeedRailGlyphs.heart(), countLabel: likeCountLabel, action: #selector(didTapLike))
+        configureBorderlessRailItem(stack: commentItemStack, button: commentButton, image: ShortFeedRailGlyphs.comment(), countLabel: commentCountLabel, action: #selector(didTapComment))
+        configureBorderlessRailItem(stack: collectItemStack, button: collectButton, image: ShortFeedRailGlyphs.star(), countLabel: collectCountLabel, action: #selector(didTapCollect))
+        configureBorderlessRailItem(stack: episodesItemStack, button: episodesButton, image: ShortFeedRailGlyphs.episodes(), countLabel: episodesLabel, action: #selector(didTapEpisodes))
+        configureBorderlessRailItem(stack: shareItemStack, button: shareButton, image: ShortFeedRailGlyphs.share(), countLabel: shareCountLabel, action: #selector(didTapShare))
 
         rightRail.addArrangedSubview(avatarContainer)
         rightRail.addArrangedSubview(likeItemStack)
@@ -1628,10 +1628,11 @@ private final class ShortFeedCell: UICollectionViewCell {
         rightRail.addArrangedSubview(collectItemStack)
         rightRail.addArrangedSubview(episodesItemStack)
         rightRail.addArrangedSubview(shareItemStack)
+        rightRail.setCustomSpacing(18, after: avatarContainer)
 
-        railTrailingConstraint = rightRail.trailingAnchor.constraint(equalTo: overlayContainer.trailingAnchor, constant: -10)
-        railBottomToScrubber = rightRail.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -14)
-        railBottomToDramaBar = rightRail.bottomAnchor.constraint(equalTo: dramaBar.topAnchor, constant: -14)
+        railTrailingConstraint = rightRail.trailingAnchor.constraint(equalTo: overlayContainer.trailingAnchor, constant: -8)
+        railBottomToScrubber = rightRail.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -16)
+        railBottomToDramaBar = rightRail.bottomAnchor.constraint(equalTo: dramaBar.topAnchor, constant: -16)
 
         NSLayoutConstraint.activate([
             railTrailingConstraint,
@@ -1642,36 +1643,38 @@ private final class ShortFeedCell: UICollectionViewCell {
     private func configureBorderlessRailItem(
         stack: UIStackView,
         button: UIButton,
-        symbol: String,
-        pointSize: CGFloat,
+        image: UIImage?,
         countLabel: UILabel,
         action: Selector
     ) {
         var config = UIButton.Configuration.plain()
-        config.baseForegroundColor = .white
+        config.baseForegroundColor = UIColor(white: 1.0, alpha: 0.94)
         config.contentInsets = .zero
-        config.image = UIImage(
-            systemName: symbol,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
-        )
+        config.image = image
         button.configuration = config
         button.translatesAutoresizingMaskIntoConstraints = false
         button.addTarget(self, action: action, for: .touchUpInside)
-        applySoftDropShadow(to: button)
+        button.layer.shadowColor = UIColor.black.cgColor
+        button.layer.shadowOpacity = 0.30
+        button.layer.shadowRadius = 3.5
+        button.layer.shadowOffset = CGSize(width: 0, height: 1.5)
 
         NSLayoutConstraint.activate([
             button.widthAnchor.constraint(equalToConstant: 44),
-            button.heightAnchor.constraint(equalToConstant: 40),
+            button.heightAnchor.constraint(equalToConstant: 32),
         ])
 
-        countLabel.font = Theme.Font.tabularMeta(size: 12, weight: .semibold)
-        countLabel.textColor = UIColor(white: 1.0, alpha: 0.94)
+        countLabel.font = Theme.Font.tabularMeta(size: 12.5, weight: .medium)
+        countLabel.textColor = UIColor(white: 1.0, alpha: 0.95)
         countLabel.textAlignment = .center
-        applySoftDropShadow(to: countLabel)
+        countLabel.layer.shadowColor = UIColor.black.cgColor
+        countLabel.layer.shadowOpacity = 0.34
+        countLabel.layer.shadowRadius = 2.5
+        countLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
 
         stack.axis = .vertical
         stack.alignment = .center
-        stack.spacing = 2
+        stack.spacing = 3
         stack.addArrangedSubview(button)
         stack.addArrangedSubview(countLabel)
     }
@@ -1760,7 +1763,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaBarLeadingConstraint.constant = leading + Theme.Space.lg
         dramaBarTrailingConstraint.constant = -(trailing + Theme.Space.lg)
         metaLeadingConstraint.constant = leading + Theme.Space.lg
-        railTrailingConstraint.constant = -(trailing + 10)
+        railTrailingConstraint.constant = -(trailing + 8)
     }
 
     // MARK: - Mode Configurations
@@ -2012,7 +2015,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     func updateLike(liked: Bool, baseText: String, delta: Int) {
         var config = likeButton.configuration
-        config?.baseForegroundColor = liked ? UIColor(hex: 0xFE2C55) : .white
+        config?.baseForegroundColor = liked ? UIColor(hex: 0xFE2C55) : UIColor(white: 1.0, alpha: 0.94)
         likeButton.configuration = config
 
         if delta == 0 {
@@ -2026,20 +2029,20 @@ private final class ShortFeedCell: UICollectionViewCell {
 
     func updateDramaTracked(_ tracked: Bool) {
         var config = likeButton.configuration
-        config?.baseForegroundColor = tracked ? Theme.accent(for: .hongguo) : .white
+        config?.baseForegroundColor = tracked ? Theme.accent(for: .hongguo) : UIColor(white: 1.0, alpha: 0.94)
         likeButton.configuration = config
         likeCountLabel.text = tracked ? "已追" : "追剧"
     }
 
     func updateCollected(_ collected: Bool) {
         var config = collectButton.configuration
-        config?.baseForegroundColor = collected ? UIColor(hex: 0xFFB020) : .white
+        config?.baseForegroundColor = collected ? UIColor(hex: 0xFFB020) : UIColor(white: 1.0, alpha: 0.94)
         collectButton.configuration = config
         collectCountLabel.text = collected ? "已藏" : "收藏"
     }
 
     func updateFollowed(_ followed: Bool) {
-        followDotButton.backgroundColor = followed ? Theme.positive : currentAccent
+        followDotButton.backgroundColor = followed ? Theme.positive : UIColor(hex: 0xFE2C55)
         let symbol = followed ? "checkmark" : "plus"
         followDotButton.setImage(
             UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .bold)),
@@ -2179,6 +2182,170 @@ private final class ShortFeedCell: UICollectionViewCell {
         UIView.animate(withDuration: 0.2) {
             self.overlayContainer.layoutIfNeeded()
         }
+    }
+}
+
+// MARK: - Douyin-Proportioned Right Rail Icons & Expanded Hit Target
+
+@MainActor
+private final class ShortRailActionButton: UIButton {
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -4, dy: -8).contains(point)
+    }
+}
+
+/// Optically harmonized 32x32 template glyphs tuned to a 2:3 ratio against the 48pt creator avatar.
+@MainActor
+private enum ShortFeedRailGlyphs {
+    private static let canvasSize = CGSize(width: 32, height: 32)
+
+    static func heart() -> UIImage {
+        render { ctx in
+            let p = UIBezierPath()
+            p.move(to: CGPoint(x: 16, y: 28.4))
+            p.addCurve(
+                to: CGPoint(x: 1.8, y: 12.2),
+                controlPoint1: CGPoint(x: 11.4, y: 25.0),
+                controlPoint2: CGPoint(x: 1.8, y: 18.8)
+            )
+            p.addCurve(
+                to: CGPoint(x: 9.6, y: 4.4),
+                controlPoint1: CGPoint(x: 1.8, y: 7.4),
+                controlPoint2: CGPoint(x: 5.2, y: 4.4)
+            )
+            p.addCurve(
+                to: CGPoint(x: 16, y: 8.6),
+                controlPoint1: CGPoint(x: 12.7, y: 4.4),
+                controlPoint2: CGPoint(x: 14.9, y: 6.1)
+            )
+            p.addCurve(
+                to: CGPoint(x: 22.4, y: 4.4),
+                controlPoint1: CGPoint(x: 17.1, y: 6.1),
+                controlPoint2: CGPoint(x: 19.3, y: 4.4)
+            )
+            p.addCurve(
+                to: CGPoint(x: 30.2, y: 12.2),
+                controlPoint1: CGPoint(x: 26.8, y: 4.4),
+                controlPoint2: CGPoint(x: 30.2, y: 7.4)
+            )
+            p.addCurve(
+                to: CGPoint(x: 16, y: 28.4),
+                controlPoint1: CGPoint(x: 30.2, y: 18.8),
+                controlPoint2: CGPoint(x: 20.6, y: 25.0)
+            )
+            p.close()
+            ctx.setFillColor(UIColor.white.cgColor)
+            p.fill()
+        }
+    }
+
+    static func comment() -> UIImage {
+        render { ctx in
+            // Smooth circular-oval Douyin comment bubble with soft bottom-left tail
+            let bubble = UIBezierPath(ovalIn: CGRect(x: 2.0, y: 3.0, width: 28.0, height: 24.4))
+            let tail = UIBezierPath()
+            tail.move(to: CGPoint(x: 7.0, y: 21.8))
+            tail.addQuadCurve(to: CGPoint(x: 3.4, y: 28.2), controlPoint: CGPoint(x: 5.8, y: 26.4))
+            tail.addQuadCurve(to: CGPoint(x: 13.8, y: 26.2), controlPoint: CGPoint(x: 9.0, y: 28.4))
+            tail.close()
+
+            ctx.setFillColor(UIColor.white.cgColor)
+            bubble.fill()
+            tail.fill()
+
+            // Three evenly spaced punched-out center dots
+            ctx.setBlendMode(.clear)
+            let dotR: CGFloat = 1.9
+            let cy: CGFloat = 15.2
+            for cx in [10.4, 16.0, 21.6] as [CGFloat] {
+                ctx.fillEllipse(in: CGRect(x: cx - dotR, y: cy - dotR, width: dotR * 2, height: dotR * 2))
+            }
+            ctx.setBlendMode(.normal)
+        }
+    }
+
+    static func star() -> UIImage {
+        render { ctx in
+            // Soft-tipped rounded 5-point star matching Douyin's plump silhouette
+            let center = CGPoint(x: 16, y: 16.4)
+            let outerR: CGFloat = 14.2
+            let innerR: CGFloat = 6.9
+            var vertices: [CGPoint] = []
+            for i in 0..<10 {
+                let angle = -CGFloat.pi / 2 + CGFloat(i) * (.pi / 5)
+                let r = (i % 2 == 0) ? outerR : innerR
+                vertices.append(CGPoint(x: center.x + cos(angle) * r, y: center.y + sin(angle) * r))
+            }
+
+            let path = UIBezierPath()
+            let count = vertices.count
+            for i in 0..<count {
+                let prev = vertices[(i - 1 + count) % count]
+                let curr = vertices[i]
+                let next = vertices[(i + 1) % count]
+                let cornerRadius: CGFloat = (i % 2 == 0) ? 2.6 : 1.8
+                let v1 = CGPoint(x: prev.x - curr.x, y: prev.y - curr.y)
+                let v2 = CGPoint(x: next.x - curr.x, y: next.y - curr.y)
+                let l1 = hypot(v1.x, v1.y)
+                let l2 = hypot(v2.x, v2.y)
+                let p1 = CGPoint(x: curr.x + v1.x / l1 * cornerRadius, y: curr.y + v1.y / l1 * cornerRadius)
+                let p2 = CGPoint(x: curr.x + v2.x / l2 * cornerRadius, y: curr.y + v2.y / l2 * cornerRadius)
+                if i == 0 {
+                    path.move(to: p1)
+                } else {
+                    path.addLine(to: p1)
+                }
+                path.addQuadCurve(to: p2, controlPoint: curr)
+            }
+            path.close()
+            ctx.setFillColor(UIColor.white.cgColor)
+            path.fill()
+        }
+    }
+
+    static func share() -> UIImage {
+        render { ctx in
+            // Sweeping curved forward share arrow matching Douyin's forward icon
+            let p = UIBezierPath()
+            p.move(to: CGPoint(x: 17.6, y: 4.8))
+            p.addLine(to: CGPoint(x: 29.6, y: 14.3))
+            p.addQuadCurve(to: CGPoint(x: 29.6, y: 15.9), controlPoint: CGPoint(x: 30.6, y: 15.1))
+            p.addLine(to: CGPoint(x: 17.6, y: 25.4))
+            p.addQuadCurve(to: CGPoint(x: 16.0, y: 24.4), controlPoint: CGPoint(x: 16.0, y: 26.2))
+            p.addLine(to: CGPoint(x: 16.0, y: 19.6))
+            p.addCurve(
+                to: CGPoint(x: 2.6, y: 26.8),
+                controlPoint1: CGPoint(x: 9.8, y: 19.6),
+                controlPoint2: CGPoint(x: 5.5, y: 21.8)
+            )
+            p.addQuadCurve(to: CGPoint(x: 1.8, y: 25.8), controlPoint: CGPoint(x: 1.6, y: 27.3))
+            p.addCurve(
+                to: CGPoint(x: 16.0, y: 10.6),
+                controlPoint1: CGPoint(x: 2.8, y: 15.2),
+                controlPoint2: CGPoint(x: 8.6, y: 10.6)
+            )
+            p.addLine(to: CGPoint(x: 16.0, y: 5.8))
+            p.addQuadCurve(to: CGPoint(x: 17.6, y: 4.8), controlPoint: CGPoint(x: 16.0, y: 4.0))
+            p.close()
+            ctx.setFillColor(UIColor.white.cgColor)
+            p.fill()
+        }
+    }
+
+    static func episodes() -> UIImage? {
+        UIImage(
+            systemName: "list.bullet.rectangle.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 22, weight: .medium)
+        )
+    }
+
+    private static func render(_ draw: (CGContext) -> Void) -> UIImage {
+        let format = UIGraphicsImageRendererFormat()
+        format.opaque = false
+        let img = UIGraphicsImageRenderer(size: canvasSize, format: format).image { rendererCtx in
+            draw(rendererCtx.cgContext)
+        }
+        return img.withRenderingMode(.alwaysTemplate)
     }
 }
 

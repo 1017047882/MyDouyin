@@ -1336,18 +1336,41 @@ final class CinematicHeroCell: UICollectionViewCell {
     var onPlay: (() -> Void)?
     var onCollect: (() -> Void)?
 
-    private let artworkView = MediaArtworkView()
-    private let darkVignetteView = HeroGradientView()
-    private let canvasMeltView = HeroGradientView()
+    private let cardFrame = UIView()
 
+    // Full-card artwork (direct cover in landscape mode; ambient blurred backdrop in portrait/square mode)
+    private let artworkView = MediaArtworkView()
+    private let backdropBlurView = UIVisualEffectView(effect: UIBlurEffect(style: .systemUltraThinMaterialDark))
+    private let backdropTintView = UIView()
+    private let darkVignetteView = HeroGradientView()
+
+    // Portrait / square split spotlight layout (preserves full poster framing with zero face cropping)
+    private let splitContainer = UIView()
+    private let posterShadowView = UIView()
+    private let posterView = MediaArtworkView()
+    private var posterWidthConstraint: NSLayoutConstraint!
+    private var posterHeightConstraint: NSLayoutConstraint!
+
+    private let splitTextStack = UIStackView()
+    private let splitEyebrowStack = UIStackView()
+    private let splitEyebrowDot = UIView()
+    private let splitEyebrowLabel = UILabel()
+    private let splitTitleLabel = UILabel()
+    private let splitSubtitleLabel = UILabel()
+    private let splitActionRow = UIStackView()
+    private let splitPlayButton = UIButton(type: .system)
+    private let splitCollectButton = UIButton(type: .system)
+
+    // Landscape cinema banner overlay (for native 16:9 Bilibili / YouTube / Live covers)
+    private let landscapeOverlay = UIView()
     private let textBlockStack = UIStackView()
     private let eyebrowStack = UIStackView()
     private let eyebrowDot = UIView()
     private let eyebrowLabel = UILabel()
     private let titleLabel = UILabel()
-
     private let playButton = HeroPlayButton()
 
+    // Shared slim carousel indicator dots
     private let dotsStack = UIStackView()
     private var dotViews: [UIView] = []
     private var dotWidthConstraints: [NSLayoutConstraint] = []
@@ -1377,33 +1400,205 @@ final class CinematicHeroCell: UICollectionViewCell {
     private func setup() {
         backgroundColor = .clear
         contentView.backgroundColor = .clear
-        contentView.clipsToBounds = true
+
+        cardFrame.applyContinuousCorners(18)
+        cardFrame.clipsToBounds = true
+        cardFrame.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 2.0)
+        cardFrame.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardFrame)
 
         artworkView.applyContinuousCorners(0)
         artworkView.clipsToBounds = true
         artworkView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(artworkView)
+        cardFrame.addSubview(artworkView)
+
+        backdropBlurView.isUserInteractionEnabled = false
+        backdropBlurView.translatesAutoresizingMaskIntoConstraints = false
+        cardFrame.addSubview(backdropBlurView)
+
+        backdropTintView.isUserInteractionEnabled = false
+        backdropTintView.translatesAutoresizingMaskIntoConstraints = false
+        cardFrame.addSubview(backdropTintView)
 
         darkVignetteView.gradientLayer.colors = [
             UIColor.black.withAlphaComponent(0.0).cgColor,
-            UIColor.black.withAlphaComponent(0.0).cgColor,
-            UIColor.black.withAlphaComponent(0.28).cgColor,
-            UIColor.black.withAlphaComponent(0.68).cgColor,
+            UIColor.black.withAlphaComponent(0.08).cgColor,
+            UIColor.black.withAlphaComponent(0.42).cgColor,
+            UIColor.black.withAlphaComponent(0.78).cgColor,
         ]
-        darkVignetteView.gradientLayer.locations = [0.0, 0.46, 0.74, 1.0]
+        darkVignetteView.gradientLayer.locations = [0.0, 0.42, 0.72, 1.0]
+        darkVignetteView.isUserInteractionEnabled = false
         darkVignetteView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(darkVignetteView)
+        cardFrame.addSubview(darkVignetteView)
 
-        canvasMeltView.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(canvasMeltView)
+        setupSplitSpotlight()
+        setupLandscapeOverlay()
 
-        // Plain-text understated eyebrow (no pill border)
+        dotsStack.axis = .horizontal
+        dotsStack.alignment = .center
+        dotsStack.spacing = 5
+        dotsStack.isUserInteractionEnabled = false
+        dotsStack.translatesAutoresizingMaskIntoConstraints = false
+        cardFrame.addSubview(dotsStack)
+
+        NSLayoutConstraint.activate([
+            cardFrame.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            cardFrame.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Theme.Space.lg),
+            cardFrame.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Theme.Space.lg),
+            cardFrame.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -4),
+
+            artworkView.topAnchor.constraint(equalTo: cardFrame.topAnchor),
+            artworkView.leadingAnchor.constraint(equalTo: cardFrame.leadingAnchor),
+            artworkView.trailingAnchor.constraint(equalTo: cardFrame.trailingAnchor),
+            artworkView.bottomAnchor.constraint(equalTo: cardFrame.bottomAnchor),
+
+            backdropBlurView.topAnchor.constraint(equalTo: cardFrame.topAnchor),
+            backdropBlurView.leadingAnchor.constraint(equalTo: cardFrame.leadingAnchor),
+            backdropBlurView.trailingAnchor.constraint(equalTo: cardFrame.trailingAnchor),
+            backdropBlurView.bottomAnchor.constraint(equalTo: cardFrame.bottomAnchor),
+
+            backdropTintView.topAnchor.constraint(equalTo: cardFrame.topAnchor),
+            backdropTintView.leadingAnchor.constraint(equalTo: cardFrame.leadingAnchor),
+            backdropTintView.trailingAnchor.constraint(equalTo: cardFrame.trailingAnchor),
+            backdropTintView.bottomAnchor.constraint(equalTo: cardFrame.bottomAnchor),
+
+            darkVignetteView.topAnchor.constraint(equalTo: cardFrame.topAnchor),
+            darkVignetteView.leadingAnchor.constraint(equalTo: cardFrame.leadingAnchor),
+            darkVignetteView.trailingAnchor.constraint(equalTo: cardFrame.trailingAnchor),
+            darkVignetteView.bottomAnchor.constraint(equalTo: cardFrame.bottomAnchor),
+
+            dotsStack.heightAnchor.constraint(equalToConstant: 4),
+            dotsStack.trailingAnchor.constraint(equalTo: cardFrame.trailingAnchor, constant: -16),
+            dotsStack.bottomAnchor.constraint(equalTo: cardFrame.bottomAnchor, constant: -12),
+        ])
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CinematicHeroCell, _) in
+            self.updateTraitDependentColors()
+        }
+        updateTraitDependentColors()
+    }
+
+    private func setupSplitSpotlight() {
+        splitContainer.translatesAutoresizingMaskIntoConstraints = false
+        cardFrame.addSubview(splitContainer)
+
+        posterShadowView.layer.shadowColor = UIColor.black.cgColor
+        posterShadowView.layer.shadowOpacity = 0.34
+        posterShadowView.layer.shadowRadius = 12
+        posterShadowView.layer.shadowOffset = CGSize(width: 0, height: 6)
+        posterShadowView.translatesAutoresizingMaskIntoConstraints = false
+        splitContainer.addSubview(posterShadowView)
+
+        posterView.applyContinuousCorners(11)
+        posterView.clipsToBounds = true
+        posterView.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 2.0)
+        posterView.layer.borderColor = UIColor(white: 1.0, alpha: 0.16).cgColor
+        posterView.translatesAutoresizingMaskIntoConstraints = false
+        posterShadowView.addSubview(posterView)
+
+        splitEyebrowDot.layer.cornerRadius = 2.5
+        splitEyebrowDot.isHidden = true
+        splitEyebrowDot.translatesAutoresizingMaskIntoConstraints = false
+
+        splitEyebrowLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        splitEyebrowLabel.textColor = UIColor(white: 1.0, alpha: 0.78)
+        splitEyebrowLabel.numberOfLines = 1
+        splitEyebrowLabel.lineBreakMode = .byTruncatingTail
+
+        splitEyebrowStack.axis = .horizontal
+        splitEyebrowStack.alignment = .center
+        splitEyebrowStack.spacing = 5
+        splitEyebrowStack.addArrangedSubview(splitEyebrowDot)
+        splitEyebrowStack.addArrangedSubview(splitEyebrowLabel)
+
+        splitTitleLabel.font = .systemFont(ofSize: 18, weight: .bold)
+        splitTitleLabel.textColor = .white
+        splitTitleLabel.numberOfLines = 2
+        splitTitleLabel.lineBreakMode = .byTruncatingTail
+
+        splitSubtitleLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        splitSubtitleLabel.textColor = UIColor(white: 1.0, alpha: 0.72)
+        splitSubtitleLabel.numberOfLines = 2
+        splitSubtitleLabel.lineBreakMode = .byTruncatingTail
+
+        var playCfg = UIButton.Configuration.filled()
+        playCfg.baseBackgroundColor = .white
+        playCfg.baseForegroundColor = UIColor(hex: 0x111216)
+        playCfg.cornerStyle = .capsule
+        playCfg.imagePadding = 5
+        playCfg.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 14, bottom: 0, trailing: 15)
+        splitPlayButton.configuration = playCfg
+        splitPlayButton.addTarget(self, action: #selector(didTapPlay), for: .touchUpInside)
+        splitPlayButton.translatesAutoresizingMaskIntoConstraints = false
+
+        var collectCfg = UIButton.Configuration.filled()
+        collectCfg.baseBackgroundColor = UIColor(white: 1.0, alpha: 0.16)
+        collectCfg.baseForegroundColor = .white
+        collectCfg.cornerStyle = .capsule
+        collectCfg.contentInsets = .zero
+        splitCollectButton.configuration = collectCfg
+        splitCollectButton.addTarget(self, action: #selector(didTapCollect), for: .touchUpInside)
+        splitCollectButton.translatesAutoresizingMaskIntoConstraints = false
+
+        splitActionRow.axis = .horizontal
+        splitActionRow.alignment = .center
+        splitActionRow.spacing = 8
+        splitActionRow.addArrangedSubview(splitPlayButton)
+        splitActionRow.addArrangedSubview(splitCollectButton)
+
+        splitTextStack.axis = .vertical
+        splitTextStack.alignment = .leading
+        splitTextStack.spacing = 5
+        splitTextStack.addArrangedSubview(splitEyebrowStack)
+        splitTextStack.addArrangedSubview(splitTitleLabel)
+        splitTextStack.addArrangedSubview(splitSubtitleLabel)
+        splitTextStack.addArrangedSubview(splitActionRow)
+        splitTextStack.setCustomSpacing(10, after: splitSubtitleLabel)
+        splitTextStack.translatesAutoresizingMaskIntoConstraints = false
+        splitContainer.addSubview(splitTextStack)
+
+        posterWidthConstraint = posterShadowView.widthAnchor.constraint(equalToConstant: 112)
+        posterHeightConstraint = posterShadowView.heightAnchor.constraint(equalToConstant: 154)
+
+        NSLayoutConstraint.activate([
+            splitContainer.topAnchor.constraint(equalTo: cardFrame.topAnchor),
+            splitContainer.leadingAnchor.constraint(equalTo: cardFrame.leadingAnchor),
+            splitContainer.trailingAnchor.constraint(equalTo: cardFrame.trailingAnchor),
+            splitContainer.bottomAnchor.constraint(equalTo: cardFrame.bottomAnchor),
+
+            posterShadowView.leadingAnchor.constraint(equalTo: splitContainer.leadingAnchor, constant: 16),
+            posterShadowView.centerYAnchor.constraint(equalTo: splitContainer.centerYAnchor),
+            posterWidthConstraint,
+            posterHeightConstraint,
+
+            posterView.topAnchor.constraint(equalTo: posterShadowView.topAnchor),
+            posterView.leadingAnchor.constraint(equalTo: posterShadowView.leadingAnchor),
+            posterView.trailingAnchor.constraint(equalTo: posterShadowView.trailingAnchor),
+            posterView.bottomAnchor.constraint(equalTo: posterShadowView.bottomAnchor),
+
+            splitEyebrowDot.widthAnchor.constraint(equalToConstant: 5),
+            splitEyebrowDot.heightAnchor.constraint(equalToConstant: 5),
+
+            splitPlayButton.heightAnchor.constraint(equalToConstant: 32),
+            splitCollectButton.widthAnchor.constraint(equalToConstant: 32),
+            splitCollectButton.heightAnchor.constraint(equalToConstant: 32),
+
+            splitTextStack.leadingAnchor.constraint(equalTo: posterShadowView.trailingAnchor, constant: 15),
+            splitTextStack.trailingAnchor.constraint(equalTo: splitContainer.trailingAnchor, constant: -16),
+            splitTextStack.centerYAnchor.constraint(equalTo: splitContainer.centerYAnchor, constant: -4),
+        ])
+    }
+
+    private func setupLandscapeOverlay() {
+        landscapeOverlay.translatesAutoresizingMaskIntoConstraints = false
+        cardFrame.addSubview(landscapeOverlay)
+
         eyebrowDot.layer.cornerRadius = 2.5
         eyebrowDot.isHidden = true
         eyebrowDot.translatesAutoresizingMaskIntoConstraints = false
 
         eyebrowLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
-        eyebrowLabel.textColor = UIColor(white: 1.0, alpha: 0.76)
+        eyebrowLabel.textColor = UIColor(white: 1.0, alpha: 0.80)
         eyebrowLabel.numberOfLines = 1
         eyebrowLabel.lineBreakMode = .byTruncatingTail
         eyebrowLabel.layer.shadowColor = UIColor.black.cgColor
@@ -1418,8 +1613,7 @@ final class CinematicHeroCell: UICollectionViewCell {
         eyebrowStack.addArrangedSubview(eyebrowDot)
         eyebrowStack.addArrangedSubview(eyebrowLabel)
 
-        // Crisp left-aligned cinema title
-        titleLabel.font = .systemFont(ofSize: 21, weight: .bold)
+        titleLabel.font = .systemFont(ofSize: 18.5, weight: .bold)
         titleLabel.textColor = .white
         titleLabel.textAlignment = .left
         titleLabel.numberOfLines = 2
@@ -1430,76 +1624,43 @@ final class CinematicHeroCell: UICollectionViewCell {
         titleLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
         titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-        // Slim 3.5pt carousel page indicator dots (6pt below title)
-        dotsStack.axis = .horizontal
-        dotsStack.alignment = .center
-        dotsStack.spacing = 5
-        dotsStack.isUserInteractionEnabled = false
-
         textBlockStack.axis = .vertical
         textBlockStack.alignment = .leading
-        textBlockStack.distribution = .fill
         textBlockStack.spacing = 4
         textBlockStack.isUserInteractionEnabled = false
         textBlockStack.addArrangedSubview(eyebrowStack)
         textBlockStack.addArrangedSubview(titleLabel)
-        textBlockStack.addArrangedSubview(dotsStack)
-        textBlockStack.setCustomSpacing(4, after: eyebrowStack)
-        textBlockStack.setCustomSpacing(6, after: titleLabel)
         textBlockStack.translatesAutoresizingMaskIntoConstraints = false
-        contentView.addSubview(textBlockStack)
+        landscapeOverlay.addSubview(textBlockStack)
 
-        // Frosted-glass circular 44x44 Play button
         playButton.translatesAutoresizingMaskIntoConstraints = false
         playButton.addTarget(self, action: #selector(didTapPlay), for: .touchUpInside)
-        contentView.addSubview(playButton)
+        landscapeOverlay.addSubview(playButton)
 
         NSLayoutConstraint.activate([
-            artworkView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            artworkView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            artworkView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            artworkView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            darkVignetteView.topAnchor.constraint(equalTo: contentView.topAnchor),
-            darkVignetteView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            darkVignetteView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            darkVignetteView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-
-            canvasMeltView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
-            canvasMeltView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
-            canvasMeltView.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
-            canvasMeltView.heightAnchor.constraint(equalToConstant: 72),
+            landscapeOverlay.topAnchor.constraint(equalTo: cardFrame.topAnchor),
+            landscapeOverlay.leadingAnchor.constraint(equalTo: cardFrame.leadingAnchor),
+            landscapeOverlay.trailingAnchor.constraint(equalTo: cardFrame.trailingAnchor),
+            landscapeOverlay.bottomAnchor.constraint(equalTo: cardFrame.bottomAnchor),
 
             eyebrowDot.widthAnchor.constraint(equalToConstant: 5),
             eyebrowDot.heightAnchor.constraint(equalToConstant: 5),
 
-            dotsStack.heightAnchor.constraint(equalToConstant: 3.5),
+            textBlockStack.leadingAnchor.constraint(equalTo: landscapeOverlay.leadingAnchor, constant: 16),
+            textBlockStack.trailingAnchor.constraint(lessThanOrEqualTo: playButton.leadingAnchor, constant: -14),
+            textBlockStack.bottomAnchor.constraint(equalTo: landscapeOverlay.bottomAnchor, constant: -18),
 
-            textBlockStack.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 20),
-            textBlockStack.trailingAnchor.constraint(lessThanOrEqualTo: playButton.leadingAnchor, constant: -16),
-            textBlockStack.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
-            textBlockStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -24),
-
-            playButton.widthAnchor.constraint(equalToConstant: 44),
-            playButton.heightAnchor.constraint(equalToConstant: 44),
-            playButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -20),
-            playButton.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -24),
+            playButton.widthAnchor.constraint(equalToConstant: 42),
+            playButton.heightAnchor.constraint(equalToConstant: 42),
+            playButton.trailingAnchor.constraint(equalTo: landscapeOverlay.trailingAnchor, constant: -16),
+            playButton.bottomAnchor.constraint(equalTo: landscapeOverlay.bottomAnchor, constant: -28),
         ])
-
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CinematicHeroCell, _) in
-            self.updateTraitDependentColors()
-        }
-        updateTraitDependentColors()
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
     }
 
     override var isHighlighted: Bool {
         didSet {
             UIView.animate(withDuration: 0.14) {
-                self.artworkView.alpha = self.isHighlighted ? 0.94 : 1.0
+                self.cardFrame.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.985, y: 0.985) : .identity
             }
         }
     }
@@ -1520,6 +1681,13 @@ final class CinematicHeroCell: UICollectionViewCell {
         self.currentPageIndex = pageIndex
         self.currentPageCount = pageCount
 
+        let usesSplitLayout = card.aspect != .landscape
+        splitContainer.isHidden = !usesSplitLayout
+        backdropBlurView.isHidden = !usesSplitLayout
+        backdropTintView.isHidden = !usesSplitLayout
+        landscapeOverlay.isHidden = usesSplitLayout
+        darkVignetteView.isHidden = usesSplitLayout
+
         artworkView.configure(
             mood: card.artworkMood,
             monogram: "",
@@ -1527,7 +1695,28 @@ final class CinematicHeroCell: UICollectionViewCell {
             coverURL: card.coverURL
         )
 
-        titleLabel.text = card.title
+        if usesSplitLayout {
+            if card.aspect == .square {
+                posterWidthConstraint.constant = 132
+                posterHeightConstraint.constant = 132
+            } else {
+                posterWidthConstraint.constant = 112
+                posterHeightConstraint.constant = 154
+            }
+            posterView.configure(
+                mood: card.artworkMood,
+                monogram: card.artworkMonogram,
+                showBottomScrim: false,
+                coverURL: card.coverURL
+            )
+            splitTitleLabel.text = card.title
+            let detailLine = splitSubtitleText(for: card)
+            splitSubtitleLabel.text = detailLine
+            splitSubtitleLabel.isHidden = detailLine.isEmpty
+            splitTextStack.setCustomSpacing(detailLine.isEmpty ? 12 : 10, after: detailLine.isEmpty ? splitTitleLabel : splitSubtitleLabel)
+        } else {
+            titleLabel.text = card.title
+        }
 
         configurePlayButton(for: card)
         updateCollected(isCollected, source: card.source)
@@ -1535,9 +1724,27 @@ final class CinematicHeroCell: UICollectionViewCell {
         updateTraitDependentColors()
     }
 
+    private func splitSubtitleText(for card: MediaCard) -> String {
+        if !card.subtitle.isEmpty { return card.subtitle }
+        var parts: [String] = []
+        if !card.author.isEmpty { parts.append(card.author) }
+        // Hongguo already shows episode count in the eyebrow; avoid repeating it directly below the title.
+        if card.totalEpisodes > 1 && card.source != .hongguo {
+            let unit = card.source == .fanqie ? "章" : (card.source == .ximalaya ? "期" : "集")
+            parts.append("全 \(card.totalEpisodes) \(unit)")
+        }
+        return parts.joined(separator: " · ")
+    }
+
     func updateCollected(_ collected: Bool, source: ModeID) {
         currentCollected = collected
         currentSource = source
+        let symbol = collected ? "bookmark.fill" : "bookmark"
+        var cfg = splitCollectButton.configuration
+        cfg?.image = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold))
+        cfg?.baseForegroundColor = collected ? Theme.accent(for: source) : .white
+        splitCollectButton.configuration = cfg
+        splitCollectButton.accessibilityLabel = collected ? "已收藏" : "加入收藏"
     }
 
     private func configurePlayButton(for card: MediaCard) {
@@ -1547,10 +1754,10 @@ final class CinematicHeroCell: UICollectionViewCell {
         switch card.source {
         case .fanqie:
             symbolName = "book.fill"
-            actionLabel = card.episode > 1 ? "续读 第 \(card.episode) 章" : "开始阅读"
+            actionLabel = card.episode > 1 ? "续读" : "开始阅读"
         case .ximalaya:
             symbolName = "headphones"
-            actionLabel = card.episode > 1 ? "续听 第 \(card.episode) 期" : "立即收听"
+            actionLabel = card.episode > 1 ? "续听" : "立即收听"
         case .live:
             symbolName = "play.fill"
             actionLabel = "进入直播"
@@ -1560,6 +1767,14 @@ final class CinematicHeroCell: UICollectionViewCell {
         }
 
         playButton.configure(symbolName: symbolName, accessibilityLabel: "\(actionLabel) \(card.title)")
+
+        var cfg = splitPlayButton.configuration
+        cfg?.image = UIImage(systemName: symbolName, withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .bold))
+        cfg?.attributedTitle = AttributedString(
+            actionLabel,
+            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 12.5, weight: .semibold)])
+        )
+        splitPlayButton.configuration = cfg
     }
 
     private func configureEyebrow(for card: MediaCard) {
@@ -1568,26 +1783,33 @@ final class CinematicHeroCell: UICollectionViewCell {
         let starColor = HongguoDotPalette.scoreGold.withAlphaComponent(0.95)
 
         if card.isLive {
-            eyebrowStack.isHidden = false
-            eyebrowDot.isHidden = false
-            eyebrowDot.backgroundColor = Theme.positive
             let parts = ["LIVE", card.categoryTag, card.viewerCountText].filter { !$0.isEmpty }
-            eyebrowLabel.attributedText = NSAttributedString(
+            let attr = NSAttributedString(
                 string: parts.joined(separator: " · "),
                 attributes: [
                     .font: UIFont.monospacedDigitSystemFont(ofSize: 11.5, weight: .medium),
                     .foregroundColor: baseColor,
                 ]
             )
+            eyebrowStack.isHidden = false
+            eyebrowDot.isHidden = false
+            eyebrowDot.backgroundColor = Theme.positive
+            eyebrowLabel.attributedText = attr
+            splitEyebrowStack.isHidden = false
+            splitEyebrowDot.isHidden = false
+            splitEyebrowDot.backgroundColor = Theme.positive
+            splitEyebrowLabel.attributedText = attr
             return
         }
 
         eyebrowDot.isHidden = true
+        splitEyebrowDot.isHidden = true
         var prefixParts: [String] = []
         switch card.source {
         case .bili, .youtube:
             if !card.badge.isEmpty { prefixParts.append(card.badge) }
-            prefixParts.append(card.source.label)
+            if !card.author.isEmpty { prefixParts.append(card.author) }
+            else { prefixParts.append(card.source.label) }
         case .hongguo, .renren, .tvbox, .dongpian, .fanqie, .ximalaya:
             if !card.categoryTag.isEmpty {
                 prefixParts.append(card.categoryTag)
@@ -1598,6 +1820,8 @@ final class CinematicHeroCell: UICollectionViewCell {
             }
             if card.score.isEmpty, !card.badge.isEmpty, prefixParts.first != card.badge {
                 prefixParts.append(card.badge)
+            } else if card.totalEpisodes > 1 && card.source == .hongguo && !card.subtitle.contains("集") {
+                prefixParts.append("全 \(card.totalEpisodes) 集")
             }
         default:
             if !card.categoryTag.isEmpty { prefixParts.append(card.categoryTag) }
@@ -1641,6 +1865,8 @@ final class CinematicHeroCell: UICollectionViewCell {
 
         eyebrowLabel.attributedText = attributed
         eyebrowStack.isHidden = attributed.length == 0
+        splitEyebrowLabel.attributedText = attributed
+        splitEyebrowStack.isHidden = attributed.length == 0
     }
 
     private func configurePageDots(index: Int, count: Int) {
@@ -1678,30 +1904,11 @@ final class CinematicHeroCell: UICollectionViewCell {
     }
 
     private func updateTraitDependentColors() {
-        let resolvedCanvas = Theme.canvas.resolvedColor(with: traitCollection)
         let isDark = traitCollection.userInterfaceStyle == .dark
-
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        darkVignetteView.alpha = 1.0
-        if isDark {
-            canvasMeltView.alpha = 1.0
-            canvasMeltView.gradientLayer.colors = [
-                resolvedCanvas.withAlphaComponent(0.0).cgColor,
-                resolvedCanvas.withAlphaComponent(0.45).cgColor,
-                resolvedCanvas.withAlphaComponent(0.88).cgColor,
-                resolvedCanvas.cgColor,
-            ]
-            canvasMeltView.gradientLayer.locations = [0.0, 0.42, 0.78, 1.0]
-        } else {
-            // Keep the full photograph vivid underneath the corner overlay without a separated white fog band
-            canvasMeltView.alpha = 0.0
-        }
-        CATransaction.commit()
-
-        titleLabel.textColor = .white
-        titleLabel.layer.shadowOpacity = 0.42
-        eyebrowLabel.layer.shadowOpacity = 0.36
+        cardFrame.layer.borderColor = (isDark ? UIColor(white: 1.0, alpha: 0.10) : UIColor(white: 0.0, alpha: 0.08)).cgColor
+        backdropTintView.backgroundColor = isDark
+            ? UIColor(red: 0.05, green: 0.06, blue: 0.08, alpha: 0.44)
+            : UIColor(red: 0.07, green: 0.08, blue: 0.11, alpha: 0.48)
 
         if let currentCard {
             configureEyebrow(for: currentCard)
@@ -1712,7 +1919,7 @@ final class CinematicHeroCell: UICollectionViewCell {
 
     private func updateDotColors() {
         let activeColor = UIColor(white: 1.0, alpha: 0.92)
-        let inactiveColor = UIColor(white: 1.0, alpha: 0.36)
+        let inactiveColor = UIColor(white: 1.0, alpha: 0.34)
 
         for (idx, dot) in dotViews.enumerated() {
             dot.backgroundColor = (idx == currentPageIndex) ? activeColor : inactiveColor
@@ -1722,6 +1929,11 @@ final class CinematicHeroCell: UICollectionViewCell {
     @objc private func didTapPlay() {
         UIImpactFeedbackGenerator(style: .medium).impactOccurred()
         onPlay?()
+    }
+
+    @objc private func didTapCollect() {
+        UIImpactFeedbackGenerator(style: .light).impactOccurred()
+        onCollect?()
     }
 }
 
