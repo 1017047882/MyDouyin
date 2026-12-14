@@ -1885,8 +1885,17 @@ class AppViewModel internal constructor(
 
     fun switchRoute(id: String) {
         val r = playback.request ?: return
-        val resumeSec = if (playback.session?.isLive == true) null else (playback.positionMs() / 1000).toInt()
-        resolve(r.copy(routeId = id), resumeSec)
+        val s = playback.session ?: return
+        val resumeSec = if (s.isLive) null else (playback.positionMs() / 1000).toInt()
+        val current = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex }
+        val request = when {
+            s.source == Mode.BILI && current != null && id == "season" && r.routeId != id ->
+                r.copy(routeId = id, episodeId = current.id)
+            s.source == Mode.BILI && current != null && r.routeId == "season" && id != r.routeId ->
+                r.copy(id = current.id, routeId = id, episodeIndex = 0, episodeId = current.ref.toString())
+            else -> r.copy(routeId = id)
+        }
+        resolve(request, resumeSec)
     }
 
     fun playEpisode(index: Int) {

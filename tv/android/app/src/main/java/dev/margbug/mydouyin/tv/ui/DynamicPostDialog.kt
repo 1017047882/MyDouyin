@@ -225,8 +225,9 @@ internal fun DynamicPostModal(vm: AppViewModel) {
     val selectedIndex = ui.selectedImageIndex.coerceIn(0, (images.size - 1).coerceAtLeast(0))
 
     if (ui.fullscreenImage && images.isNotEmpty()) {
-        DynamicFullscreenImageOverlay(
+        FullscreenImageOverlay(
             images = images,
+            closeLabel = "返回动态",
             selectedIndex = selectedIndex,
             onSelect = { vm.selectDynamicPostImage(it, images.size) },
             onStep = { vm.stepDynamicPostImage(it, images.size) },
@@ -574,7 +575,7 @@ private fun DynamicImageGalleryPane(
                     userScrollEnabled = !isTv && images.size > 1,
                     modifier = Modifier.fillMaxSize(),
                 ) { page ->
-                    DynamicPhoto(
+                    GalleryPhoto(
                         url = images[page],
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Fit,
@@ -636,7 +637,7 @@ private fun DynamicImageGalleryPane(
                             container = TvColors.surfaceHigh,
                             focusScale = 1.04f,
                         ) {
-                            DynamicPhoto(url = url, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+                            GalleryPhoto(url = url, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
                         }
                     }
                 }
@@ -647,8 +648,9 @@ private fun DynamicImageGalleryPane(
 }
 
 @Composable
-private fun DynamicFullscreenImageOverlay(
+internal fun FullscreenImageOverlay(
     images: List<String>,
+    closeLabel: String,
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     onStep: (Int) -> Unit,
@@ -669,7 +671,7 @@ private fun DynamicFullscreenImageOverlay(
         }
     }
 
-    OverlayFrame(Color(0xF5000000), onClose = onClose, dismissOnBackdropClick = false) {
+    OverlayFrame(Color(0xF5000000), onClose = onClose, dismissOnBackdropClick = false, touchPadding = 0.dp) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -699,7 +701,7 @@ private fun DynamicFullscreenImageOverlay(
                     .fillMaxSize()
                     .padding(vertical = 56.dp, horizontal = if (isTv) 48.dp else 8.dp),
             ) { page ->
-                DynamicPhoto(
+                GalleryPhoto(
                     url = images[page],
                     modifier = Modifier
                         .fillMaxSize()
@@ -711,7 +713,7 @@ private fun DynamicFullscreenImageOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .padding(horizontal = 24.dp, vertical = 14.dp),
+                    .padding(horizontal = 12.dp, vertical = 14.dp),
                 horizontalArrangement = Arrangement.Center,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -727,7 +729,7 @@ private fun DynamicFullscreenImageOverlay(
                     PillButton("下一张", { onStep(+1) })
                     Spacer(Modifier.width(16.dp))
                 }
-                PillButton("返回动态", onClose, Modifier.focusRequester(closeFocus))
+                PillButton(closeLabel, onClose, Modifier.focusRequester(closeFocus))
             }
         }
     }
@@ -743,7 +745,7 @@ private fun DynamicFullscreenImageOverlay(
 }
 
 @Composable
-private fun DynamicPhoto(
+private fun GalleryPhoto(
     url: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Fit,

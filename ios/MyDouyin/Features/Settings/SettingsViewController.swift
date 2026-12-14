@@ -68,7 +68,7 @@ final class SettingsViewController: UIViewController {
     override func viewDidLoad() {
         super.viewDidLoad()
         title = "设置"
-        navigationItem.largeTitleDisplayMode = .always
+        navigationItem.largeTitleDisplayMode = .never
         view.backgroundColor = Theme.canvas
 
         setupTableView()
@@ -77,7 +77,7 @@ final class SettingsViewController: UIViewController {
 
     override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        navigationController?.navigationBar.prefersLargeTitles = true
+        navigationController?.navigationBar.prefersLargeTitles = false
         tableView.reloadData()
     }
 
@@ -86,8 +86,9 @@ final class SettingsViewController: UIViewController {
         tableView.backgroundColor = Theme.canvas
         tableView.separatorColor = Theme.hairline
         tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 52
-        tableView.sectionHeaderTopPadding = Theme.Space.md
+        tableView.estimatedRowHeight = 50
+        tableView.sectionHeaderTopPadding = 8
+        tableView.tableHeaderView = UIView(frame: CGRect(x: 0, y: 0, width: 0, height: 4))
         tableView.cellLayoutMarginsFollowReadableWidth = true
         tableView.dataSource = self
         tableView.delegate = self
@@ -180,6 +181,24 @@ final class SettingsViewController: UIViewController {
     }
 
     // MARK: - Action Sheets & Diagnostics
+
+    private func presentAppearancePicker(from indexPath: IndexPath) {
+        let sheet = UIAlertController(
+            title: "外观主题",
+            message: "选择应用外观风格",
+            preferredStyle: .actionSheet
+        )
+        for option in AppAppearanceMode.allCases {
+            let isSelected = store.settings.appearance == option
+            let title = isSelected ? "\(option.label) ✓" : option.label
+            sheet.addAction(UIAlertAction(title: title, style: .default) { [weak self] _ in
+                self?.store.settings.appearance = option
+            })
+        }
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        anchorPopover(sheet, to: indexPath)
+        present(sheet, animated: true)
+    }
 
     private func presentDefaultModePicker(from indexPath: IndexPath) {
         let visibleModes = ModeID.allCases.filter { !store.settings.hiddenModes.contains($0) }
@@ -388,7 +407,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     for: indexPath
                 ) as! SettingsSwitchCell
                 cell.configure(
-                    symbol: "sun.max.fill",
+                    symbol: "sun.max",
                     badgeColor: SettingsPalette.amber,
                     title: "竖屏氛围光",
                     subtitle: "暗部边缘柔和取色微光",
@@ -406,7 +425,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     for: indexPath
                 ) as! SettingsValueCell
                 cell.configure(
-                    symbol: "aspectratio.fill",
+                    symbol: "aspectratio",
                     badgeColor: SettingsPalette.indigo,
                     title: "短视频画面缩放",
                     value: store.settings.shortVideoScale.rawValue,
@@ -424,7 +443,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     for: indexPath
                 ) as! SettingsValueCell
                 cell.configure(
-                    symbol: "gauge.with.needle.fill",
+                    symbol: "gauge.with.needle",
                     badgeColor: SettingsPalette.cobalt,
                     title: "默认播放倍速",
                     value: formattedSpeed(store.settings.defaultSpeed),
@@ -439,7 +458,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     for: indexPath
                 ) as! SettingsSwitchCell
                 cell.configure(
-                    symbol: "forward.end.fill",
+                    symbol: "forward.end",
                     badgeColor: SettingsPalette.emerald,
                     title: "自动连播下一集",
                     subtitle: nil,
@@ -457,7 +476,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     for: indexPath
                 ) as! SettingsSwitchCell
                 cell.configure(
-                    symbol: "forward.frame.fill",
+                    symbol: "forward.frame",
                     badgeColor: SettingsPalette.teal,
                     title: "跳过片头片尾",
                     subtitle: nil,
@@ -493,7 +512,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     for: indexPath
                 ) as! SettingsValueCell
                 cell.configure(
-                    symbol: "moon.zzz.fill",
+                    symbol: "moon.zzz",
                     badgeColor: SettingsPalette.indigo,
                     title: "定时关闭",
                     value: formattedSleepTimer(store.settings.sleepTimerMinutes),
@@ -508,7 +527,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     for: indexPath
                 ) as! SettingsValueCell
                 cell.configure(
-                    symbol: "captions.bubble.fill",
+                    symbol: "captions.bubble",
                     badgeColor: SettingsPalette.rose,
                     title: "弹幕与双语字幕",
                     value: danmakuSummaryText(),
@@ -526,7 +545,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             switch row {
             case .visibilityAndGroups:
                 cell.configure(
-                    symbol: "square.grid.2x2.fill",
+                    symbol: "square.grid.2x2",
                     badgeColor: SettingsPalette.cobalt,
                     title: "平台显隐与分组",
                     value: visibleModesCountText(),
@@ -535,7 +554,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 )
             case .accountsAndProxy:
                 cell.configure(
-                    symbol: "person.crop.circle.badge.checkmark",
+                    symbol: "person.crop.circle",
                     badgeColor: SettingsPalette.emerald,
                     title: "平台账号与代理",
                     value: signedInCountText(),
@@ -554,7 +573,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
             switch row {
             case .version:
                 cell.configure(
-                    symbol: "info.circle.fill",
+                    symbol: "info.circle",
                     badgeColor: SettingsPalette.slate,
                     title: "当前版本",
                     value: "v0.4.0 · UIKit 原生页面预览",
@@ -563,7 +582,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 )
             case .coreBridge:
                 cell.configure(
-                    symbol: "cpu.fill",
+                    symbol: "cpu",
                     badgeColor: SettingsPalette.graphite,
                     title: "内核桥接状态",
                     value: "Mock 数据层 · 待接入 internal/core",
@@ -572,7 +591,7 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 )
             case .copyDiagnostics:
                 cell.configure(
-                    symbol: "doc.on.doc.fill",
+                    symbol: "doc.on.doc",
                     badgeColor: Theme.accent(for: store.activeMode),
                     title: "复制诊断信息",
                     value: nil,
@@ -596,11 +615,13 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
         case .appearance:
             guard let row = AppearanceRow(rawValue: indexPath.row) else { return }
             switch row {
+            case .theme:
+                presentAppearancePicker(from: indexPath)
             case .defaultMode:
                 presentDefaultModePicker(from: indexPath)
             case .shortVideoScale:
                 presentVideoScalePicker(from: indexPath)
-            case .theme, .ambientGlow:
+            case .ambientGlow:
                 break
             }
 
@@ -652,28 +673,28 @@ enum SettingsPalette {
     static let graphite = Theme.dynamic(light: UIColor(hex: 0x334155), dark: UIColor(hex: 0x525B6B))
 }
 
-/// Crisp Apple-Settings-style 28×28 continuous rounded-square SF Symbol icon badge.
+/// Clean borderless monochrome SF Symbol leading icon (no colored square background).
 @MainActor
 final class SettingsIconBadgeView: UIView {
     private let iconView = UIImageView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        applyContinuousCorners(7)
+        backgroundColor = .clear
         translatesAutoresizingMaskIntoConstraints = false
 
         iconView.contentMode = .scaleAspectFit
-        iconView.tintColor = .white
+        iconView.tintColor = Theme.textSecondary
         iconView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(iconView)
 
         NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: 28),
-            heightAnchor.constraint(equalToConstant: 28),
+            widthAnchor.constraint(equalToConstant: 24),
+            heightAnchor.constraint(equalToConstant: 24),
             iconView.centerXAnchor.constraint(equalTo: centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            iconView.widthAnchor.constraint(lessThanOrEqualToConstant: 18),
-            iconView.heightAnchor.constraint(lessThanOrEqualToConstant: 18),
+            iconView.widthAnchor.constraint(lessThanOrEqualToConstant: 22),
+            iconView.heightAnchor.constraint(lessThanOrEqualToConstant: 22),
         ])
     }
 
@@ -681,9 +702,10 @@ final class SettingsIconBadgeView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(symbol: String, color: UIColor, pointSize: CGFloat = 14) {
-        backgroundColor = color
-        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+    func configure(symbol: String, color: UIColor, pointSize: CGFloat = 18) {
+        backgroundColor = .clear
+        iconView.tintColor = Theme.textPrimary.withAlphaComponent(0.76)
+        let config = UIImage.SymbolConfiguration(pointSize: pointSize, weight: .regular)
         iconView.image = UIImage(systemName: symbol, withConfiguration: config)
     }
 }
@@ -766,12 +788,11 @@ private final class SettingsCompanionSummaryCell: UITableViewCell {
         applyNativeSettingsCellChrome(self, selectable: true)
         accessoryType = .disclosureIndicator
 
-        iconContainer.backgroundColor = Theme.surfaceElevated
-        iconContainer.applyContinuousCorners(11)
-        iconContainer.layer.borderWidth = 1.0 / UIScreen.main.scale
+        iconContainer.backgroundColor = .clear
+        iconContainer.layer.borderWidth = 0
         iconContainer.translatesAutoresizingMaskIntoConstraints = false
 
-        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 19, weight: .semibold)
+        let symbolConfig = UIImage.SymbolConfiguration(pointSize: 22, weight: .regular)
         iconView.image = UIImage(systemName: "desktopcomputer", withConfiguration: symbolConfig)
         iconView.contentMode = .scaleAspectFit
         iconView.translatesAutoresizingMaskIntoConstraints = false
@@ -820,8 +841,8 @@ private final class SettingsCompanionSummaryCell: UITableViewCell {
         NSLayoutConstraint.activate([
             iconContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Theme.Space.lg),
             iconContainer.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
-            iconContainer.widthAnchor.constraint(equalToConstant: 42),
-            iconContainer.heightAnchor.constraint(equalToConstant: 42),
+            iconContainer.widthAnchor.constraint(equalToConstant: 24),
+            iconContainer.heightAnchor.constraint(equalToConstant: 24),
 
             iconView.centerXAnchor.constraint(equalTo: iconContainer.centerXAnchor),
             iconView.centerYAnchor.constraint(equalTo: iconContainer.centerYAnchor),
@@ -857,7 +878,7 @@ private final class SettingsCompanionSummaryCell: UITableViewCell {
     }
 
     func configure(peer: CompanionDevice?, accent: UIColor) {
-        iconView.tintColor = accent
+        iconView.tintColor = Theme.textPrimary.withAlphaComponent(0.82)
         if let peer {
             let dotColor = peer.online ? Theme.positive : Theme.warning
             statusDot.backgroundColor = dotColor
@@ -889,39 +910,56 @@ private final class SettingsAppearanceCell: UITableViewCell {
 
     private let badge = SettingsIconBadgeView()
     private let titleLabel = UILabel()
-    private let segmentedControl = UISegmentedControl(items: AppAppearanceMode.allCases.map(\.label))
+    private let pickerButton = UIButton(type: .system)
     private var onSelect: ((AppAppearanceMode) -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
-        applyNativeSettingsCellChrome(self, selectable: false)
+        applyNativeSettingsCellChrome(self, selectable: true)
 
         badge.configure(symbol: "circle.lefthalf.filled", color: SettingsPalette.indigo)
 
         titleLabel.text = "外观主题"
         titleLabel.font = Theme.Font.body()
         titleLabel.textColor = Theme.textPrimary
+        titleLabel.setContentCompressionResistancePriority(.defaultHigh, for: .horizontal)
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        segmentedControl.translatesAutoresizingMaskIntoConstraints = false
-        segmentedControl.addTarget(self, action: #selector(segmentChanged), for: .valueChanged)
+        var config = UIButton.Configuration.plain()
+        config.baseForegroundColor = Theme.textSecondary
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 0)
+        config.indicator = .popup
+        config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+            var out = incoming
+            out.font = UIFont.systemFont(ofSize: 14, weight: .regular)
+            out.foregroundColor = Theme.textSecondary
+            return out
+        }
+        pickerButton.configuration = config
+        pickerButton.showsMenuAsPrimaryAction = true
+        pickerButton.changesSelectionAsPrimaryAction = true
+        pickerButton.setContentHuggingPriority(.required, for: .horizontal)
+        pickerButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        pickerButton.translatesAutoresizingMaskIntoConstraints = false
 
         contentView.addSubview(badge)
         contentView.addSubview(titleLabel)
-        contentView.addSubview(segmentedControl)
+        contentView.addSubview(pickerButton)
+
+        let minHeight = contentView.heightAnchor.constraint(greaterThanOrEqualToConstant: 48)
+        minHeight.priority = .defaultHigh
 
         NSLayoutConstraint.activate([
+            minHeight,
             badge.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Theme.Space.lg),
-            badge.topAnchor.constraint(equalTo: contentView.topAnchor, constant: Theme.Space.md),
+            badge.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
             titleLabel.leadingAnchor.constraint(equalTo: badge.trailingAnchor, constant: Theme.Space.md),
-            titleLabel.centerYAnchor.constraint(equalTo: badge.centerYAnchor),
-            titleLabel.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -Theme.Space.lg),
+            titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
 
-            segmentedControl.topAnchor.constraint(equalTo: badge.bottomAnchor, constant: Theme.Space.md),
-            segmentedControl.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Theme.Space.lg),
-            segmentedControl.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Theme.Space.lg),
-            segmentedControl.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -Theme.Space.md),
+            pickerButton.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: Theme.Space.md),
+            pickerButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Theme.Space.lg),
+            pickerButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
         ])
     }
 
@@ -931,15 +969,24 @@ private final class SettingsAppearanceCell: UITableViewCell {
 
     func configure(selected: AppAppearanceMode, onSelect: @escaping (AppAppearanceMode) -> Void) {
         self.onSelect = onSelect
-        if let idx = AppAppearanceMode.allCases.firstIndex(of: selected) {
-            segmentedControl.selectedSegmentIndex = idx
-        }
-    }
 
-    @objc private func segmentChanged() {
-        let idx = segmentedControl.selectedSegmentIndex
-        guard idx >= 0, idx < AppAppearanceMode.allCases.count else { return }
-        onSelect?(AppAppearanceMode.allCases[idx])
+        let actions = AppAppearanceMode.allCases.map { mode in
+            let symbolName: String
+            switch mode {
+            case .system: symbolName = "circle.lefthalf.filled"
+            case .light: symbolName = "sun.max"
+            case .dark: symbolName = "moon.stars"
+            }
+            return UIAction(
+                title: mode.label,
+                image: UIImage(systemName: symbolName),
+                state: mode == selected ? .on : .off
+            ) { [weak self] _ in
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self?.onSelect?(mode)
+            }
+        }
+        pickerButton.menu = UIMenu(children: actions)
     }
 }
 

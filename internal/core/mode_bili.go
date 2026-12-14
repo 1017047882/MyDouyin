@@ -825,6 +825,14 @@ func (b *biliMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	return d, nil
 }
 
+func (b *biliMode) commentImages(pictures []bili.CommentPicture) []string {
+	urls := make([]string, len(pictures))
+	for i, pic := range pictures {
+		urls[i] = pic.URL
+	}
+	return b.proxyBiliImages(urls)
+}
+
 func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
 	t, err := parseBiliID(id)
 	if err != nil {
@@ -865,11 +873,13 @@ func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage
 	out := CommentPage{Items: []Comment{}, NextCursor: p.NextOffset, HasMore: p.HasMore && p.NextOffset != ""}
 	for _, c := range p.Items {
 		item := Comment{
-			ID: adaptID(c.RPID), Author: c.Author, Avatar: c.Avatar, Text: c.Content,
+			ID: adaptID(c.RPID), Author: c.Author, Avatar: c.Avatar, Text: c.Content, Images: b.commentImages(c.Pictures),
 			TimeText: adaptTimeText(c.Created), LikeCount: c.Likes, ReplyCount: c.ReplyCount,
 		}
 		for _, reply := range c.PreviewReplies {
-			item.Replies = append(item.Replies, CommentReply{Author: reply.Author, Text: reply.Content})
+			item.Replies = append(item.Replies, CommentReply{
+				Author: reply.Author, Text: reply.Content, Images: b.commentImages(reply.Pictures),
+			})
 		}
 		out.Items = append(out.Items, item)
 	}
@@ -964,23 +974,37 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 	}
 	episodes := biliPartEpisodes(d)
 	part := min(max(req.EpisodeIndex, 0), max(len(d.Pages)-1, 0))
-	cur := part
+	inSeason := t.collection.ID == 0 && req.RouteID == biliRouteSeason && hasSeason
+	cur := 0
+	cid, _ := strconv.ParseInt(req.EpisodeID, 10, 64)
 	if t.collection.ID > 0 {
 		part = 0
-	} else if req.RouteID == biliRouteSeason && hasSeason {
+	} else if inSeason {
 		episodes = biliSeasonEpisodes(d.Season)
-		idx := min(max(req.EpisodeIndex, 0), len(d.Season.Episodes)-1)
-		if se := d.Season.Episodes[idx]; se.BVID != "" && se.BVID != bvid {
+		// Explicit season picks carry a BVID. Switching from 选集 carries
+		// the playing part's CID, whose index has no meaning in the season.
+		cur = min(max(req.EpisodeIndex, 0), len(episodes)-1)
+		part = 0
+		for i, se := range d.Season.Episodes {
+			picked := req.EpisodeID != "" && se.BVID == req.EpisodeID
+			current := se.BVID == bvid || (d.AID > 0 && se.AID == d.AID)
+			if picked || (cid > 0 && current) {
+				cur = i
+				break
+			}
+		}
+		if se := d.Season.Episodes[cur]; se.BVID != "" && se.BVID != bvid {
 			if d, err = b.detail(ctx, se.BVID); err != nil {
 				return PlaySession{}, err
 			}
 		}
-		part, cur = 0, idx
 		routes[0].Active, routes[1].Active = false, true
-	} else if req.EpisodeID != "" {
+	}
+	if cid > 0 && t.collection.ID == 0 {
 		for i, p := range d.Pages {
-			if strconv.FormatInt(p.CID, 10) == req.EpisodeID {
-				part, cur = i, i
+			if p.CID == cid {
+				part = i
+				break
 			}
 		}
 	}
@@ -988,6 +1012,11 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 		return PlaySession{}, ErrUpstream(errors.New("这个视频没有可播放的分P"))
 	}
 	pg := d.Pages[part]
+	if inSeason {
+		episodes[cur].ID, episodes[cur].Ref = d.BVID, pg.CID
+	} else {
+		cur = part
+	}
 	b.rememberRef(pg.CID, d.AID, pg.CID)
 
 	var (
@@ -1036,6 +1065,12 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 	if infoErr == nil {
 		s.ResumePositionSec = int(info.LastPlayTime.Seconds())
 		s.Subtitles = b.subtitles(scope, svc, info.Subtitles)
+		for _, ch := range info.Chapters {
+			s.Chapters = append(s.Chapters, Chapter{
+				Title: ch.Title, StartSec: int(ch.From.Seconds()), EndSec: int(ch.To.Seconds()),
+				Cover: b.e.ImageURL(ModeBili, bili.NormalizeImageURL(ch.Image)),
+			})
+		}
 	}
 	if t.collection.ID > 0 {
 		setCollection(&s, collection, ep)
