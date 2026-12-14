@@ -1565,6 +1565,11 @@ final class MediaDetailViewController: UIViewController {
                 } else if !card.likeCountText.isEmpty {
                     trailingParts.append(card.likeCountText)
                 }
+                if card.source == .hongguo,
+                   let followCount = card.extra["followCount"]?.intValue,
+                   followCount > 0 {
+                    trailingParts.append("\(MediaFormat.compactCount(followCount))追剧")
+                }
                 if !detail.year.isEmpty {
                     trailingParts.append(detail.year)
                 }
@@ -1579,7 +1584,7 @@ final class MediaDetailViewController: UIViewController {
             }
         }
 
-        metadataStarView.isHidden = (scoreLead == nil)
+        metadataStarView.isHidden = (scoreLead == nil || scoreLead?.contains("热度") == true)
 
         let attr = NSMutableAttributedString()
         let baseFont = Theme.Font.tabularMeta(size: 13, weight: .medium)
@@ -2304,7 +2309,14 @@ final class MediaDetailViewController: UIViewController {
     }
 
     @objc private func didTapComments() {
-        router.openComments(for: card, from: self)
+        let ep: EpisodeItem?
+        if card.source == .hongguo {
+            let resumeIdx = max(0, detail.resumeEpisodeIndex)
+            ep = activeSeasonEpisodes.first(where: { $0.index == resumeIdx }) ?? activeSeasonEpisodes.first
+        } else {
+            ep = nil
+        }
+        router.openComments(for: card, episode: ep, defaultToEpisode: false, from: self)
     }
 
     @objc private func didTapSynopsis() {

@@ -2402,19 +2402,19 @@ private final class ChannelTabCell: UICollectionViewCell {
             indicatorBottomConstraint.constant = -2
 
         case .immersive:
-            titleLabel.font = .systemFont(ofSize: currentSelected ? 16 : 15, weight: currentSelected ? .semibold : .medium)
-            titleLabel.textColor = currentSelected ? .white : UIColor(white: 1.0, alpha: 0.65)
+            titleLabel.font = .systemFont(ofSize: currentSelected ? 16.5 : 15.5, weight: currentSelected ? .bold : .medium)
+            titleLabel.textColor = currentSelected ? .white : UIColor(white: 1.0, alpha: 0.74)
             titleLabel.layer.shadowColor = UIColor.black.cgColor
-            titleLabel.layer.shadowOpacity = 0.45
+            titleLabel.layer.shadowOpacity = 0.52
             titleLabel.layer.shadowRadius = 3
             titleLabel.layer.shadowOffset = CGSize(width: 0, height: 1)
             indicatorBar.backgroundColor = .white
             indicatorBar.isHidden = !currentSelected
             indicatorBar.layer.shadowColor = UIColor.black.cgColor
-            indicatorBar.layer.shadowOpacity = 0.35
+            indicatorBar.layer.shadowOpacity = 0.40
             indicatorBar.layer.shadowRadius = 2
             indicatorBar.layer.shadowOffset = CGSize(width: 0, height: 1)
-            indicatorWidthConstraint.constant = 18
+            indicatorWidthConstraint.constant = 20
             indicatorBottomConstraint.constant = -4
         }
     }

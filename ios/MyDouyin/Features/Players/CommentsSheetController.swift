@@ -3,15 +3,36 @@ import UIKit
 @MainActor
 final class CommentsSheetController: UIViewController {
 
+    private enum CommentScope: Hashable {
+        case series
+        case episode
+    }
+
+    private struct ScopeState {
+        var comments: [CommentItem] = []
+        var totalCount: Int = 0
+        var nextCursor: String = ""
+        var hasMore: Bool = false
+        var isLoading: Bool = false
+        var errorMessage: String?
+        var loadedOnce: Bool = false
+        var replyCursorByParent: [String: String] = [:]
+        var replyHasMoreByParent: [String: Bool] = [:]
+        var loadingRepliesForParent: Set<String> = []
+        var collapsedParents: Set<String> = []
+    }
+
     private let card: MediaCard
     private let store: AppStore
+    private let episode: EpisodeItem?
+    private let supportsEpisodeTab: Bool
 
-    private var allComments: [CommentItem]
+    private var activeScope: CommentScope
+    private var scopes: [CommentScope: ScopeState] = [
+        .series: ScopeState(),
+        .episode: ScopeState(),
+    ]
     private var sortNewestFirst: Bool = false
-    private var nextCursor = ""
-    private var hasMore = false
-    private var isLoading = false
-    private var errorMessage: String?
     /// The first page's `canPost`; nil until it arrives.
     private var serverCanPost: Bool?
     private var replyTarget: CommentItem?
@@ -21,49 +42,82 @@ final class CommentsSheetController: UIViewController {
     private static let postableSources: Set<ModeID> = [.douyin, .bili, .tiktok]
 
     private var showsCompose: Bool {
-        store.coreRepository != nil && (serverCanPost ?? Self.postableSources.contains(card.source))
+        if store.usesMockData { return Self.postableSources.contains(card.source) }
+        return store.coreRepository != nil && (serverCanPost ?? Self.postableSources.contains(card.source))
     }
 
+    private var currentState: ScopeState {
+        get { scopes[activeScope] ?? ScopeState() }
+        set { scopes[activeScope] = newValue }
+    }
+
+    // Header chrome (official Douyin sheet style)
     private let headerContainer = UIView()
-    private let headerTitleLabel = UILabel()
-    private let countBadge = PillBadgeView()
-    private let sortSegmented = UISegmentedControl(items: ["最热", "最新"])
+    private let searchPromptRow = UIView()
+    private let searchPromptLabel = UILabel()
+    private let searchPromptCloseButton = UIButton(type: .system)
+    private let tabBarRow = UIView()
+    private let primaryTabButton = UIButton(type: .custom)
+    private let secondaryTabButton = UIButton(type: .custom)
+    private let titleUnderline = UIView()
+    private var underlineCenterXToPrimary: NSLayoutConstraint!
+    private var underlineCenterXToSecondary: NSLayoutConstraint!
+    private let sortButton = UIButton(type: .custom)
+    private let closeButton = UIButton(type: .system)
     private let headerHairline = UIView()
 
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let pagingSpinner = UIActivityIndicatorView(style: .medium)
 
+    // Bottom sticky compose bar
     private let footerBackdrop = UIView()
     private let footerContainer = UIView()
     private let footerHairline = UIView()
     private let footerNotice = UILabel()
     private let replyBar = UIView()
     private let replyLabel = UILabel()
-    private let inputRow = UIView()
+    private let inputRowStack = UIStackView()
     private let inputField = UITextField()
-    private let sendButton = UIButton(type: .system)
+    private let sendButton = UIButton(type: .custom)
 
     private var accentColor: UIColor { Theme.accent(for: card.source) }
 
-    /// "最新" keeps the core's order; "最热" sorts by likes. Pinned comments stay on top.
+    /// "按时间" keeps the core's order; "按热度" sorts by likes. Pinned comments stay on top.
     private var displayedComments: [CommentItem] {
-        let pinned = allComments.filter(\.isPinned)
-        let normal = allComments.filter { !$0.isPinned }
+        let items = currentState.comments
+        let pinned = items.filter(\.isPinned)
+        let normal = items.filter { !$0.isPinned }
         if sortNewestFirst {
             return pinned + normal
-        } else {
-            return pinned + normal.sorted { $0.likeCount > $1.likeCount }
         }
+        return pinned + normal.sorted { $0.likeCount > $1.likeCount }
     }
 
     // MARK: - Init
 
-    init(card: MediaCard, store: AppStore) {
+    init(card: MediaCard, store: AppStore, episode: EpisodeItem? = nil, defaultToEpisode: Bool = false) {
         self.card = card
         self.store = store
-        // Without a core the catalogue's sample comments show; with one they load in viewDidLoad.
-        self.allComments = store.coreRepository == nil ? store.repository.comments(for: card) : []
+        self.episode = episode
+        let hasEpisode = card.source == .hongguo && episode != nil && !(episode?.id.isEmpty ?? true)
+        self.supportsEpisodeTab = hasEpisode
+        self.activeScope = (hasEpisode && defaultToEpisode) ? .episode : .series
         super.init(nibName: nil, bundle: nil)
+
+        if store.coreRepository == nil {
+            var series = ScopeState()
+            series.comments = store.repository.comments(for: card)
+            series.totalCount = card.source == .hongguo ? 1080 : 0
+            series.loadedOnce = true
+            scopes[.series] = series
+            if let ep = episode, hasEpisode {
+                var epState = ScopeState()
+                epState.comments = MockMediaRepository.shared.episodeComments(for: card, episodeId: ep.id)
+                epState.totalCount = 326
+                epState.loadedOnce = true
+                scopes[.episode] = epState
+            }
+        }
     }
 
     required init?(coder: NSCoder) {
@@ -74,89 +128,242 @@ final class CommentsSheetController: UIViewController {
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        view.backgroundColor = Theme.surfacePopover
+        overrideUserInterfaceStyle = store.settings.appearance.resolvedInterfaceStyle
+        view.backgroundColor = Theme.canvas
 
         setupHeader()
         setupTableView()
         setupFooter()
-        refreshHeaderCount()
+        refreshHeaderTabs(animated: false)
         refreshBackground()
-        loadPage(reset: true)
+        loadPage(for: activeScope, reset: true)
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CommentsSheetController, _) in
+            self.refreshHeaderChromeColors()
+            self.refreshHeaderTabs(animated: false)
+            self.tableView.reloadData()
+        }
     }
 
     // MARK: - Setup
 
     private func setupHeader() {
-        headerContainer.backgroundColor = Theme.surfacePopover
+        headerContainer.backgroundColor = Theme.canvas
         headerContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(headerContainer)
 
-        headerTitleLabel.text = "评论"
-        headerTitleLabel.font = .systemFont(ofSize: 18, weight: .bold)
-        headerTitleLabel.textColor = Theme.textPrimary
-        headerTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+        let headerStack = UIStackView()
+        headerStack.axis = .vertical
+        headerStack.spacing = 0
+        headerStack.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(headerStack)
 
-        countBadge.translatesAutoresizingMaskIntoConstraints = false
+        // Optional top "大家都在搜：<word>" bar when video carries a search prompt
+        let searchWord = (card.extra["commentSearch"]?.stringValue ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        searchPromptRow.isHidden = searchWord.isEmpty
+        if !searchWord.isEmpty {
+            let promptAttr = NSMutableAttributedString(
+                string: "大家都在搜：",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 13.5, weight: .regular),
+                    .foregroundColor: Theme.textSecondary,
+                ]
+            )
+            promptAttr.append(NSAttributedString(
+                string: searchWord,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 13.5, weight: .medium),
+                    .foregroundColor: UIColor(hex: 0x2B6CB0),
+                ]
+            ))
+            if let mag = UIImage(systemName: "magnifyingglass", withConfiguration: UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold))?
+                .withTintColor(UIColor(hex: 0x2B6CB0), renderingMode: .alwaysOriginal) {
+                let attach = NSTextAttachment()
+                attach.image = mag
+                attach.bounds = CGRect(x: 2, y: -1.5, width: 11.5, height: 11.5)
+                promptAttr.append(NSAttributedString(attachment: attach))
+            }
+            searchPromptLabel.attributedText = promptAttr
+            searchPromptLabel.lineBreakMode = .byTruncatingTail
+            searchPromptLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        sortSegmented.selectedSegmentIndex = 0
-        sortSegmented.translatesAutoresizingMaskIntoConstraints = false
-        sortSegmented.addTarget(self, action: #selector(didChangeSort), for: .valueChanged)
+            configureCloseCircle(searchPromptCloseButton)
+            searchPromptRow.addSubview(searchPromptLabel)
+            searchPromptRow.addSubview(searchPromptCloseButton)
+
+            NSLayoutConstraint.activate([
+                searchPromptRow.heightAnchor.constraint(equalToConstant: 42),
+                searchPromptLabel.leadingAnchor.constraint(equalTo: searchPromptRow.leadingAnchor, constant: 16),
+                searchPromptLabel.centerYAnchor.constraint(equalTo: searchPromptRow.centerYAnchor, constant: 2),
+                searchPromptLabel.trailingAnchor.constraint(lessThanOrEqualTo: searchPromptCloseButton.leadingAnchor, constant: -12),
+                searchPromptCloseButton.trailingAnchor.constraint(equalTo: searchPromptRow.trailingAnchor, constant: -14),
+                searchPromptCloseButton.centerYAnchor.constraint(equalTo: searchPromptRow.centerYAnchor, constant: 2),
+                searchPromptCloseButton.widthAnchor.constraint(equalToConstant: 28),
+                searchPromptCloseButton.heightAnchor.constraint(equalToConstant: 28),
+            ])
+        }
+
+        // Main compact comment tab row:
+        // Single tab: "评论 2072" (Douyin / Bili / etc.)
+        // Dual tab (Hongguo with active episode): "剧评 1080   第12集 326" with animated underline
+        primaryTabButton.contentHorizontalAlignment = .leading
+        primaryTabButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 0, bottom: 6, right: 4)
+        primaryTabButton.translatesAutoresizingMaskIntoConstraints = false
+        primaryTabButton.addTarget(self, action: #selector(didTapPrimaryTab), for: .touchUpInside)
+
+        secondaryTabButton.contentHorizontalAlignment = .leading
+        secondaryTabButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 4, bottom: 6, right: 4)
+        secondaryTabButton.isHidden = !supportsEpisodeTab
+        secondaryTabButton.translatesAutoresizingMaskIntoConstraints = false
+        secondaryTabButton.addTarget(self, action: #selector(didTapSecondaryTab), for: .touchUpInside)
+
+        titleUnderline.backgroundColor = Theme.textPrimary
+        titleUnderline.layer.cornerRadius = 1.25
+        titleUnderline.translatesAutoresizingMaskIntoConstraints = false
+
+        sortButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
+        sortButton.contentEdgeInsets = UIEdgeInsets(top: 6, left: 8, bottom: 6, right: 6)
+        sortButton.addTarget(self, action: #selector(didToggleSort), for: .touchUpInside)
+        sortButton.translatesAutoresizingMaskIntoConstraints = false
+
+        configureCloseCircle(closeButton)
+        closeButton.isHidden = !searchPromptRow.isHidden
+
+        tabBarRow.addSubview(primaryTabButton)
+        tabBarRow.addSubview(secondaryTabButton)
+        tabBarRow.addSubview(titleUnderline)
+        tabBarRow.addSubview(sortButton)
+        tabBarRow.addSubview(closeButton)
+
+        let sortTrailing = closeButton.isHidden
+            ? sortButton.trailingAnchor.constraint(equalTo: tabBarRow.trailingAnchor, constant: -12)
+            : sortButton.trailingAnchor.constraint(equalTo: closeButton.leadingAnchor, constant: -8)
+
+        underlineCenterXToPrimary = titleUnderline.centerXAnchor.constraint(equalTo: primaryTabButton.centerXAnchor)
+        underlineCenterXToSecondary = titleUnderline.centerXAnchor.constraint(equalTo: secondaryTabButton.centerXAnchor)
+
+        NSLayoutConstraint.activate([
+            tabBarRow.heightAnchor.constraint(equalToConstant: 44),
+
+            primaryTabButton.leadingAnchor.constraint(equalTo: tabBarRow.leadingAnchor, constant: 16),
+            primaryTabButton.centerYAnchor.constraint(equalTo: tabBarRow.centerYAnchor),
+
+            secondaryTabButton.leadingAnchor.constraint(equalTo: primaryTabButton.trailingAnchor, constant: 18),
+            secondaryTabButton.centerYAnchor.constraint(equalTo: tabBarRow.centerYAnchor),
+            secondaryTabButton.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -8),
+
+            titleUnderline.widthAnchor.constraint(equalToConstant: 30),
+            titleUnderline.bottomAnchor.constraint(equalTo: tabBarRow.bottomAnchor, constant: -1),
+            titleUnderline.heightAnchor.constraint(equalToConstant: 2.5),
+
+            closeButton.trailingAnchor.constraint(equalTo: tabBarRow.trailingAnchor, constant: -14),
+            closeButton.centerYAnchor.constraint(equalTo: tabBarRow.centerYAnchor),
+            closeButton.widthAnchor.constraint(equalToConstant: 28),
+            closeButton.heightAnchor.constraint(equalToConstant: 28),
+
+            sortTrailing,
+            sortButton.centerYAnchor.constraint(equalTo: tabBarRow.centerYAnchor),
+        ])
+
+        underlineCenterXToPrimary.isActive = activeScope == .series
+        underlineCenterXToSecondary.isActive = activeScope == .episode
+
+        headerStack.addArrangedSubview(searchPromptRow)
+        headerStack.addArrangedSubview(tabBarRow)
 
         headerHairline.backgroundColor = Theme.hairline
         headerHairline.translatesAutoresizingMaskIntoConstraints = false
-
-        headerContainer.addSubview(headerTitleLabel)
-        headerContainer.addSubview(countBadge)
-        headerContainer.addSubview(sortSegmented)
         headerContainer.addSubview(headerHairline)
 
+        let px = 1.0 / max(traitCollection.displayScale, 2.0)
         NSLayoutConstraint.activate([
-            headerContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            headerContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 4),
             headerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             headerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            headerContainer.heightAnchor.constraint(equalToConstant: 54),
 
-            headerTitleLabel.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.xl),
-            headerTitleLabel.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
-
-            countBadge.leadingAnchor.constraint(equalTo: headerTitleLabel.trailingAnchor, constant: 8),
-            countBadge.centerYAnchor.constraint(equalTo: headerTitleLabel.centerYAnchor),
-
-            sortSegmented.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.xl),
-            sortSegmented.centerYAnchor.constraint(equalTo: headerContainer.centerYAnchor),
-            sortSegmented.widthAnchor.constraint(equalToConstant: 112),
+            headerStack.topAnchor.constraint(equalTo: headerContainer.topAnchor),
+            headerStack.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
+            headerStack.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+            headerStack.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
 
             headerHairline.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
             headerHairline.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
             headerHairline.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
-            headerHairline.heightAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 1)),
+            headerHairline.heightAnchor.constraint(equalToConstant: px),
         ])
+
+        refreshSortButtonTitle()
+        refreshHeaderChromeColors()
+    }
+
+    private func configureCloseCircle(_ button: UIButton) {
+        button.setImage(
+            UIImage(systemName: "xmark", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .semibold)),
+            for: .normal
+        )
+        button.tintColor = Theme.textSecondary
+        button.backgroundColor = Theme.surfaceElevated
+        button.layer.cornerRadius = 14
+        button.clipsToBounds = true
+        button.accessibilityLabel = "关闭评论"
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: #selector(didTapClose), for: .touchUpInside)
+    }
+
+    private func refreshHeaderChromeColors() {
+        closeButton.backgroundColor = Theme.surfaceElevated
+        searchPromptCloseButton.backgroundColor = Theme.surfaceElevated
+        titleUnderline.backgroundColor = Theme.textPrimary
+        headerHairline.backgroundColor = Theme.hairline
+        footerHairline.backgroundColor = Theme.hairline
+        refreshSortButtonTitle()
+    }
+
+    private func refreshSortButtonTitle() {
+        let label = sortNewestFirst ? "按时间" : "按热度"
+        let ink = Theme.textTertiary.resolvedColor(with: traitCollection)
+        let attr = NSMutableAttributedString()
+        if let icon = UIImage(systemName: "line.3.horizontal.decrease", withConfiguration: UIImage.SymbolConfiguration(pointSize: 10.5, weight: .semibold))?
+            .withTintColor(ink, renderingMode: .alwaysOriginal) {
+            let attach = NSTextAttachment()
+            attach.image = icon
+            attach.bounds = CGRect(x: 0, y: -1, width: 12, height: 10)
+            attr.append(NSAttributedString(attachment: attach))
+            attr.append(NSAttributedString(string: " "))
+        }
+        attr.append(NSAttributedString(
+            string: label,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+                .foregroundColor: ink,
+            ]
+        ))
+        sortButton.setAttributedTitle(attr, for: .normal)
     }
 
     private func setupTableView() {
         tableView.backgroundColor = Theme.canvas
-        tableView.separatorStyle = .singleLine
-        tableView.separatorColor = Theme.hairline
-        tableView.separatorInset = UIEdgeInsets(top: 0, left: 66, bottom: 0, right: 20)
+        tableView.separatorStyle = .none
         tableView.rowHeight = UITableView.automaticDimension
-        tableView.estimatedRowHeight = 120
+        tableView.estimatedRowHeight = 140
+        tableView.contentInset = UIEdgeInsets(top: 4, left: 0, bottom: 12, right: 0)
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.dataSource = self
         tableView.delegate = self
-        tableView.register(CommentTableViewCell.self, forCellReuseIdentifier: CommentTableViewCell.reuseId)
-        pagingSpinner.frame = CGRect(x: 0, y: 0, width: 0, height: 52)
+        tableView.register(DouyinCommentCell.self, forCellReuseIdentifier: DouyinCommentCell.reuseId)
+        pagingSpinner.frame = CGRect(x: 0, y: 0, width: 0, height: 48)
         pagingSpinner.hidesWhenStopped = true
         tableView.tableFooterView = pagingSpinner
         view.addSubview(tableView)
     }
 
-    /// The bottom bar rides the keyboard (`keyboardLayoutGuide` is the safe area when it is down): the
-    /// read-only notice, or the compose row with a dismissible reply target above it.
+    /// Bottom compose bar riding `keyboardLayoutGuide`.
     private func setupFooter() {
-        footerBackdrop.backgroundColor = Theme.surface
+        footerBackdrop.backgroundColor = Theme.canvas
         footerBackdrop.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footerBackdrop)
 
+        footerContainer.backgroundColor = Theme.canvas
         footerContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footerContainer)
 
@@ -164,8 +371,8 @@ final class CommentsSheetController: UIViewController {
         footerHairline.translatesAutoresizingMaskIntoConstraints = false
         footerContainer.addSubview(footerHairline)
 
-        footerNotice.text = "评论区当前为只读浏览"
-        footerNotice.font = Theme.Font.meta()
+        footerNotice.text = card.source == .hongguo ? "红果评论区暂仅支持浏览" : "评论区当前为只读浏览"
+        footerNotice.font = .systemFont(ofSize: 12, weight: .regular)
         footerNotice.textColor = Theme.textTertiary
         footerNotice.textAlignment = .center
 
@@ -182,12 +389,12 @@ final class CommentsSheetController: UIViewController {
         replyBar.addSubview(replyLabel)
         replyBar.addSubview(clearReply)
 
-        inputField.placeholder = "说点什么…"
-        inputField.font = Theme.Font.body()
+        inputField.placeholder = "有什么想法，展开说说"
+        inputField.font = .systemFont(ofSize: 14.5, weight: .regular)
         inputField.textColor = Theme.textPrimary
         inputField.backgroundColor = Theme.surfaceElevated
-        inputField.applyContinuousCorners(18)
-        inputField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        inputField.applyContinuousCorners(19)
+        inputField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 15, height: 1))
         inputField.leftViewMode = .always
         inputField.clearButtonMode = .whileEditing
         inputField.returnKeyType = .send
@@ -196,19 +403,30 @@ final class CommentsSheetController: UIViewController {
         inputField.translatesAutoresizingMaskIntoConstraints = false
         inputField.addAction(UIAction { [weak self] _ in self?.refreshSendButton() }, for: .editingChanged)
 
-        sendButton.translatesAutoresizingMaskIntoConstraints = false
+        sendButton.layer.cornerRadius = 17
+        sendButton.layer.cornerCurve = .continuous
+        sendButton.clipsToBounds = true
+        sendButton.titleLabel?.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        sendButton.contentEdgeInsets = UIEdgeInsets(top: 0, left: 16, bottom: 0, right: 16)
         sendButton.setContentHuggingPriority(.required, for: .horizontal)
         sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sendButton.translatesAutoresizingMaskIntoConstraints = false
         sendButton.addAction(UIAction { [weak self] _ in self?.postComment() }, for: .touchUpInside)
-        inputRow.addSubview(inputField)
-        inputRow.addSubview(sendButton)
 
-        let stack = UIStackView(arrangedSubviews: [replyBar, inputRow, footerNotice])
+        // Stack ensures hiding sendButton lets the input capsule span 100% width with zero trailing gap.
+        inputRowStack.axis = .horizontal
+        inputRowStack.alignment = .center
+        inputRowStack.spacing = 10
+        inputRowStack.addArrangedSubview(inputField)
+        inputRowStack.addArrangedSubview(sendButton)
+
+        let stack = UIStackView(arrangedSubviews: [replyBar, inputRowStack, footerNotice])
         stack.axis = .vertical
         stack.spacing = 8
         stack.translatesAutoresizingMaskIntoConstraints = false
         footerContainer.addSubview(stack)
 
+        let px = 1.0 / max(traitCollection.displayScale, 2.0)
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
@@ -227,12 +445,12 @@ final class CommentsSheetController: UIViewController {
             footerHairline.topAnchor.constraint(equalTo: footerContainer.topAnchor),
             footerHairline.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor),
             footerHairline.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor),
-            footerHairline.heightAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 1)),
+            footerHairline.heightAnchor.constraint(equalToConstant: px),
 
-            stack.topAnchor.constraint(equalTo: footerContainer.topAnchor, constant: 10),
-            stack.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: Theme.Space.lg),
-            stack.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -Theme.Space.lg),
-            stack.bottomAnchor.constraint(equalTo: footerContainer.bottomAnchor, constant: -10),
+            stack.topAnchor.constraint(equalTo: footerContainer.topAnchor, constant: 9),
+            stack.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: 14),
+            stack.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -14),
+            stack.bottomAnchor.constraint(equalTo: footerContainer.bottomAnchor, constant: -9),
 
             replyLabel.leadingAnchor.constraint(equalTo: replyBar.leadingAnchor, constant: 4),
             replyLabel.centerYAnchor.constraint(equalTo: replyBar.centerYAnchor),
@@ -243,45 +461,36 @@ final class CommentsSheetController: UIViewController {
             clearReply.widthAnchor.constraint(equalToConstant: 28),
             clearReply.heightAnchor.constraint(equalToConstant: 24),
 
-            inputField.leadingAnchor.constraint(equalTo: inputRow.leadingAnchor),
-            inputField.topAnchor.constraint(equalTo: inputRow.topAnchor),
-            inputField.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor),
-            inputField.heightAnchor.constraint(equalToConstant: 36),
-            sendButton.leadingAnchor.constraint(equalTo: inputField.trailingAnchor, constant: 10),
-            sendButton.trailingAnchor.constraint(equalTo: inputRow.trailingAnchor),
-            sendButton.centerYAnchor.constraint(equalTo: inputRow.centerYAnchor),
+            inputField.heightAnchor.constraint(equalToConstant: 38),
+            sendButton.heightAnchor.constraint(equalToConstant: 34),
         ])
         refreshCompose()
     }
 
     // MARK: - Compose
 
-    /// The compose row or the read-only notice, the reply target and the send button's state.
     private func refreshCompose() {
         let compose = showsCompose
-        inputRow.isHidden = !compose
+        inputRowStack.isHidden = !compose
         footerNotice.isHidden = compose
         replyBar.isHidden = !compose || replyTarget == nil
         if let replyTarget {
             replyLabel.text = "回复 @\(replyTarget.author)"
             inputField.placeholder = "回复 @\(replyTarget.author)…"
         } else {
-            inputField.placeholder = "说点什么…"
+            inputField.placeholder = "有什么想法，展开说说"
         }
         if !compose, inputField.isFirstResponder { inputField.resignFirstResponder() }
         refreshSendButton()
     }
 
     private func refreshSendButton() {
-        var config = UIButton.Configuration.filled()
-        config.cornerStyle = .capsule
-        config.baseBackgroundColor = accentColor
-        config.baseForegroundColor = Theme.accentOnFillInk(for: card.source)
-        config.title = "发送"
-        config.showsActivityIndicator = isPosting
-        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
-        sendButton.configuration = config
-        sendButton.isEnabled = !isPosting && !draftText.isEmpty
+        let hasText = !draftText.isEmpty
+        sendButton.isHidden = !hasText && !isPosting
+        sendButton.backgroundColor = card.source == .douyin ? UIColor(hex: 0xFE2C55) : accentColor
+        sendButton.setTitleColor(.white, for: .normal)
+        sendButton.setTitle(isPosting ? "发送中" : "发送", for: .normal)
+        sendButton.isEnabled = !isPosting && hasText
         inputField.isEnabled = !isPosting
     }
 
@@ -295,22 +504,42 @@ final class CommentsSheetController: UIViewController {
         if comment != nil { inputField.becomeFirstResponder() }
     }
 
-    /// POST /api/v1/modes/{mode}/comments. Success clears the draft and shows the comment (or reply)
-    /// in place; a failure keeps the draft.
     private func postComment() {
         let text = draftText
-        guard let repository = store.coreRepository, !text.isEmpty, !isPosting else { return }
+        guard !text.isEmpty, !isPosting else { return }
         let parent = replyTarget
+        let scope = activeScope
+        if store.usesMockData {
+            let posted = CommentItem(
+                id: "local-\(UUID().uuidString)",
+                author: "我",
+                location: "",
+                text: text,
+                timeText: "刚刚",
+                likeCount: 0,
+                liked: false,
+                isPinned: false,
+                replies: [],
+                avatarMood: .slateCobalt
+            )
+            inputField.text = ""
+            replyTarget = nil
+            insertPosted(posted, under: parent, in: scope)
+            ToastPresenter.show("评论已发布", in: self)
+            refreshCompose()
+            return
+        }
+        guard let repository = store.coreRepository else { return }
         isPosting = true
         refreshSendButton()
         let card = card
         Task { [weak self] in
             do {
-                let posted = try await repository.postComment(on: card, text: text, replyId: parent?.id)
+                let posted = try await repository.postComment(on: card, episodeId: nil, text: text, replyId: parent?.id, replyToReplyId: nil)
                 guard let self else { return }
                 self.inputField.text = ""
                 self.replyTarget = nil
-                self.insertPosted(posted, under: parent)
+                self.insertPosted(posted, under: parent, in: scope)
                 ToastPresenter.show("评论已发布", in: self)
             } catch {
                 guard let self else { return }
@@ -322,75 +551,208 @@ final class CommentsSheetController: UIViewController {
         }
     }
 
-    /// A reply joins its parent's thread; a new comment goes on top of the "最新" order.
-    private func insertPosted(_ posted: CommentItem, under parent: CommentItem?) {
-        if let parent, let index = allComments.firstIndex(where: { $0.id == parent.id }) {
+    private func insertPosted(_ posted: CommentItem, under parent: CommentItem?, in scope: CommentScope) {
+        var state = scopes[scope] ?? ScopeState()
+        if let parent, let index = state.comments.firstIndex(where: { $0.id == parent.id }) {
             let reply = CommentReplyItem(
-                id: posted.id.isEmpty ? "\(parent.id)-mine-\(allComments[index].replies.count)" : posted.id,
-                author: posted.author, text: posted.text, timeText: posted.timeText
+                id: posted.id.isEmpty ? "\(parent.id)-mine-\(state.comments[index].replies.count)" : posted.id,
+                author: posted.author,
+                text: posted.text,
+                timeText: posted.timeText.isEmpty ? "刚刚" : posted.timeText,
+                avatarURL: posted.avatarURL,
+                avatarMood: posted.avatarMood,
+                replyTo: posted.replyTo,
+                location: posted.location,
+                likeCount: posted.likeCount
             )
-            allComments[index].replies.append(reply)
-            allComments[index].replyCount += 1
+            state.comments[index].replies.append(reply)
+            state.comments[index].replyCount += 1
+            state.collapsedParents.remove(parent.id)
         } else {
-            allComments.insert(posted, at: 0)
-            sortSegmented.selectedSegmentIndex = 1
+            state.comments.insert(posted, at: 0)
+            state.totalCount = max(state.totalCount + 1, state.comments.count)
             sortNewestFirst = true
+            refreshSortButtonTitle()
         }
-        refreshHeaderCount()
-        refreshBackground()
-        tableView.reloadData()
-        if parent == nil, !allComments.isEmpty {
-            tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: true)
+        scopes[scope] = state
+        refreshHeaderTabs(animated: false)
+        if scope == activeScope {
+            refreshBackground()
+            tableView.reloadData()
+            if parent == nil, !state.comments.isEmpty {
+                tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: true)
+            }
         }
     }
 
-    // MARK: - Loading
+    // MARK: - Loading & Sub-Replies
 
-    /// Loads the first page (`reset`) or the next one from the core.
-    private func loadPage(reset: Bool) {
-        guard let repository = store.coreRepository, !isLoading else { return }
-        if !reset, !hasMore { return }
-        isLoading = true
-        errorMessage = nil
-        let cursor = reset ? "" : nextCursor
-        if reset || allComments.isEmpty {
-            refreshBackground()
-        } else {
-            pagingSpinner.startAnimating()
+    private func episodeId(for scope: CommentScope) -> String? {
+        scope == .episode ? episode?.id : nil
+    }
+
+    private func loadPage(for scope: CommentScope, reset: Bool) {
+        guard let repository = store.coreRepository else { return }
+        var state = scopes[scope] ?? ScopeState()
+        guard !state.isLoading else { return }
+        if !reset, !state.hasMore { return }
+        state.isLoading = true
+        state.errorMessage = nil
+        let cursor = reset ? "" : state.nextCursor
+        scopes[scope] = state
+
+        if scope == activeScope {
+            if reset || state.comments.isEmpty {
+                refreshBackground()
+            } else {
+                pagingSpinner.startAnimating()
+            }
         }
+
         let card = card
+        let epId = episodeId(for: scope)
         Task { [weak self] in
             do {
-                let page = try await repository.comments(for: card, cursor: cursor)
+                let page = try await repository.comments(for: card, episodeId: epId, cursor: cursor)
                 guard let self, !Task.isCancelled else { return }
-                let known = Set(self.allComments.map(\.id))
-                self.allComments = reset ? page.items : self.allComments + page.items.filter { !known.contains($0.id) }
-                self.nextCursor = page.nextCursor
-                self.hasMore = page.hasMore && !page.nextCursor.isEmpty
+                var next = self.scopes[scope] ?? ScopeState()
+                let known = Set(next.comments.map(\.id))
+                next.comments = reset ? page.items : next.comments + page.items.filter { !known.contains($0.id) }
+                next.nextCursor = page.nextCursor
+                next.hasMore = page.hasMore && !page.nextCursor.isEmpty
+                next.loadedOnce = true
+                if page.totalCount > 0 {
+                    next.totalCount = page.totalCount
+                } else if reset, next.totalCount == 0 {
+                    next.totalCount = next.comments.count
+                }
+                next.isLoading = false
+                self.scopes[scope] = next
                 if reset {
                     self.serverCanPost = page.canPost
                     self.refreshCompose()
                 }
             } catch {
                 guard let self, !(error is CancellationError) else { return }
-                self.errorMessage = PlaybackEngine.message(for: error)
+                var next = self.scopes[scope] ?? ScopeState()
+                next.isLoading = false
+                next.errorMessage = PlaybackEngine.message(for: error)
+                self.scopes[scope] = next
             }
             guard let self else { return }
-            self.isLoading = false
-            self.pagingSpinner.stopAnimating()
-            self.refreshHeaderCount()
-            self.refreshBackground()
-            self.tableView.reloadData()
+            self.refreshHeaderTabs(animated: false)
+            if scope == self.activeScope {
+                self.pagingSpinner.stopAnimating()
+                self.refreshBackground()
+                self.tableView.reloadData()
+            }
         }
     }
 
-    /// Spinner, empty state or error with Retry when there are no rows to show.
+    private func expandReplies(for commentId: String) {
+        let scope = activeScope
+        var state = scopes[scope] ?? ScopeState()
+        if state.collapsedParents.contains(commentId) {
+            state.collapsedParents.remove(commentId)
+            scopes[scope] = state
+            reloadCommentRow(commentId)
+            return
+        }
+        guard !state.loadingRepliesForParent.contains(commentId) else { return }
+        state.loadingRepliesForParent.insert(commentId)
+        scopes[scope] = state
+        reloadCommentRow(commentId)
+
+        let cursor = state.replyCursorByParent[commentId] ?? ""
+        let card = card
+        let epId = episodeId(for: scope)
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                let media = try await self.store.media()
+                let page = try await media.commentReplies(for: card, episodeId: epId, parentId: commentId, cursor: cursor)
+                guard !Task.isCancelled else { return }
+                var next = self.scopes[scope] ?? ScopeState()
+                if let idx = next.comments.firstIndex(where: { $0.id == commentId }) {
+                    let existing = Set(next.comments[idx].replies.map(\.id))
+                    let mapped = page.items.map { sub in
+                        CommentReplyItem(
+                            id: sub.id,
+                            author: sub.author,
+                            text: sub.text,
+                            timeText: sub.timeText,
+                            avatarURL: sub.avatarURL,
+                            avatarMood: sub.avatarMood,
+                            replyTo: sub.replyTo,
+                            location: sub.location,
+                            likeCount: sub.likeCount
+                        )
+                    }.filter { !existing.contains($0.id) }
+                    next.comments[idx].replies.append(contentsOf: mapped)
+                    next.comments[idx].replyCount = max(next.comments[idx].replyCount, next.comments[idx].replies.count)
+                }
+                next.replyCursorByParent[commentId] = page.nextCursor
+                next.replyHasMoreByParent[commentId] = page.hasMore && !page.nextCursor.isEmpty
+                next.loadingRepliesForParent.remove(commentId)
+                self.scopes[scope] = next
+            } catch {
+                var next = self.scopes[scope] ?? ScopeState()
+                next.loadingRepliesForParent.remove(commentId)
+                self.scopes[scope] = next
+                ToastPresenter.show(PlaybackEngine.message(for: error), in: self)
+            }
+            if scope == self.activeScope {
+                self.reloadCommentRow(commentId)
+            }
+        }
+    }
+
+    private func collapseReplies(for commentId: String) {
+        var state = currentState
+        state.collapsedParents.insert(commentId)
+        currentState = state
+        reloadCommentRow(commentId)
+    }
+
+    private func toggleLike(commentId: String) {
+        var state = currentState
+        guard let idx = state.comments.firstIndex(where: { $0.id == commentId }) else { return }
+        state.comments[idx].liked.toggle()
+        state.comments[idx].likeCount = max(0, state.comments[idx].likeCount + (state.comments[idx].liked ? 1 : -1))
+        currentState = state
+        reloadCommentRow(commentId)
+    }
+
+    private func toggleReplyLike(commentId: String, replyId: String) {
+        var state = currentState
+        guard let cIdx = state.comments.firstIndex(where: { $0.id == commentId }),
+              let rIdx = state.comments[cIdx].replies.firstIndex(where: { $0.id == replyId }) else { return }
+        state.comments[cIdx].replies[rIdx].liked.toggle()
+        let delta = state.comments[cIdx].replies[rIdx].liked ? 1 : -1
+        state.comments[cIdx].replies[rIdx].likeCount = max(0, state.comments[cIdx].replies[rIdx].likeCount + delta)
+        currentState = state
+        reloadCommentRow(commentId)
+    }
+
+    private func reloadCommentRow(_ commentId: String) {
+        if let row = displayedComments.firstIndex(where: { $0.id == commentId }) {
+            UIView.performWithoutAnimation {
+                tableView.reloadRows(at: [IndexPath(row: row, section: 0)], with: .none)
+            }
+        } else {
+            tableView.reloadData()
+        }
+    }
+
     private func refreshBackground() {
-        guard allComments.isEmpty else {
+        let state = currentState
+        guard state.comments.isEmpty else {
             tableView.backgroundView = nil
-            if let errorMessage, !isLoading {
+            if let errorMessage = state.errorMessage, !state.isLoading {
                 ToastPresenter.show("加载更多评论失败：\(errorMessage)", in: self)
-                self.errorMessage = nil
+                var cleared = state
+                cleared.errorMessage = nil
+                currentState = cleared
             }
             return
         }
@@ -407,41 +769,131 @@ final class CommentsSheetController: UIViewController {
             stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
             stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -32),
         ])
-        if isLoading {
+        if state.isLoading {
             let spinner = UIActivityIndicatorView(style: .medium)
             spinner.startAnimating()
             stack.addArrangedSubview(spinner)
         } else {
             let label = UILabel()
-            label.text = errorMessage.map { "评论加载失败：\($0)" } ?? "还没有评论"
+            if let errorMessage = state.errorMessage {
+                label.text = "评论加载失败：\(errorMessage)"
+            } else {
+                label.text = activeScope == .episode ? "本集还没有评论" : "还没有评论"
+            }
             label.font = Theme.Font.body()
             label.textColor = Theme.textTertiary
             label.textAlignment = .center
             label.numberOfLines = 0
             stack.addArrangedSubview(label)
-            if errorMessage != nil {
+            if state.errorMessage != nil {
                 var cfg = UIButton.Configuration.filled()
                 cfg.baseBackgroundColor = accentColor
                 cfg.baseForegroundColor = Theme.accentOnFillInk(for: card.source)
                 cfg.cornerStyle = .capsule
                 cfg.title = "重试"
                 let retry = UIButton(configuration: cfg)
-                retry.addAction(UIAction { [weak self] _ in self?.loadPage(reset: true) }, for: .touchUpInside)
+                let scope = activeScope
+                retry.addAction(UIAction { [weak self] _ in self?.loadPage(for: scope, reset: true) }, for: .touchUpInside)
                 stack.addArrangedSubview(retry)
             }
         }
         tableView.backgroundView = container
     }
 
-    private func refreshHeaderCount() {
-        let label = card.commentCountText.isEmpty ? "\(allComments.count)" : "\(allComments.count) · \(card.commentCountText)"
-        countBadge.configure(text: label, fill: Theme.surfaceElevated, ink: Theme.textSecondary)
+    private func tabTitle(_ base: String, countText: String, selected: Bool) -> NSAttributedString {
+        let ink = (selected ? Theme.textPrimary : Theme.textSecondary).resolvedColor(with: traitCollection)
+        let attr = NSMutableAttributedString(
+            string: base,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 15.5, weight: selected ? .semibold : .medium),
+                .foregroundColor: ink,
+            ]
+        )
+        if !countText.isEmpty {
+            attr.append(NSAttributedString(
+                string: " \(countText)",
+                attributes: [
+                    .font: Theme.Font.tabularMeta(size: 14, weight: selected ? .medium : .regular),
+                    .foregroundColor: ink,
+                ]
+            ))
+        }
+        return attr
+    }
+
+    private func countText(for scope: CommentScope) -> String {
+        let state = scopes[scope] ?? ScopeState()
+        if state.totalCount > 0 {
+            return MediaFormat.compactCount(state.totalCount)
+        }
+        if scope == .series, !card.commentCountText.isEmpty {
+            return card.commentCountText
+        }
+        if !state.comments.isEmpty {
+            return "\(state.comments.count)"
+        }
+        return ""
+    }
+
+    private func refreshHeaderTabs(animated: Bool) {
+        let primaryLabel = supportsEpisodeTab ? "剧评" : "评论"
+        primaryTabButton.setAttributedTitle(
+            tabTitle(primaryLabel, countText: countText(for: .series), selected: activeScope == .series),
+            for: .normal
+        )
+
+        if supportsEpisodeTab, let episode {
+            let epLabel = "第\(episode.index + 1)集"
+            secondaryTabButton.setAttributedTitle(
+                tabTitle(epLabel, countText: countText(for: .episode), selected: activeScope == .episode),
+                for: .normal
+            )
+        }
+
+        underlineCenterXToPrimary.isActive = activeScope == .series
+        underlineCenterXToSecondary.isActive = activeScope == .episode
+        if animated {
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+                self.tabBarRow.layoutIfNeeded()
+            }
+        }
+    }
+
+    private func selectScope(_ scope: CommentScope) {
+        guard scope != activeScope else { return }
+        activeScope = scope
+        replyTarget = nil
+        refreshCompose()
+        refreshHeaderTabs(animated: true)
+        pagingSpinner.stopAnimating()
+        refreshBackground()
+        tableView.reloadData()
+        if !currentState.loadedOnce {
+            loadPage(for: scope, reset: true)
+        }
+        if !displayedComments.isEmpty {
+            tableView.setContentOffset(.zero, animated: false)
+        }
     }
 
     // MARK: - Actions
 
-    @objc private func didChangeSort() {
-        sortNewestFirst = sortSegmented.selectedSegmentIndex == 1
+    @objc private func didTapClose() {
+        dismiss(animated: true)
+    }
+
+    @objc private func didTapPrimaryTab() {
+        selectScope(.series)
+    }
+
+    @objc private func didTapSecondaryTab() {
+        guard supportsEpisodeTab else { return }
+        selectScope(.episode)
+    }
+
+    @objc private func didToggleSort() {
+        sortNewestFirst.toggle()
+        refreshSortButtonTitle()
         tableView.reloadData()
     }
 }
@@ -456,34 +908,49 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
         let cell = tableView.dequeueReusableCell(
-            withIdentifier: CommentTableViewCell.reuseId,
+            withIdentifier: DouyinCommentCell.reuseId,
             for: indexPath
-        ) as! CommentTableViewCell
-        cell.configure(item: displayedComments[indexPath.row], accent: accentColor)
+        ) as! DouyinCommentCell
+        let state = currentState
+        let item = displayedComments[indexPath.row]
+        let isCollapsed = state.collapsedParents.contains(item.id)
+        let isLoadingReplies = state.loadingRepliesForParent.contains(item.id)
+        let serverMore = state.replyHasMoreByParent[item.id] ?? (item.replyCount > item.replies.count)
+        let canExpandMore = isCollapsed || serverMore
+        let canCollapse = !isCollapsed && !item.replies.isEmpty
+        cell.configure(
+            item: item,
+            source: card.source,
+            accent: accentColor,
+            canReply: showsCompose,
+            isCollapsed: isCollapsed,
+            isLoadingReplies: isLoadingReplies,
+            canExpandMore: canExpandMore,
+            canCollapse: canCollapse,
+            onReply: { [weak self] in
+                guard let self, self.showsCompose else { return }
+                self.setReplyTarget(item)
+            },
+            onToggleLike: { [weak self] in self?.toggleLike(commentId: item.id) },
+            onToggleReplyLike: { [weak self] replyId in self?.toggleReplyLike(commentId: item.id, replyId: replyId) },
+            onExpandMore: { [weak self] in self?.expandReplies(for: item.id) },
+            onCollapse: { [weak self] in self?.collapseReplies(for: item.id) }
+        )
+        cell.onOpenImage = { [weak self] index in
+            self?.present(ImageGalleryViewController(urls: item.imageURLs, startIndex: index), animated: true)
+        }
         return cell
     }
 
     func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
-        if indexPath.row >= allComments.count - 4 {
-            loadPage(reset: false)
+        if indexPath.row >= currentState.comments.count - 4 {
+            loadPage(for: activeScope, reset: false)
         }
     }
 
-    /// Tapping a comment replies to it.
     func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
         guard showsCompose, displayedComments.indices.contains(indexPath.row) else { return }
         setReplyTarget(displayedComments[indexPath.row])
-    }
-
-    func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
-        guard showsCompose, displayedComments.indices.contains(indexPath.row) else { return nil }
-        let comment = displayedComments[indexPath.row]
-        let reply = UIContextualAction(style: .normal, title: "回复") { [weak self] _, _, done in
-            self?.setReplyTarget(comment)
-            done(true)
-        }
-        reply.backgroundColor = accentColor
-        return UISwipeActionsConfiguration(actions: [reply])
     }
 }
 
@@ -494,28 +961,44 @@ extension CommentsSheetController: UITextFieldDelegate {
     }
 }
 
-// MARK: - Comment Table View Cell
+// MARK: - Official Douyin Threaded Comment Cell
 
 @MainActor
-private final class CommentTableViewCell: UITableViewCell {
-    static let reuseId = "CommentTableViewCell"
+private final class DouyinCommentCell: UITableViewCell {
+    static let reuseId = "DouyinCommentCell"
 
     private let avatarView = AvatarBadgeView()
+    private let authorRow = UIStackView()
     private let authorLabel = UILabel()
-    private let pinnedBadge = PillBadgeView()
-    private let metaLabel = UILabel()
+    private let tagBadge = PillBadgeView()
     private let bodyLabel = UILabel()
     private let imageStrip = UIStackView()
     private var imageViews: [UIImageView] = []
     private var imageLoaders: [RemoteImageLoader] = []
-    private let repliesWell = UIView()
-    private let repliesStack = UIStackView()
-    private let likeLabel = UILabel()
+    var onOpenImage: ((Int) -> Void)?
+
+    private let metaActionRow = UIView()
+    private let metaLabel = UILabel()
+    private let replyActionButton = UIButton(type: .custom)
+    private let likeButton = UIButton(type: .custom)
+
+    private let repliesContainerStack = UIStackView()
+    private let repliesControlsRow = UIStackView()
+    private let expandLine = UIView()
+    private let expandButton = UIButton(type: .custom)
+    private let collapseButton = UIButton(type: .custom)
+
+    private var onReply: (() -> Void)?
+    private var onToggleLike: (() -> Void)?
+    private var onToggleReplyLike: ((String) -> Void)?
+    private var onExpandMore: (() -> Void)?
+    private var onCollapse: (() -> Void)?
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
         selectionStyle = .none
         backgroundColor = Theme.canvas
+        contentView.backgroundColor = Theme.canvas
         setup()
     }
 
@@ -540,44 +1023,19 @@ private final class CommentTableViewCell: UITableViewCell {
         mainStack.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(mainStack)
 
-        let topRow = UIStackView()
-        topRow.axis = .horizontal
-        topRow.alignment = .center
-        topRow.spacing = 6
-
-        let nameMetaStack = UIStackView()
-        nameMetaStack.axis = .vertical
-        nameMetaStack.spacing = 2
-
-        let authorRow = UIStackView()
         authorRow.axis = .horizontal
         authorRow.alignment = .center
         authorRow.spacing = 6
 
-        authorLabel.font = .systemFont(ofSize: 14, weight: .semibold)
-        authorLabel.textColor = Theme.textPrimary
-
-        pinnedBadge.isHidden = true
+        authorLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        authorLabel.textColor = Theme.textSecondary
+        tagBadge.isHidden = true
 
         authorRow.addArrangedSubview(authorLabel)
-        authorRow.addArrangedSubview(pinnedBadge)
+        authorRow.addArrangedSubview(tagBadge)
         authorRow.addArrangedSubview(UIView())
 
-        metaLabel.font = Theme.Font.meta()
-        metaLabel.textColor = Theme.textTertiary
-
-        nameMetaStack.addArrangedSubview(authorRow)
-        nameMetaStack.addArrangedSubview(metaLabel)
-
-        likeLabel.font = Theme.Font.tabularMeta(size: 12, weight: .medium)
-        likeLabel.textColor = Theme.textTertiary
-        likeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
-        likeLabel.setContentHuggingPriority(.required, for: .horizontal)
-
-        topRow.addArrangedSubview(nameMetaStack)
-        topRow.addArrangedSubview(likeLabel)
-
-        bodyLabel.font = Theme.Font.body()
+        bodyLabel.font = .systemFont(ofSize: 15, weight: .regular)
         bodyLabel.textColor = Theme.textPrimary
         bodyLabel.numberOfLines = 0
 
@@ -595,75 +1053,155 @@ private final class CommentTableViewCell: UITableViewCell {
                 imageView.widthAnchor.constraint(equalToConstant: 84),
                 imageView.heightAnchor.constraint(equalToConstant: 84),
             ])
+            imageView.isUserInteractionEnabled = true
+            imageView.tag = imageViews.count
+            imageView.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(handleImageTap(_:))))
             imageViews.append(imageView)
             imageLoaders.append(RemoteImageLoader())
             imageStrip.addArrangedSubview(imageView)
         }
         imageStrip.addArrangedSubview(UIView())
 
-        repliesWell.backgroundColor = Theme.surfaceElevated
-        repliesWell.applyContinuousCorners(10)
+        // Unified bottom meta + reply + heart row (matching official Douyin)
+        metaLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        metaLabel.textColor = Theme.textTertiary
+        metaLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        repliesStack.axis = .vertical
-        repliesStack.spacing = 6
-        repliesStack.translatesAutoresizingMaskIntoConstraints = false
-        repliesWell.addSubview(repliesStack)
+        replyActionButton.setTitle("回复", for: .normal)
+        replyActionButton.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        replyActionButton.setTitleColor(Theme.textSecondary, for: .normal)
+        replyActionButton.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+        replyActionButton.translatesAutoresizingMaskIntoConstraints = false
+        replyActionButton.addTarget(self, action: #selector(handleReply), for: .touchUpInside)
+
+        likeButton.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 0)
+        likeButton.translatesAutoresizingMaskIntoConstraints = false
+        likeButton.addTarget(self, action: #selector(handleLike), for: .touchUpInside)
+
+        metaActionRow.translatesAutoresizingMaskIntoConstraints = false
+        metaActionRow.addSubview(metaLabel)
+        metaActionRow.addSubview(replyActionButton)
+        metaActionRow.addSubview(likeButton)
 
         NSLayoutConstraint.activate([
-            repliesStack.topAnchor.constraint(equalTo: repliesWell.topAnchor, constant: 10),
-            repliesStack.leadingAnchor.constraint(equalTo: repliesWell.leadingAnchor, constant: 12),
-            repliesStack.trailingAnchor.constraint(equalTo: repliesWell.trailingAnchor, constant: -12),
-            repliesStack.bottomAnchor.constraint(equalTo: repliesWell.bottomAnchor, constant: -10),
+            metaActionRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 24),
+
+            metaLabel.leadingAnchor.constraint(equalTo: metaActionRow.leadingAnchor),
+            metaLabel.centerYAnchor.constraint(equalTo: metaActionRow.centerYAnchor),
+
+            replyActionButton.leadingAnchor.constraint(equalTo: metaLabel.trailingAnchor, constant: 8),
+            replyActionButton.centerYAnchor.constraint(equalTo: metaActionRow.centerYAnchor),
+            replyActionButton.trailingAnchor.constraint(lessThanOrEqualTo: likeButton.leadingAnchor, constant: -8),
+
+            likeButton.trailingAnchor.constraint(equalTo: metaActionRow.trailingAnchor),
+            likeButton.centerYAnchor.constraint(equalTo: metaActionRow.centerYAnchor),
+            likeButton.topAnchor.constraint(greaterThanOrEqualTo: metaActionRow.topAnchor),
+            likeButton.bottomAnchor.constraint(lessThanOrEqualTo: metaActionRow.bottomAnchor),
         ])
 
-        mainStack.addArrangedSubview(topRow)
+        // Flat indented inline replies (no heavy gray container box)
+        repliesContainerStack.axis = .vertical
+        repliesContainerStack.spacing = 12
+        repliesContainerStack.alignment = .fill
+
+        expandLine.backgroundColor = Theme.textTertiary.withAlphaComponent(0.35)
+        expandLine.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            expandLine.widthAnchor.constraint(equalToConstant: 18),
+            expandLine.heightAnchor.constraint(equalToConstant: 1),
+        ])
+
+        expandButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
+        expandButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 0, bottom: 4, right: 4)
+        expandButton.addTarget(self, action: #selector(handleExpand), for: .touchUpInside)
+
+        collapseButton.titleLabel?.font = .systemFont(ofSize: 12.5, weight: .medium)
+        collapseButton.contentEdgeInsets = UIEdgeInsets(top: 4, left: 4, bottom: 4, right: 4)
+        collapseButton.addTarget(self, action: #selector(handleCollapse), for: .touchUpInside)
+
+        repliesControlsRow.axis = .horizontal
+        repliesControlsRow.alignment = .center
+        repliesControlsRow.spacing = 8
+        repliesControlsRow.addArrangedSubview(expandLine)
+        repliesControlsRow.addArrangedSubview(expandButton)
+        repliesControlsRow.addArrangedSubview(collapseButton)
+        repliesControlsRow.addArrangedSubview(UIView())
+        repliesControlsRow.setCustomSpacing(16, after: expandButton)
+
+        mainStack.addArrangedSubview(authorRow)
         mainStack.addArrangedSubview(bodyLabel)
         mainStack.addArrangedSubview(imageStrip)
-        mainStack.addArrangedSubview(repliesWell)
+        mainStack.addArrangedSubview(metaActionRow)
+        mainStack.addArrangedSubview(repliesContainerStack)
+        mainStack.addArrangedSubview(repliesControlsRow)
+        mainStack.setCustomSpacing(3, after: authorRow)
+        mainStack.setCustomSpacing(10, after: metaActionRow)
+        mainStack.setCustomSpacing(6, after: repliesContainerStack)
 
         NSLayoutConstraint.activate([
             avatarView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 14),
-            avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Theme.Space.lg),
+            avatarView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 16),
             avatarView.widthAnchor.constraint(equalToConstant: 36),
             avatarView.heightAnchor.constraint(equalToConstant: 36),
 
-            mainStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 10),
-            mainStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 12),
-            mainStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Theme.Space.lg),
-            mainStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -14),
+            mainStack.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 12),
+            mainStack.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: 10),
+            mainStack.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -16),
+            mainStack.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -12),
         ])
     }
 
-    func configure(item: CommentItem, accent: UIColor) {
+    func configure(
+        item: CommentItem,
+        source: ModeID,
+        accent: UIColor,
+        canReply: Bool,
+        isCollapsed: Bool,
+        isLoadingReplies: Bool,
+        canExpandMore: Bool,
+        canCollapse: Bool,
+        onReply: @escaping () -> Void,
+        onToggleLike: @escaping () -> Void,
+        onToggleReplyLike: @escaping (String) -> Void,
+        onExpandMore: @escaping () -> Void,
+        onCollapse: @escaping () -> Void
+    ) {
+        self.onReply = onReply
+        self.onToggleLike = onToggleLike
+        self.onToggleReplyLike = onToggleReplyLike
+        self.onExpandMore = onExpandMore
+        self.onCollapse = onCollapse
+
         avatarView.configure(name: item.author, mood: item.avatarMood, fontSize: 14, avatarURL: item.avatarURL)
         authorLabel.text = item.author
-        metaLabel.text = [item.location, item.timeText].filter { !$0.isEmpty }.joined(separator: " · ")
+        authorLabel.textColor = Theme.textSecondary
 
-        if item.isPinned {
-            pinnedBadge.isHidden = false
-            pinnedBadge.configure(text: "置顶", fill: accent.withAlphaComponent(0.14), ink: accent)
+        if item.isAuthor {
+            tagBadge.isHidden = false
+            tagBadge.configure(text: "作者", fill: UIColor(hex: 0xFE2C55), ink: .white)
+        } else if item.isPinned {
+            tagBadge.isHidden = false
+            tagBadge.configure(text: "置顶", fill: accent.withAlphaComponent(0.14), ink: accent)
+        } else if !item.score.isEmpty {
+            let cleanScore = item.score.trimmingCharacters(in: .whitespacesAndNewlines)
+            let label = cleanScore.hasSuffix("分") ? "★ \(cleanScore)" : "★ \(cleanScore)分"
+            let amberInk = traitCollection.userInterfaceStyle == .dark ? UIColor(hex: 0xFBBF24) : UIColor(hex: 0xB45309)
+            tagBadge.isHidden = false
+            tagBadge.configure(text: label, fill: UIColor(hex: 0xF59E0B).withAlphaComponent(0.14), ink: amberInk)
         } else {
-            pinnedBadge.isHidden = true
+            tagBadge.isHidden = true
         }
 
         let para = NSMutableParagraphStyle()
-        para.lineSpacing = 3
+        para.lineSpacing = 3.5
         bodyLabel.attributedText = NSAttributedString(
             string: item.text,
             attributes: [
-                .font: Theme.Font.body(),
-                .foregroundColor: Theme.textPrimary,
+                .font: UIFont.systemFont(ofSize: 15, weight: .regular),
+                .foregroundColor: Theme.textPrimary.resolvedColor(with: traitCollection),
                 .paragraphStyle: para,
             ]
         )
-
-        let likeIcon = NSTextAttachment(image: UIImage(
-            systemName: "heart",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
-        )?.withTintColor(Theme.textTertiary, renderingMode: .alwaysOriginal) ?? UIImage())
-        let likeText = NSMutableAttributedString(attachment: likeIcon)
-        likeText.append(NSAttributedString(string: " \(MediaFormat.compactCount(item.likeCount))"))
-        likeLabel.attributedText = likeText
 
         imageStrip.isHidden = item.imageURLs.isEmpty
         for (index, imageView) in imageViews.enumerated() {
@@ -672,44 +1210,217 @@ private final class CommentTableViewCell: UITableViewCell {
             imageLoaders[index].load(url) { image, _ in imageView.image = image }
         }
 
-        repliesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        let moreReplies = item.replyCount - item.replies.count
-        repliesWell.isHidden = item.replies.isEmpty && moreReplies <= 0
-        for reply in item.replies {
-            let rLabel = UILabel()
-            rLabel.numberOfLines = 0
-            let attr = NSMutableAttributedString(
-                string: "\(reply.author)：",
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 13, weight: .semibold),
-                    .foregroundColor: Theme.textPrimary,
-                ]
-            )
-            attr.append(NSAttributedString(
-                string: reply.text,
-                attributes: [
-                    .font: UIFont.systemFont(ofSize: 13, weight: .regular),
-                    .foregroundColor: Theme.textSecondary,
-                ]
-            ))
-            if !reply.timeText.isEmpty {
-                attr.append(NSAttributedString(
-                    string: "  \(reply.timeText)",
-                    attributes: [
-                        .font: Theme.Font.meta(),
-                        .foregroundColor: Theme.textTertiary,
-                    ]
-                ))
-            }
-            rLabel.attributedText = attr
-            repliesStack.addArrangedSubview(rLabel)
+        let timeStr = MediaFormat.douyinCommentTime(item.timeText)
+        metaLabel.text = [timeStr, item.location].filter { !$0.isEmpty }.joined(separator: " · ")
+        replyActionButton.isHidden = !canReply
+
+        configureHeartButton(likeButton, liked: item.liked, count: item.likeCount, iconSize: 14)
+
+        // Flat inline replies
+        repliesContainerStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let visibleReplies = isCollapsed ? [] : item.replies
+        repliesContainerStack.isHidden = visibleReplies.isEmpty
+        for reply in visibleReplies {
+            repliesContainerStack.addArrangedSubview(makeReplyRow(reply, canReply: canReply))
         }
-        if moreReplies > 0 {
-            let more = UILabel()
-            more.text = "共 \(item.replyCount) 条回复"
-            more.font = .systemFont(ofSize: 12.5, weight: .medium)
-            more.textColor = accent
-            repliesStack.addArrangedSubview(more)
+
+        let showExpand = canExpandMore || isLoadingReplies
+        let showCollapse = canCollapse && !isLoadingReplies
+        repliesControlsRow.isHidden = !showExpand && !showCollapse
+        expandLine.backgroundColor = Theme.textTertiary.withAlphaComponent(0.35)
+        expandButton.isHidden = !showExpand
+        collapseButton.isHidden = !showCollapse
+
+        if showExpand {
+            let remaining = max(0, item.replyCount - visibleReplies.count)
+            let label: String
+            if isLoadingReplies {
+                label = "加载回复中…"
+            } else if isCollapsed && item.replyCount > 0 {
+                label = "展开 \(item.replyCount) 条回复"
+            } else if visibleReplies.isEmpty && remaining > 0 {
+                label = "展开 \(remaining) 条回复"
+            } else {
+                label = "展开更多"
+            }
+            expandButton.setAttributedTitle(makeChevronActionTitle(label, symbol: isLoadingReplies ? nil : "chevron.down"), for: .normal)
+        }
+        if showCollapse {
+            collapseButton.setAttributedTitle(makeChevronActionTitle("收起", symbol: "chevron.up"), for: .normal)
         }
     }
+
+    private func makeReplyRow(_ reply: CommentReplyItem, canReply: Bool) -> UIView {
+        let row = UIView()
+        let subAvatar = AvatarBadgeView()
+        subAvatar.configure(name: reply.author, mood: reply.avatarMood, fontSize: 10, avatarURL: reply.avatarURL)
+        subAvatar.translatesAutoresizingMaskIntoConstraints = false
+
+        let nameLabel = UILabel()
+        let nameInk = Theme.textSecondary.resolvedColor(with: traitCollection)
+        let nameAttr = NSMutableAttributedString(
+            string: reply.author,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+                .foregroundColor: nameInk,
+            ]
+        )
+        if !reply.replyTo.isEmpty {
+            let triInk = Theme.textTertiary.resolvedColor(with: traitCollection)
+            if let tri = UIImage(systemName: "play.fill", withConfiguration: UIImage.SymbolConfiguration(pointSize: 7.5, weight: .bold))?
+                .withTintColor(triInk, renderingMode: .alwaysOriginal) {
+                let attach = NSTextAttachment()
+                attach.image = tri
+                attach.bounds = CGRect(x: 0, y: 0.5, width: 7, height: 7.5)
+                nameAttr.append(NSAttributedString(string: "  "))
+                nameAttr.append(NSAttributedString(attachment: attach))
+                nameAttr.append(NSAttributedString(string: "  "))
+            } else {
+                nameAttr.append(NSAttributedString(string: " ▶ ", attributes: [.foregroundColor: triInk]))
+            }
+            nameAttr.append(NSAttributedString(
+                string: reply.replyTo,
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+                    .foregroundColor: nameInk,
+                ]
+            ))
+        }
+        nameLabel.attributedText = nameAttr
+        nameLabel.numberOfLines = 1
+
+        let textLabel = UILabel()
+        let para = NSMutableParagraphStyle()
+        para.lineSpacing = 3
+        textLabel.attributedText = NSAttributedString(
+            string: reply.text,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 14.5, weight: .regular),
+                .foregroundColor: Theme.textPrimary.resolvedColor(with: traitCollection),
+                .paragraphStyle: para,
+            ]
+        )
+        textLabel.numberOfLines = 0
+
+        let subMetaRow = UIView()
+        let subMetaLabel = UILabel()
+        let subTime = MediaFormat.douyinCommentTime(reply.timeText)
+        subMetaLabel.text = [subTime, reply.location].filter { !$0.isEmpty }.joined(separator: " · ")
+        subMetaLabel.font = .systemFont(ofSize: 12, weight: .regular)
+        subMetaLabel.textColor = Theme.textTertiary
+        subMetaLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        let subReplyBtn = UIButton(type: .custom)
+        subReplyBtn.setTitle("回复", for: .normal)
+        subReplyBtn.titleLabel?.font = .systemFont(ofSize: 12, weight: .medium)
+        subReplyBtn.setTitleColor(Theme.textSecondary, for: .normal)
+        subReplyBtn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 6)
+        subReplyBtn.isHidden = !canReply
+        subReplyBtn.translatesAutoresizingMaskIntoConstraints = false
+        subReplyBtn.addAction(UIAction { [weak self] _ in self?.onReply?() }, for: .touchUpInside)
+
+        let subLikeBtn = UIButton(type: .custom)
+        subLikeBtn.contentEdgeInsets = UIEdgeInsets(top: 2, left: 6, bottom: 2, right: 0)
+        subLikeBtn.translatesAutoresizingMaskIntoConstraints = false
+        configureHeartButton(subLikeBtn, liked: reply.liked, count: reply.likeCount, iconSize: 13)
+        let replyId = reply.id
+        subLikeBtn.addAction(UIAction { [weak self] _ in self?.onToggleReplyLike?(replyId) }, for: .touchUpInside)
+
+        subMetaRow.addSubview(subMetaLabel)
+        subMetaRow.addSubview(subReplyBtn)
+        subMetaRow.addSubview(subLikeBtn)
+
+        let replyBtnLeading: NSLayoutConstraint
+        if subMetaLabel.text?.isEmpty != false {
+            replyBtnLeading = subReplyBtn.leadingAnchor.constraint(equalTo: subMetaRow.leadingAnchor, constant: -6)
+        } else {
+            replyBtnLeading = subReplyBtn.leadingAnchor.constraint(equalTo: subMetaLabel.trailingAnchor, constant: 6)
+        }
+
+        NSLayoutConstraint.activate([
+            subMetaRow.heightAnchor.constraint(greaterThanOrEqualToConstant: 22),
+            subMetaLabel.leadingAnchor.constraint(equalTo: subMetaRow.leadingAnchor),
+            subMetaLabel.centerYAnchor.constraint(equalTo: subMetaRow.centerYAnchor),
+            replyBtnLeading,
+            subReplyBtn.centerYAnchor.constraint(equalTo: subMetaRow.centerYAnchor),
+            subReplyBtn.trailingAnchor.constraint(lessThanOrEqualTo: subLikeBtn.leadingAnchor, constant: -8),
+            subLikeBtn.trailingAnchor.constraint(equalTo: subMetaRow.trailingAnchor),
+            subLikeBtn.centerYAnchor.constraint(equalTo: subMetaRow.centerYAnchor),
+        ])
+
+        let contentStack = UIStackView(arrangedSubviews: [nameLabel, textLabel, subMetaRow])
+        contentStack.axis = .vertical
+        contentStack.spacing = 4
+        contentStack.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(subAvatar)
+        row.addSubview(contentStack)
+
+        NSLayoutConstraint.activate([
+            subAvatar.topAnchor.constraint(equalTo: row.topAnchor, constant: 1),
+            subAvatar.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            subAvatar.widthAnchor.constraint(equalToConstant: 22),
+            subAvatar.heightAnchor.constraint(equalToConstant: 22),
+
+            contentStack.topAnchor.constraint(equalTo: row.topAnchor),
+            contentStack.leadingAnchor.constraint(equalTo: subAvatar.trailingAnchor, constant: 8),
+            contentStack.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            contentStack.bottomAnchor.constraint(equalTo: row.bottomAnchor),
+        ])
+        return row
+    }
+
+    private func configureHeartButton(_ button: UIButton, liked: Bool, count: Int, iconSize: CGFloat) {
+        let activeRed = UIColor(hex: 0xFE2C55)
+        let ink = liked ? activeRed : Theme.textTertiary.resolvedColor(with: traitCollection)
+        let attr = NSMutableAttributedString()
+        if let heart = UIImage(
+            systemName: liked ? "heart.fill" : "heart",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: iconSize, weight: .regular)
+        )?.withTintColor(ink, renderingMode: .alwaysOriginal) {
+            let attach = NSTextAttachment()
+            attach.image = heart
+            attach.bounds = CGRect(x: 0, y: -2.5, width: iconSize + 1, height: iconSize)
+            attr.append(NSAttributedString(attachment: attach))
+        }
+        if count > 0 {
+            attr.append(NSAttributedString(
+                string: " \(MediaFormat.compactCount(count))",
+                attributes: [
+                    .font: Theme.Font.tabularMeta(size: 12.5, weight: .regular),
+                    .foregroundColor: liked ? activeRed : Theme.textSecondary.resolvedColor(with: traitCollection),
+                ]
+            ))
+        }
+        button.setAttributedTitle(attr, for: .normal)
+    }
+
+    private func makeChevronActionTitle(_ text: String, symbol: String?) -> NSAttributedString {
+        let ink = Theme.textSecondary.resolvedColor(with: traitCollection)
+        let attr = NSMutableAttributedString(
+            string: text,
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 12.5, weight: .medium),
+                .foregroundColor: ink,
+            ]
+        )
+        if let symbol,
+           let img = UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold))?
+            .withTintColor(ink, renderingMode: .alwaysOriginal) {
+            let attach = NSTextAttachment()
+            attach.image = img
+            attach.bounds = CGRect(x: 3, y: -0.5, width: 10, height: 6.5)
+            attr.append(NSAttributedString(attachment: attach))
+        }
+        return attr
+    }
+
+    @objc private func handleImageTap(_ tap: UITapGestureRecognizer) {
+        onOpenImage?(tap.view?.tag ?? 0)
+    }
+
+    @objc private func handleReply() { onReply?() }
+    @objc private func handleLike() { onToggleLike?() }
+    @objc private func handleExpand() { onExpandMore?() }
+    @objc private func handleCollapse() { onCollapse?() }
 }

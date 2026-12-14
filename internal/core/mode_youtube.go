@@ -37,6 +37,7 @@ type ytMode struct {
 	mu       sync.Mutex
 	devCodes map[string]string // QR session → device code
 	comments map[string]string // video → its comments' first token
+	replies  map[string]string // comment ID → its replies' first token
 }
 
 func newYTMode(e *env) (adapter, error) {
@@ -51,7 +52,7 @@ func newYTMode(e *env) (adapter, error) {
 	return &ytMode{
 		e: e, svc: svc, sign: newYTSigner(e, svc),
 		allowAV1: av1, preferH264: !av1,
-		devCodes: map[string]string{}, comments: map[string]string{},
+		devCodes: map[string]string{}, comments: map[string]string{}, replies: map[string]string{},
 	}, nil
 }
 
@@ -232,13 +233,30 @@ func (m *ytMode) cards(vs []yt.Video) []MediaCard {
 	return out
 }
 
+func (m *ytMode) imageURL(raw string) string {
+	if raw == "" || m.e == nil {
+		return raw
+	}
+	return m.e.ImageURL(ModeYouTube, raw)
+}
+
 func (m *ytMode) card(v yt.Video) MediaCard {
+	extra := map[string]any{}
+	if v.AuthorAvatar != "" {
+		extra["authorAvatar"] = m.imageURL(v.AuthorAvatar)
+	}
+	if v.ViewText != "" {
+		extra["viewCount"] = v.ViewText
+	}
+	if v.PublishText != "" {
+		extra["pubTime"] = v.PublishText
+	}
 	c := MediaCard{
 		Source: ModeYouTube, ID: v.ID, Title: v.Title, Author: v.Author, AuthorID: v.ChannelID,
 		Subtitle: joinNonEmpty(" · ", v.ViewText, v.PublishText),
-		Cover:    m.e.ImageURL(ModeYouTube, v.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
+		Cover:    m.imageURL(v.Cover), CoverFormat: "auto", Aspect: Aspect16x9,
 		Badge: v.DurationText, DurationSec: v.DurationSec, IsLive: v.IsLive, IsVertical: v.IsShort,
-		Extra: map[string]any{},
+		Extra: extra,
 	}
 	if v.IsLive {
 		c.Badge = "直播"
@@ -272,18 +290,37 @@ func (m *ytMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	}
 	m.noteComments(d.ID, d.CommentsToken)
 	card := m.card(d.Video)
+	if d.SubCountText != "" {
+		card.Extra["authorFans"] = d.SubCountText
+	}
+	if likes := parseCountText(d.LikesText); likes > 0 {
+		card.Extra["likeCount"] = likes
+	}
 	signed := m.svc.HasSession()
 	var tags []string
 	for _, ch := range d.Chapters {
 		tags = append(tags, ch.Title)
 	}
+	routes := []Route{{ID: "route-0", Name: "YouTube", Episodes: []Episode{{
+		ID: d.ID, Title: d.Title, DurationSec: d.DurationSec, Extra: map[string]any{},
+	}}}}
+	if len(d.Playlist.Items) > 1 {
+		plEps := make([]Episode, 0, len(d.Playlist.Items))
+		for i, item := range d.Playlist.Items {
+			plEps = append(plEps, Episode{
+				Index: i, ID: item.ID, Title: adaptFirst(item.Title, fmt.Sprintf("第%d集", i+1)),
+				DurationSec: item.DurationSec, Extra: map[string]any{},
+			})
+		}
+		plTitle := adaptFirst(d.Playlist.Title, "播放列表")
+		card.Extra["seasonTitle"] = plTitle
+		routes = append(routes, Route{ID: "season", Name: "合集·" + plTitle, Episodes: plEps})
+	}
 	return Detail{
 		Card: card, Description: d.FullDescription, Tags: tags, Year: d.PublishText,
-		Routes: []Route{{ID: "route-0", Name: "YouTube", Episodes: []Episode{{
-			ID: d.ID, Title: d.Title, DurationSec: d.DurationSec, Extra: map[string]any{},
-		}}}},
+		Routes:     routes,
 		Related:    m.cards(d.Related),
-		CanCollect: signed, CanFollow: signed, Followed: d.Subscribed,
+		CanCollect: signed, CanFollow: signed && d.ChannelID != "", Followed: d.Subscribed,
 	}, nil
 }
 
@@ -292,10 +329,28 @@ func (m *ytMode) noteComments(id, token string) {
 		return
 	}
 	m.mu.Lock()
+	if m.comments == nil {
+		m.comments = map[string]string{}
+	}
 	if len(m.comments) > 200 {
 		clear(m.comments)
 	}
 	m.comments[id] = token
+	m.mu.Unlock()
+}
+
+func (m *ytMode) noteReplyToken(commentID, token string) {
+	if commentID == "" || token == "" {
+		return
+	}
+	m.mu.Lock()
+	if m.replies == nil {
+		m.replies = map[string]string{}
+	}
+	if len(m.replies) > 500 {
+		clear(m.replies)
+	}
+	m.replies[commentID] = token
 	m.mu.Unlock()
 }
 
@@ -323,10 +378,51 @@ func (m *ytMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 	if err != nil {
 		return CommentPage{}, m.err(err)
 	}
-	out := CommentPage{Items: make([]Comment, 0, len(p.Items)), NextCursor: p.Continuation, HasMore: p.Continuation != ""}
+	out := CommentPage{
+		Items:      make([]Comment, 0, len(p.Items)),
+		Total:      parseCountText(p.TotalText),
+		NextCursor: p.Continuation,
+		HasMore:    p.Continuation != "",
+	}
+	for _, c := range p.Items {
+		m.noteReplyToken(c.ID, c.ReplyToken)
+		out.Items = append(out.Items, Comment{
+			ID: c.ID, Author: c.Author, Avatar: m.imageURL(c.Avatar), Text: c.Text,
+			TimeText: c.TimeText, LikeCount: parseCountText(c.Likes), ReplyCount: int64(c.ReplyCount),
+			Pinned: c.Pinned,
+		})
+	}
+	return out, nil
+}
+
+func (m *ytMode) CommentReplies(ctx context.Context, _, replyID, cursor string) (CommentPage, error) {
+	replyID = strings.TrimSpace(replyID)
+	if replyID == "" {
+		return CommentPage{}, errBadRequest("缺少 replyId")
+	}
+	token := strings.TrimSpace(cursor)
+	if token == "" {
+		m.mu.Lock()
+		token = m.replies[replyID]
+		m.mu.Unlock()
+		if token == "" {
+			return CommentPage{Items: []Comment{}}, nil
+		}
+	}
+	ctx, cancel := context.WithTimeout(ctx, ytTimeout)
+	defer cancel()
+	p, err := m.svc.Comments(ctx, token)
+	if err != nil {
+		return CommentPage{}, m.err(err)
+	}
+	out := CommentPage{
+		Items:      make([]Comment, 0, len(p.Items)),
+		NextCursor: p.Continuation,
+		HasMore:    p.Continuation != "",
+	}
 	for _, c := range p.Items {
 		out.Items = append(out.Items, Comment{
-			ID: c.ID, Author: c.Author, Avatar: m.e.ImageURL(ModeYouTube, c.Avatar), Text: c.Text,
+			ID: c.ID, Author: c.Author, Avatar: m.imageURL(c.Avatar), Text: c.Text,
 			TimeText: c.TimeText, LikeCount: parseCountText(c.Likes), ReplyCount: int64(c.ReplyCount),
 		})
 	}
@@ -417,7 +513,8 @@ func (m *ytMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 	m.noteComments(id, d.CommentsToken)
 	signed := m.svc.HasSession()
 	s := PlaySession{
-		ID: id, Title: d.Title, Author: d.Author, Cover: m.e.ImageURL(ModeYouTube, d.Cover),
+		ID: id, Title: d.Title, Author: d.Author, AuthorID: d.ChannelID,
+		AuthorAvatar: m.imageURL(d.AuthorAvatar), Cover: m.imageURL(d.Cover),
 		IsLive: ws.IsLive, IsVertical: d.IsShort, AspectRatio: 16.0 / 9, DurationSec: d.DurationSec,
 		Subtitle: joinNonEmpty(" · ", d.ViewText, d.PublishText),
 		Actions: PlayActions{

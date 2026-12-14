@@ -278,3 +278,38 @@ final class ToastPresenter {
         }
     }
 }
+
+/// A vertical gradient that is its own layer, so Auto Layout keeps it the size of
+/// whatever it is pinned to. A bare CAGradientLayer framed from another view's bounds
+/// goes stale when that view resizes in a later pass (the long player's scrim stayed at
+/// the old 16:9 stage height and left a dark band across 4:3 and vertical videos).
+@MainActor
+final class GradientView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
+
+    init(colors: [UIColor] = [], locations: [NSNumber]? = nil) {
+        super.init(frame: .zero)
+        isUserInteractionEnabled = false
+        backgroundColor = .clear
+        translatesAutoresizingMaskIntoConstraints = false
+        gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
+        gradientLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
+        gradientLayer.colors = colors.map(\.cgColor)
+        gradientLayer.locations = locations
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func pin(to view: UIView) {
+        NSLayoutConstraint.activate([
+            topAnchor.constraint(equalTo: view.topAnchor),
+            leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+}

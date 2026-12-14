@@ -94,10 +94,73 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
                 store.selectMode(.douyin)
                 store.selectChannel("picks", for: .douyin)
                 shell.selectTab(.discover)
+            case "douyin:comments":
+                store.selectMode(.douyin)
+                store.selectChannel("recommend", for: .douyin)
+                shell.selectTab(.discover)
+                if let card = await Self.firstCard(of: .douyin, store: store) {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    router.openComments(for: card, from: shell)
+                }
+            case "douyin:live":
+                store.selectMode(.douyin)
+                if let media = try? await store.media(),
+                   let page = try? await media.feed(mode: .douyin, channelId: "live", cursor: "", filter: [:]),
+                   let liveCard = page.snapshot.gridItems.first {
+                    router.openShortFeed(items: [liveCard], startIndex: 0, from: shell)
+                } else if let liveCard = store.repository.feed(mode: .douyin, channelId: "live", filterChip: nil).gridItems.first {
+                    router.openShortFeed(items: [liveCard], startIndex: 0, from: shell)
+                }
             case "hongguo":
                 store.selectMode(.hongguo)
                 store.selectChannel("recommend", for: .hongguo)
                 shell.selectTab(.discover)
+            case "hongguo:comments":
+                store.selectMode(.hongguo)
+                store.selectChannel("recommend", for: .hongguo)
+                shell.selectTab(.discover)
+                if let card = await Self.firstCard(of: .hongguo, store: store) {
+                    try? await Task.sleep(for: .milliseconds(250))
+                    let ep = EpisodeItem(index: 0, id: "ep-0", title: "第1集", durationSec: max(card.durationSec, 60), isCurrent: true, badge: "")
+                    router.openComments(for: card, episode: ep, defaultToEpisode: false, from: shell)
+                }
+            case "hongguo:bingecomments":
+                store.selectMode(.hongguo)
+                if let card = await Self.firstCard(of: .hongguo, store: store) {
+                    let detail = (try? await store.media().detail(for: card)) ?? store.repository.detail(for: card)
+                    router.openDramaBinge(card: card, detail: detail, episodeIndex: 11, from: shell)
+                    try? await Task.sleep(for: .milliseconds(700))
+                    if let presenter = shell.presentedViewController {
+                        let ep = detail.routes.first?.episodes.first(where: { $0.index == 11 })
+                            ?? EpisodeItem(index: 11, id: "ep-11", title: "第12集", durationSec: max(card.durationSec, 60), isCurrent: true, badge: "")
+                        router.openComments(for: card, episode: ep, defaultToEpisode: true, from: presenter)
+                    }
+                }
+            case "hongguo:episodes":
+                store.selectMode(.hongguo)
+                if let card = await Self.firstCard(of: .hongguo, store: store) {
+                    let detail = (try? await store.media().detail(for: card)) ?? store.repository.detail(for: card)
+                    router.openDramaBinge(card: card, detail: detail, episodeIndex: 11, from: shell)
+                    try? await Task.sleep(for: .milliseconds(700))
+                    if let presenter = shell.presentedViewController {
+                        let sheetVC = DramaEpisodeSheetController(
+                            card: card,
+                            detail: detail,
+                            currentEpisodeIndex: 11,
+                            accent: Theme.accent(for: card.source),
+                            interfaceStyle: store.settings.appearance.resolvedInterfaceStyle,
+                            onSelectEpisode: { _ in }
+                        )
+                        if let sheet = sheetVC.sheetPresentationController {
+                            let detent = UISheetPresentationController.Detent.custom(identifier: .init("dramaEpisodeSheet")) { $0.maximumDetentValue * 0.68 }
+                            sheet.detents = [detent, .large()]
+                            sheet.selectedDetentIdentifier = detent.identifier
+                            sheet.prefersGrabberVisible = false
+                            sheet.preferredCornerRadius = 16
+                        }
+                        presenter.present(sheetVC, animated: true)
+                    }
+                }
             case "hongguogrid":
                 store.selectMode(.hongguo)
                 store.selectChannel("theater", for: .hongguo)
@@ -150,6 +213,34 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
             case "longplayer":
                 if let card = await Self.firstCard(of: .bili, store: store) {
                     router.openLongPlayer(card: card, episodeIndex: 0, multiLive: false, from: shell)
+                }
+            case "longplayer:comments":
+                if let card = await Self.firstCard(of: .bili, store: store) {
+                    let vc = LongPlayerViewController(card: card, episodeIndex: 0, multiLive: false, store: store, router: router, initialTab: 1)
+                    vc.modalPresentationStyle = .fullScreen
+                    vc.modalTransitionStyle = .crossDissolve
+                    shell.present(vc, animated: true)
+                }
+            case "youtube:comments":
+                if let card = await Self.firstCard(of: .youtube, store: store) {
+                    let vc = LongPlayerViewController(card: card, episodeIndex: 0, multiLive: false, store: store, router: router, initialTab: 1)
+                    vc.modalPresentationStyle = .fullScreen
+                    vc.modalTransitionStyle = .crossDissolve
+                    shell.present(vc, animated: true)
+                }
+            case "renren:comments":
+                if let card = await Self.firstCard(of: .renren, store: store) {
+                    let vc = LongPlayerViewController(card: card, episodeIndex: 0, multiLive: false, store: store, router: router, initialTab: 1)
+                    vc.modalPresentationStyle = .fullScreen
+                    vc.modalTransitionStyle = .crossDissolve
+                    shell.present(vc, animated: true)
+                }
+            case "live:chat":
+                if let card = await Self.firstCard(of: .live, store: store) {
+                    let vc = LongPlayerViewController(card: card, episodeIndex: 0, multiLive: false, store: store, router: router, initialTab: 1)
+                    vc.modalPresentationStyle = .fullScreen
+                    vc.modalTransitionStyle = .crossDissolve
+                    shell.present(vc, animated: true)
                 }
             case "livequad":
                 if let card = await Self.firstCard(of: .live, store: store) {

@@ -115,6 +115,17 @@ final class MockMediaRepository: MediaRepository {
     func feed(mode: ModeID, channelId: String, filterChip: String?) -> FeedSnapshot {
         switch mode {
         case .douyin:
+            if channelId == "live" {
+                let liveItems = douyinLiveCards
+                return FeedSnapshot(
+                    mode: .douyin,
+                    channelId: channelId,
+                    hero: liveItems.first,
+                    filterChips: [],
+                    shelves: [],
+                    gridItems: liveItems
+                )
+            }
             return FeedSnapshot(
                 mode: .douyin,
                 channelId: channelId,
@@ -252,14 +263,24 @@ final class MockMediaRepository: MediaRepository {
     }
 
     func detail(for card: MediaCard) -> MediaDetailData {
-        let epCount = max(card.totalEpisodes, card.source == .fanqie ? 120 : (card.source == .ximalaya ? 48 : 24))
+        let epCount: Int
+        switch card.source {
+        case .fanqie: epCount = max(card.totalEpisodes, 120)
+        case .ximalaya: epCount = max(card.totalEpisodes, 48)
+        case .hongguo: epCount = max(card.totalEpisodes, 24)
+        default: epCount = max(card.totalEpisodes, 1)
+        }
         let routes: [MediaRoute]
         switch card.source {
-        case .tvbox, .dongpian, .renren:
+        case .tvbox, .dongpian:
             routes = [
                 MediaRoute(id: "line-1", name: "极速蓝光", qualityHint: "4K HDR", episodes: makeEpisodes(count: epCount, current: max(0, card.episode - 1), prefix: "第", suffix: "集")),
                 MediaRoute(id: "line-2", name: "CDN 备用", qualityHint: "1080P", episodes: makeEpisodes(count: epCount, current: max(0, card.episode - 1), prefix: "第", suffix: "集")),
                 MediaRoute(id: "line-3", name: "原盘直连", qualityHint: "MKV 双轨", episodes: makeEpisodes(count: epCount, current: max(0, card.episode - 1), prefix: "第", suffix: "集")),
+            ]
+        case .renren:
+            routes = [
+                MediaRoute(id: "route-0", name: "蓝光直连", qualityHint: "4K HDR", episodes: makeEpisodes(count: epCount, current: max(0, card.episode - 1), prefix: "第", suffix: "集")),
             ]
         case .fanqie:
             routes = [
@@ -468,56 +489,204 @@ final class MockMediaRepository: MediaRepository {
             id: authorId,
             source: source,
             name: name.isEmpty ? "与我同行Yolo" : name,
-            handle: "MY_\(abs(name.hashValue) % 900000 + 100000)",
-            location: "四川 · 成都",
-            signature: "记录公路、山河与真实烟火。每周三与周六 20:00 更新 4K 长视频。",
-            followersText: "128.4万",
-            likesText: "2140.8万",
-            worksCountText: "\(max(works.count, 12))",
+            handle: "78872188016",
+            location: "浙江",
+            signature: "记录公路、山河与真实烟火。\n书单与独立思考，每周三、周六 20:00 更新长视频。",
+            followersText: "71.7万",
+            likesText: "460.8万",
+            worksCountText: "\(max(works.count, 140))",
             followed: false,
-            liveRoomCard: liveCards.first,
+            liveRoomCard: source == .douyin ? douyinLiveCards.first : liveCards.first,
             artworkMood: .slateCobalt,
-            works: works
+            works: works,
+            followingText: "0"
         )
     }
 
     func comments(for card: MediaCard) -> [CommentItem] {
-        [
+        if card.source == .youtube {
+            return [
+                CommentItem(
+                    id: "yt-c-1",
+                    author: "Silicon Deep Dive",
+                    location: "",
+                    text: "Thanks for watching! Full benchmark spreadsheets and Metal/VideoToolbox pipeline notes are linked in the description.",
+                    timeText: "2天前",
+                    likeCount: 1840,
+                    liked: false,
+                    isPinned: true,
+                    replies: [
+                        CommentReplyItem(id: "yt-r-1", author: "dev_kaito", text: "The zero-copy CVPixelBuffer section at 08:20 solved our frame-drop issue immediately.", timeText: "1天前", avatarMood: .midnightCyan, likeCount: 214),
+                        CommentReplyItem(id: "yt-r-2", author: "marcus.io", text: "Best deep dive on Apple Media Engine so far.", timeText: "18小时前", avatarMood: .warmOchre, likeCount: 68),
+                    ],
+                    avatarMood: .slateCobalt,
+                    replyCount: 14,
+                    isAuthor: true
+                ),
+                CommentItem(
+                    id: "yt-c-2",
+                    author: "林间架构师",
+                    location: "",
+                    text: "中英双语字幕开着看太爽了，章节跳转直接定位到硬解管线那段，干货密度拉满。",
+                    timeText: "1天前",
+                    likeCount: 492,
+                    liked: false,
+                    isPinned: false,
+                    replies: [
+                        CommentReplyItem(id: "yt-r-3", author: "pixel.craft", text: "确实，4K HDR 原画完全不发热。", timeText: "14小时前", avatarMood: .forestJade, likeCount: 31),
+                    ],
+                    avatarMood: .coralRose,
+                    replyCount: 3
+                ),
+                CommentItem(
+                    id: "yt-c-3",
+                    author: "Alex Chen",
+                    location: "",
+                    text: "Would love a follow-up comparing AV1 vs HEVC decode power draw on M4 & A18 Pro.",
+                    timeText: "12小时前",
+                    likeCount: 165,
+                    liked: false,
+                    isPinned: false,
+                    replies: [],
+                    avatarMood: .violetNoir
+                ),
+            ]
+        }
+        if card.source == .renren {
+            return [
+                CommentItem(
+                    id: "rr-c-1",
+                    author: "卢蒙内部员工",
+                    location: "",
+                    text: "第二季的构图和配乐压迫感更强了，第一集结尾那个走廊长镜头直接起鸡皮疙瘩！",
+                    timeText: "昨天 21:14",
+                    likeCount: 836,
+                    liked: false,
+                    isPinned: false,
+                    replies: [
+                        CommentReplyItem(id: "rr-r-1", author: "美剧重度患者", text: "同感，本·斯蒂勒的运镜真的太稳了，每一帧都是对称美学。", timeText: "昨天 22:03", avatarMood: .midnightCyan, likeCount: 184),
+                        CommentReplyItem(id: "rr-r-2", author: "夜猫子追剧", text: "中英双语字幕翻译得很地道，好多双关梗都翻出来了。", timeText: "今天 00:40", avatarMood: .warmOchre, likeCount: 52),
+                    ],
+                    avatarMood: .slateCobalt,
+                    replyCount: 9
+                ),
+                CommentItem(
+                    id: "rr-c-2",
+                    author: "胶片放映室",
+                    location: "",
+                    text: "刚刷完第一季直接续播第二季，蓝光画质配半透明弹幕讨论细节太有氛围感了。",
+                    timeText: "昨天 16:32",
+                    likeCount: 412,
+                    liked: true,
+                    isPinned: false,
+                    replies: [],
+                    avatarMood: .forestJade,
+                    replyCount: 2
+                ),
+                CommentItem(
+                    id: "rr-c-3",
+                    author: "北欧极光",
+                    location: "",
+                    text: "这一季把第一季埋下的所有暗线全接上了，年度最佳科幻悬疑预定。",
+                    timeText: "12-12",
+                    likeCount: 229,
+                    liked: false,
+                    isPinned: false,
+                    replies: [],
+                    avatarMood: .crimsonGold
+                ),
+            ]
+        }
+        if card.source == .hongguo {
+            return [
+                CommentItem(
+                    id: "hg-c-1",
+                    author: "墨染青衫",
+                    location: "",
+                    text: "《\(card.title)》前十集节奏特别利落，男主不憋屈、反转压得很稳，一口气连刷停不下来。",
+                    timeText: "昨天 10:52",
+                    likeCount: 642,
+                    liked: false,
+                    isPinned: false,
+                    replies: [
+                        CommentReplyItem(id: "hg-r-1", author: "晚风拂柳", text: "同感，特别是第 12 集乐坊翻盘那段，配乐一出鸡皮疙瘩起来了。", timeText: "昨天 12:18", avatarMood: .midnightCyan, likeCount: 215),
+                        CommentReplyItem(id: "hg-r-2", author: "长安夜雨", text: "哈哈哈哈确实，全员演技在线。", timeText: "昨天 13:05", avatarMood: .warmOchre, replyTo: "晚风拂柳", likeCount: 34),
+                    ],
+                    avatarMood: .crimsonGold,
+                    replyCount: 12,
+                    score: "9.5"
+                ),
+                CommentItem(
+                    id: "hg-c-2",
+                    author: "追剧小分队",
+                    location: "",
+                    text: "服化道在竖屏短剧里算很精致了，开着弹幕刷完整季特别爽。",
+                    timeText: "昨天 17:40",
+                    likeCount: 318,
+                    liked: true,
+                    isPinned: false,
+                    replies: [
+                        CommentReplyItem(id: "hg-r-3", author: "半盏清茶", text: "第二季也已经上线了，接得特别丝滑。", timeText: "昨天 18:22", avatarMood: .slateCobalt, likeCount: 41),
+                    ],
+                    avatarMood: .forestJade,
+                    replyCount: 4,
+                    score: "9.0"
+                ),
+                CommentItem(
+                    id: "hg-c-3",
+                    author: "云端剧评人",
+                    location: "",
+                    text: "原著里乐坊账本那条暗线保留得很好，改编没有魔改主线。",
+                    timeText: "12-12",
+                    likeCount: 184,
+                    liked: false,
+                    isPinned: false,
+                    replies: [],
+                    avatarMood: .violetNoir,
+                    replyCount: 0,
+                    score: "8.8"
+                ),
+            ]
+        }
+        return [
             CommentItem(
                 id: "c-1",
-                author: "张程程",
-                location: "浙江",
+                author: "梦想成真",
+                location: "河南",
                 text: "《\(card.title)》节奏太干脆了，这几段转场和配乐压得特别稳，一口气连刷停不下来。",
-                timeText: "2 小时前",
-                likeCount: 1428,
+                timeText: "昨天 10:52",
+                likeCount: 984,
                 liked: false,
-                isPinned: true,
+                isPinned: false,
                 replies: [
-                    CommentReplyItem(id: "r-1", author: "阿林不熬夜", text: "同感，尤其是中间那一镜到底的构图。", timeText: "1 小时前"),
-                    CommentReplyItem(id: "r-2", author: card.author, text: "谢谢喜欢，下一期已经在剪 4K 母带了。", timeText: "42 分钟前"),
+                    CommentReplyItem(id: "r-1", author: "没有老实气儿", text: "同感，尤其是中间那一镜到底的构图，节奏卡得刚好。", timeText: "昨天 12:56", avatarMood: .midnightCyan, location: "辽宁", likeCount: 902),
+                    CommentReplyItem(id: "r-2", author: "朝天椒", text: "哈哈哈哈哈哈哈哈", timeText: "昨天 13:16", avatarMood: .warmOchre, replyTo: "没有老实气儿", location: "陕西", likeCount: 47),
+                    CommentReplyItem(id: "r-3", author: "梦想成真", text: "很有创意，期待下一期继续拆解。", timeText: "昨天 14:52", avatarMood: .crimsonGold, replyTo: "没有老实气儿", location: "河南", likeCount: 25),
                 ],
-                avatarMood: .crimsonGold
+                avatarMood: .crimsonGold,
+                replyCount: 8
             ),
             CommentItem(
                 id: "c-2",
                 author: "云端观影局",
                 location: "广东",
                 text: "原生硬解开高码率真丝滑，开着半透明弹幕一点不挡字幕。",
-                timeText: "5 小时前",
+                timeText: "昨天 16:08",
                 likeCount: 519,
                 liked: true,
                 isPinned: false,
                 replies: [
-                    CommentReplyItem(id: "r-3", author: "北纬三十度", text: "iPad 上看 16:9 特别舒服，几乎不掉电。", timeText: "3 小时前"),
+                    CommentReplyItem(id: "r-4", author: "北纬三十度", text: "大屏看 4K 特别舒服，几乎不掉电。", timeText: "昨天 18:14", avatarMood: .slateCobalt, location: "上海", likeCount: 64),
                 ],
-                avatarMood: .midnightCyan
+                avatarMood: .midnightCyan,
+                replyCount: 1
             ),
             CommentItem(
                 id: "c-3",
                 author: "慢热胶片",
                 location: "北京",
                 text: "第 3 分钟那段环境音处理得太好了，建议戴耳机开响度均衡听。",
-                timeText: "昨天",
+                timeText: "12-12",
                 likeCount: 286,
                 liked: false,
                 isPinned: false,
@@ -529,12 +698,59 @@ final class MockMediaRepository: MediaRepository {
                 author: "深海听风",
                 location: "上海",
                 text: "终于把前几季的伏笔全收住了，坐等周末更新后续。",
-                timeText: "2 天前",
+                timeText: "12-10",
                 likeCount: 164,
                 liked: false,
                 isPinned: false,
                 replies: [],
                 avatarMood: .violetNoir
+            ),
+        ]
+    }
+
+    func episodeComments(for card: MediaCard, episodeId: String) -> [CommentItem] {
+        [
+            CommentItem(
+                id: "hg-ep-\(episodeId)-1",
+                author: "听雨楼客",
+                location: "",
+                text: "这一集最后两分钟直接反转封神！前面铺的伏笔全对上了。",
+                timeText: "今天 20:15",
+                likeCount: 412,
+                liked: false,
+                isPinned: false,
+                replies: [
+                    CommentReplyItem(id: "hg-er-1", author: "橘子汽水", text: "弹幕全是高能预警，果断切下一集！", timeText: "今天 20:28", avatarMood: .warmOchre, likeCount: 89),
+                    CommentReplyItem(id: "hg-er-2", author: "听雨楼客", text: "后面几集更炸，千万别跳片尾。", timeText: "今天 20:33", avatarMood: .crimsonGold, replyTo: "橘子汽水", likeCount: 27),
+                ],
+                avatarMood: .crimsonGold,
+                replyCount: 6
+            ),
+            CommentItem(
+                id: "hg-ep-\(episodeId)-2",
+                author: "熬夜追完",
+                location: "",
+                text: "本集高光台词太解气了，男主眼神戏拿捏得死死的。",
+                timeText: "昨天 23:11",
+                likeCount: 196,
+                liked: false,
+                isPinned: false,
+                replies: [],
+                avatarMood: .slateCobalt,
+                replyCount: 2
+            ),
+            CommentItem(
+                id: "hg-ep-\(episodeId)-3",
+                author: "青瓷映月",
+                location: "",
+                text: "卡在这里断章也太会钩人了，顺手点进下一集。",
+                timeText: "12-13",
+                likeCount: 128,
+                liked: false,
+                isPinned: false,
+                replies: [],
+                avatarMood: .forestJade,
+                replyCount: 0
             ),
         ]
     }
@@ -742,12 +958,17 @@ final class MockMediaRepository: MediaRepository {
     }
 
     private lazy var douyinCards: [MediaCard] = [
-        MediaCard(id: "dy-1", source: .douyin, title: "好梦一日游：贵阳峡谷漂流，迟到了三年的毕业旅行", subtitle: "欲买桂花同载酒，终不似少年游 #贵阳 #旅行", author: "与我同行Yolo", authorId: "u-yolo", aspect: .portrait, badge: "1080P", categoryTag: "旅行", score: "", durationSec: 1560, progressSec: 320, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "24.4万", commentCountText: "4958", publishedText: "10月10日", artworkMood: .forestJade, artworkMonogram: "贵阳", coverURL: nil),
-        MediaCard(id: "dy-2", source: .douyin, title: "乐山跷脚牛肉，清醇骨汤蘸特制海椒面", subtitle: "清爽鲜辣相佐，街头三十年老店实拍", author: "舌尖家乡味", authorId: "u-food1", aspect: .portrait, badge: "精选", categoryTag: "美食", score: "", durationSec: 122, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "8.9万", commentCountText: "1204", publishedText: "10月19日", artworkMood: .warmOchre, artworkMonogram: "乐山", coverURL: nil),
-        MediaCard(id: "dy-3", source: .douyin, title: "福建林阿婆煮了三十年的私房茶叶蛋配方", subtitle: "软嫩带甜、回甘浓醇，全程一镜到底", author: "自由骆驼的厨房", authorId: "u-kitchen", aspect: .portrait, badge: "4K", categoryTag: "美食", score: "", durationSec: 196, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "16.2万", commentCountText: "2841", publishedText: "10月29日", artworkMood: .obsidianEmber, artworkMonogram: "茶蛋", coverURL: nil),
-        MediaCard(id: "dy-4", source: .douyin, title: "广西玉林酸笋：地方特色风味到底有多上头", subtitle: "从采笋到山泉缸发酵的真实记录", author: "食味江湖", authorId: "u-jianghu", aspect: .portrait, badge: "", categoryTag: "纪录", score: "", durationSec: 129, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "5.3万", commentCountText: "892", publishedText: "9月11日", artworkMood: .inkPorcelain, artworkMonogram: "酸笋", coverURL: nil),
-        MediaCard(id: "dy-5", source: .douyin, title: "八大菜系里为什么没有东北菜？历史与迁徙全解析", subtitle: "地理气候与近代饮食融合的长篇拆解", author: "万象探源局", authorId: "u-origin", aspect: .portrait, badge: "合集", categoryTag: "人文", score: "", durationSec: 289, progressSec: 0, episode: 1, totalEpisodes: 12, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "19.7万", commentCountText: "3410", publishedText: "11月7日", artworkMood: .crimsonGold, artworkMonogram: "菜系", coverURL: nil),
-        MediaCard(id: "dy-6", source: .douyin, title: "牛肉面汤底用百颗青苹果熬制，果香混着肉香", subtitle: "台北隐秘老灶房深夜出摊实录", author: "饕餮食典", authorId: "u-noodle", aspect: .portrait, badge: "1080P", categoryTag: "美食", score: "", durationSec: 209, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "11.6万", commentCountText: "1630", publishedText: "9月15日", artworkMood: .slateCobalt, artworkMonogram: "牛面", coverURL: nil),
+        MediaCard(id: "dy-1", source: .douyin, title: "好梦一日游：贵阳峡谷漂流，迟到了三年的毕业旅行", subtitle: "欲买桂花同载酒，终不似少年游 #贵阳 #旅行", author: "与我同行Yolo", authorId: "u-yolo", aspect: .portrait, badge: "1080P", categoryTag: "旅行", score: "", durationSec: 1560, progressSec: 320, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "24.4万", commentCountText: "4958", publishedText: "10月10日", artworkMood: .forestJade, artworkMonogram: "贵阳", coverURL: nil, extra: ["pinned": .bool(true), "collects": .int(41200), "shares": .int(19300), "commentSearch": .string("贵阳漂流攻略")]),
+        MediaCard(id: "dy-2", source: .douyin, title: "乐山跷脚牛肉，清醇骨汤蘸特制海椒面", subtitle: "清爽鲜辣相佐，街头三十年老店实拍", author: "舌尖家乡味", authorId: "u-food1", aspect: .portrait, badge: "精选", categoryTag: "美食", score: "", durationSec: 122, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "8.9万", commentCountText: "1204", publishedText: "10月19日", artworkMood: .warmOchre, artworkMonogram: "乐山", coverURL: nil, extra: ["pinned": .bool(true), "collects": .int(18400), "shares": .int(6420)]),
+        MediaCard(id: "dy-3", source: .douyin, title: "福建林阿婆煮了三十年的私房茶叶蛋配方", subtitle: "软嫩带甜、回甘浓醇，全程一镜到底", author: "自由骆驼的厨房", authorId: "u-kitchen", aspect: .portrait, badge: "4K", categoryTag: "美食", score: "", durationSec: 196, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "16.2万", commentCountText: "2841", publishedText: "10月29日", artworkMood: .obsidianEmber, artworkMonogram: "茶蛋", coverURL: nil, extra: ["pinned": .bool(true), "collects": .int(32600), "shares": .int(9120)]),
+        MediaCard(id: "dy-4", source: .douyin, title: "广西玉林酸笋：地方特色风味到底有多上头", subtitle: "从采笋到山泉缸发酵的真实记录", author: "食味江湖", authorId: "u-jianghu", aspect: .portrait, badge: "", categoryTag: "纪录", score: "", durationSec: 129, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "5.3万", commentCountText: "892", publishedText: "9月11日", artworkMood: .inkPorcelain, artworkMonogram: "酸笋", coverURL: nil, extra: ["collects": .int(7400), "shares": .int(2150)]),
+        MediaCard(id: "dy-5", source: .douyin, title: "八大菜系里为什么没有东北菜？历史与迁徙全解析", subtitle: "地理气候与近代饮食融合的长篇拆解", author: "万象探源局", authorId: "u-origin", aspect: .portrait, badge: "合集", categoryTag: "人文", score: "", durationSec: 289, progressSec: 0, episode: 1, totalEpisodes: 12, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "19.7万", commentCountText: "3410", publishedText: "11月7日", artworkMood: .crimsonGold, artworkMonogram: "菜系", coverURL: nil, extra: ["collects": .int(52800), "shares": .int(14200)]),
+        MediaCard(id: "dy-6", source: .douyin, title: "牛肉面汤底用百颗青苹果熬制，果香混着肉香", subtitle: "台北隐秘老灶房深夜出摊实录", author: "饕餮食典", authorId: "u-noodle", aspect: .portrait, badge: "1080P", categoryTag: "美食", score: "", durationSec: 209, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "11.6万", commentCountText: "1630", publishedText: "9月15日", artworkMood: .slateCobalt, artworkMonogram: "牛面", coverURL: nil, extra: ["collects": .int(21900), "shares": .int(4800)]),
+    ]
+
+    private lazy var douyinLiveCards: [MediaCard] = [
+        MediaCard(id: "live:dy-gangzi", source: .douyin, title: "刚子甄选 · 田园生活与现熬好物分享", subtitle: "1019 在看", author: "刚子", authorId: "u-gangzi", aspect: .vertical, badge: "直播", categoryTag: "生活", score: "", durationSec: 0, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: true, isVertical: true, viewerCountText: "1019", likeCountText: "5.5万", commentCountText: "", publishedText: "", artworkMood: .warmOchre, artworkMonogram: "刚子", coverURL: nil, extra: ["viewCount": .string("1019"), "likes": .int(55000)]),
+        MediaCard(id: "live:dy-achuan", source: .douyin, title: "川藏线 318 自驾实时路况 · 雪山日落第一视角", subtitle: "8.4万 在看", author: "行者阿川", authorId: "u-achuan", aspect: .vertical, badge: "直播", categoryTag: "户外", score: "", durationSec: 0, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: true, isVertical: true, viewerCountText: "8.4万", likeCountText: "12.3万", commentCountText: "", publishedText: "", artworkMood: .slateCobalt, artworkMonogram: "318", coverURL: nil, extra: ["viewCount": .string("8.4万"), "likes": .int(123000)]),
     ]
 
     private lazy var tiktokCards: [MediaCard] = [
@@ -758,12 +979,12 @@ final class MockMediaRepository: MediaRepository {
     ]
 
     private lazy var hongguoCards: [MediaCard] = [
-        MediaCard(id: "hg-1", source: .hongguo, title: "我只是个开乐坊的，真没想过造反", subtitle: "古装 · 逆袭翻身 · 4512.8万热度", author: "都钊 / 苏西", authorId: "u-hg1", aspect: .portrait, badge: "全111集", categoryTag: "真人剧", score: "8.1", durationSec: 146, progressSec: 65, episode: 12, totalEpisodes: 111, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "4512万热度", commentCountText: "1080", publishedText: "连载完结", artworkMood: .crimsonGold, artworkMonogram: "乐坊", coverURL: nil),
-        MediaCard(id: "hg-2", source: .hongguo, title: "天命纨绔", subtitle: "古装权谋 · 高能反转 · 3820万热度", author: "林澈 / 许青", authorId: "u-hg2", aspect: .portrait, badge: "全81集", categoryTag: "真人剧", score: "8.4", durationSec: 138, progressSec: 0, episode: 1, totalEpisodes: 81, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "3820万热度", commentCountText: "742", publishedText: "新剧热播", artworkMood: .obsidianEmber, artworkMonogram: "纨绔", coverURL: nil),
-        MediaCard(id: "hg-3", source: .hongguo, title: "废土黑作坊：从造一级弹开始", subtitle: "科幻末世 · 机甲硬核 · 2910万热度", author: "极星动画", authorId: "u-hg3", aspect: .portrait, badge: "全179集", categoryTag: "漫剧", score: "8.6", durationSec: 162, progressSec: 40, episode: 24, totalEpisodes: 179, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "2910万热度", commentCountText: "1940", publishedText: "每日更新", artworkMood: .indigoMist, artworkMonogram: "废土", coverURL: nil),
-        MediaCard(id: "hg-4", source: .hongguo, title: "空岛选择求生：只有我能看到正确答案", subtitle: "奇幻求生 · 智斗爽剧 · 2460万热度", author: "云岚漫社", authorId: "u-hg4", aspect: .portrait, badge: "全185集", categoryTag: "漫剧", score: "8.3", durationSec: 150, progressSec: 0, episode: 1, totalEpisodes: 185, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "2460万热度", commentCountText: "1320", publishedText: "双星推荐", artworkMood: .violetNoir, artworkMonogram: "空岛", coverURL: nil),
-        MediaCard(id: "hg-5", source: .hongguo, title: "女主不追主角，却倒追我这个反派", subtitle: "穿书古言 · 轻喜剧 · 1980万热度", author: "沈知意", authorId: "u-hg5", aspect: .portrait, badge: "全96集", categoryTag: "真人剧", score: "7.9", durationSec: 134, progressSec: 0, episode: 1, totalEpisodes: 96, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "1980万热度", commentCountText: "615", publishedText: "全集免费", artworkMood: .warmOchre, artworkMonogram: "反派", coverURL: nil),
-        MediaCard(id: "hg-6", source: .hongguo, title: "从修仙回到都市，坏消息修为没了", subtitle: "高燃国漫 · 都市修仙 · 3120万热度", author: "苍穹制作", authorId: "u-hg6", aspect: .portrait, badge: "全1000集", categoryTag: "漫剧", score: "8.5", durationSec: 120, progressSec: 0, episode: 1, totalEpisodes: 1000, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "3120万热度", commentCountText: "2810", publishedText: "爆款漫剧", artworkMood: .slateCobalt, artworkMonogram: "修仙", coverURL: nil),
+        MediaCard(id: "hg-1", source: .hongguo, title: "我只是个开乐坊的，真没想过造反", subtitle: "古装 · 逆袭翻身 · 4512.8万热度", author: "都钊 / 苏西", authorId: "u-hg1", aspect: .portrait, badge: "全111集", categoryTag: "真人剧", score: "8.1", durationSec: 146, progressSec: 65, episode: 12, totalEpisodes: 111, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "4512万热度", commentCountText: "1080", publishedText: "连载完结", artworkMood: .crimsonGold, artworkMonogram: "乐坊", coverURL: nil, extra: ["contentTypeLabel": .string("真人剧"), "followCount": .int(135000), "abstract": .string("现代青年楚玄意外穿越大乾王朝，接手负债累累的乐坊，以匠心器乐与奇巧编排重塑京城风尚，步步逆袭搅动风云。"), "tags": .array([.string("古装"), .string("逆袭翻身"), .string("热血")])]),
+        MediaCard(id: "hg-2", source: .hongguo, title: "天命纨绔", subtitle: "古装权谋 · 高能反转 · 3820万热度", author: "林澈 / 许青", authorId: "u-hg2", aspect: .portrait, badge: "全81集", categoryTag: "真人剧", score: "8.4", durationSec: 138, progressSec: 0, episode: 1, totalEpisodes: 81, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "3820万热度", commentCountText: "742", publishedText: "新剧热播", artworkMood: .obsidianEmber, artworkMonogram: "纨绔", coverURL: nil, extra: ["contentTypeLabel": .string("真人剧"), "followCount": .int(94200), "abstract": .string("看似荒唐的京城纨绔世子暗藏经纬之才，于朝堂暗涌与商战棋局中连环破局。"), "tags": .array([.string("古装权谋"), .string("高能反转")])]),
+        MediaCard(id: "hg-3", source: .hongguo, title: "废土黑作坊：从造一级弹开始", subtitle: "科幻末世 · 机甲硬核 · 2910万热度", author: "极星动画", authorId: "u-hg3", aspect: .portrait, badge: "全179集", categoryTag: "漫剧", score: "8.6", durationSec: 162, progressSec: 40, episode: 24, totalEpisodes: 179, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "2910万热度", commentCountText: "1940", publishedText: "每日更新", artworkMood: .indigoMist, artworkMonogram: "废土", coverURL: nil, extra: ["contentTypeLabel": .string("漫剧"), "followCount": .int(218000), "abstract": .string("废土拾荒工靠一间简陋作坊徒手造出初代能源弹，一路点亮重工科技树。"), "tags": .array([.string("科幻末世"), .string("机甲硬核")])]),
+        MediaCard(id: "hg-4", source: .hongguo, title: "空岛选择求生：只有我能看到正确答案", subtitle: "奇幻求生 · 智斗爽剧 · 2460万热度", author: "云岚漫社", authorId: "u-hg4", aspect: .portrait, badge: "全185集", categoryTag: "漫剧", score: "8.3", durationSec: 150, progressSec: 0, episode: 1, totalEpisodes: 185, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "2460万热度", commentCountText: "1320", publishedText: "双星推荐", artworkMood: .violetNoir, artworkMonogram: "空岛", coverURL: nil, extra: ["contentTypeLabel": .string("漫剧"), "followCount": .int(86400), "abstract": .string("浮空群岛试炼开启，唯有他能看见隐藏词条与最优解，在绝境里步步为营。"), "tags": .array([.string("奇幻求生"), .string("智斗")])]),
+        MediaCard(id: "hg-5", source: .hongguo, title: "女主不追主角，却倒追我这个反派", subtitle: "穿书古言 · 轻喜剧 · 1980万热度", author: "沈知意", authorId: "u-hg5", aspect: .portrait, badge: "全96集", categoryTag: "真人剧", score: "7.9", durationSec: 134, progressSec: 0, episode: 1, totalEpisodes: 96, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "1980万热度", commentCountText: "615", publishedText: "全集免费", artworkMood: .warmOchre, artworkMonogram: "反派", coverURL: nil, extra: ["contentTypeLabel": .string("真人剧"), "followCount": .int(61200), "abstract": .string("穿书成注定领盒饭的反派世子，只想低调保命，不料原书女主反而处处向他靠近。"), "tags": .array([.string("穿书"), .string("轻喜剧")])]),
+        MediaCard(id: "hg-6", source: .hongguo, title: "从修仙回到都市，坏消息修为没了", subtitle: "高燃国漫 · 都市修仙 · 3120万热度", author: "苍穹制作", authorId: "u-hg6", aspect: .portrait, badge: "全1000集", categoryTag: "漫剧", score: "8.5", durationSec: 120, progressSec: 0, episode: 1, totalEpisodes: 1000, isLive: false, isVertical: true, viewerCountText: "", likeCountText: "3120万热度", commentCountText: "2810", publishedText: "爆款漫剧", artworkMood: .slateCobalt, artworkMonogram: "修仙", coverURL: nil, extra: ["contentTypeLabel": .string("漫剧"), "followCount": .int(312000), "abstract": .string("渡劫归来却发现灵力尽失，凭千年宗师眼界与阵法心得重走都市巅峰。"), "tags": .array([.string("高燃国漫"), .string("都市修仙")])]),
     ]
 
     private lazy var biliCards: [MediaCard] = [
@@ -776,18 +997,18 @@ final class MockMediaRepository: MediaRepository {
     ]
 
     private lazy var youtubeCards: [MediaCard] = [
-        MediaCard(id: "yt-1", source: .youtube, title: "Inside Apple's Silicon Media Engine: Hardware Video Pipelines Explained", subtitle: "中英双语字幕 · 含 8 个章节标记", author: "Silicon Deep Dive", authorId: "u-yt1", aspect: .landscape, badge: "4K HDR", categoryTag: "Tech", score: "", durationSec: 1620, progressSec: 410, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "94万观看", likeCountText: "6.8万", commentCountText: "2410", publishedText: "2天前", artworkMood: .slateCobalt, artworkMonogram: "SILICON", coverURL: nil),
-        MediaCard(id: "yt-2", source: .youtube, title: "Minimalist Architecture in Kyoto: Wood, Light & Silence", subtitle: "原声英语 / 日语音轨可切换", author: "Spatial Stories", authorId: "u-yt2", aspect: .landscape, badge: "CC 双语", categoryTag: "Design", score: "", durationSec: 1180, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "52万观看", likeCountText: "4.1万", commentCountText: "980", publishedText: "4天前", artworkMood: .warmOchre, artworkMonogram: "SPACE", coverURL: nil),
-        MediaCard(id: "yt-3", source: .youtube, title: "Building a Zero-Latency Live Streaming Protocol from Scratch", subtitle: "纯 Go 网络协议工程实录", author: "Systems Craft", authorId: "u-yt3", aspect: .landscape, badge: "1080P60", categoryTag: "Engineering", score: "", durationSec: 2140, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "31万观看", likeCountText: "2.9万", commentCountText: "745", publishedText: "1周前", artworkMood: .midnightCyan, artworkMonogram: "STREAM", coverURL: nil),
-        MediaCard(id: "yt-4", source: .youtube, title: "Ambient Synth Session: Late Night Tape Loops", subtitle: "无损音轨 · 适合专注工作", author: "Analog Drift", authorId: "u-yt4", aspect: .landscape, badge: "LIVE 录播", categoryTag: "Music", score: "", durationSec: 3420, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "18万观看", likeCountText: "1.5万", commentCountText: "412", publishedText: "2周前", artworkMood: .violetNoir, artworkMonogram: "SYNTH", coverURL: nil),
+        MediaCard(id: "yt-1", source: .youtube, title: "Inside Apple's Silicon Media Engine: Hardware Video Pipelines Explained", subtitle: "中英双语字幕 · 含 8 个章节标记", author: "Silicon Deep Dive", authorId: "u-yt1", aspect: .landscape, badge: "4K HDR", categoryTag: "Tech", score: "", durationSec: 1620, progressSec: 410, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "94万观看", likeCountText: "6.8万", commentCountText: "2410", publishedText: "2天前", artworkMood: .slateCobalt, artworkMonogram: "SILICON", coverURL: nil, extra: ["authorFans": .string("42.6万订阅"), "viewCount": .string("94万观看"), "pubTime": .string("2天前"), "likeCount": .int(68000)]),
+        MediaCard(id: "yt-2", source: .youtube, title: "Minimalist Architecture in Kyoto: Wood, Light & Silence", subtitle: "原声英语 / 日语音轨可切换", author: "Spatial Stories", authorId: "u-yt2", aspect: .landscape, badge: "CC 双语", categoryTag: "Design", score: "", durationSec: 1180, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "52万观看", likeCountText: "4.1万", commentCountText: "980", publishedText: "4天前", artworkMood: .warmOchre, artworkMonogram: "SPACE", coverURL: nil, extra: ["authorFans": .string("28.4万订阅"), "viewCount": .string("52万观看"), "pubTime": .string("4天前")]),
+        MediaCard(id: "yt-3", source: .youtube, title: "Building a Zero-Latency Live Streaming Protocol from Scratch", subtitle: "纯 Go 网络协议工程实录", author: "Systems Craft", authorId: "u-yt3", aspect: .landscape, badge: "1080P60", categoryTag: "Engineering", score: "", durationSec: 2140, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "31万观看", likeCountText: "2.9万", commentCountText: "745", publishedText: "1周前", artworkMood: .midnightCyan, artworkMonogram: "STREAM", coverURL: nil, extra: ["authorFans": .string("19.2万订阅"), "viewCount": .string("31万观看"), "pubTime": .string("1周前")]),
+        MediaCard(id: "yt-4", source: .youtube, title: "Ambient Synth Session: Late Night Tape Loops", subtitle: "无损音轨 · 适合专注工作", author: "Analog Drift", authorId: "u-yt4", aspect: .landscape, badge: "LIVE 录播", categoryTag: "Music", score: "", durationSec: 3420, progressSec: 0, episode: 1, totalEpisodes: 1, isLive: false, isVertical: false, viewerCountText: "18万观看", likeCountText: "1.5万", commentCountText: "412", publishedText: "2周前", artworkMood: .violetNoir, artworkMonogram: "SYNTH", coverURL: nil, extra: ["authorFans": .string("11.8万订阅"), "viewCount": .string("18万观看"), "pubTime": .string("2周前")]),
     ]
 
     private lazy var renrenCards: [MediaCard] = [
-        MediaCard(id: "rr-1", source: .renren, title: "人生切割术 第二季", subtitle: "科幻 · 悬疑 · 更新至第10集", author: "本·斯蒂勒", authorId: "u-rr1", aspect: .poster, badge: "更新至10集", categoryTag: "美剧", score: "9.2", durationSec: 3120, progressSec: 1480, episode: 6, totalEpisodes: 10, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "18.4万追剧", commentCountText: "4312", publishedText: "2026", artworkMood: .midnightCyan, artworkMonogram: "切割", coverURL: nil),
-        MediaCard(id: "rr-2", source: .renren, title: "熊家餐馆 第三季", subtitle: "剧情 · 喜剧 · 全10集", author: "克里斯托弗·斯托勒", authorId: "u-rr2", aspect: .poster, badge: "全10集", categoryTag: "美剧", score: "8.9", durationSec: 2280, progressSec: 0, episode: 1, totalEpisodes: 10, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "12.1万追剧", commentCountText: "2180", publishedText: "2025", artworkMood: .obsidianEmber, artworkMonogram: "餐馆", coverURL: nil),
-        MediaCard(id: "rr-3", source: .renren, title: "重启人生", subtitle: "奇幻 · 治愈 · 全10集", author: "笨蛋节奏", authorId: "u-rr3", aspect: .poster, badge: "全10集", categoryTag: "日剧", score: "9.4", durationSec: 2760, progressSec: 0, episode: 1, totalEpisodes: 10, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "24.8万追剧", commentCountText: "6190", publishedText: "2024", artworkMood: .warmOchre, artworkMonogram: "重启", coverURL: nil),
-        MediaCard(id: "rr-4", source: .renren, title: "流人 第四季", subtitle: "谍战 · 黑色幽默 · 全6集", author: "加里·奥德曼", authorId: "u-rr4", aspect: .poster, badge: "全6集", categoryTag: "英剧", score: "9.1", durationSec: 2940, progressSec: 0, episode: 1, totalEpisodes: 6, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "9.6万追剧", commentCountText: "1520", publishedText: "2025", artworkMood: .inkPorcelain, artworkMonogram: "流人", coverURL: nil),
-        MediaCard(id: "rr-5", source: .renren, title: "苦尽柑来遇见你", subtitle: "年代 · 温情 · 全16集", author: "金元锡", authorId: "u-rr5", aspect: .poster, badge: "全16集", categoryTag: "韩剧", score: "9.3", durationSec: 3600, progressSec: 0, episode: 1, totalEpisodes: 16, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "31.2万追剧", commentCountText: "8420", publishedText: "2025", artworkMood: .forestJade, artworkMonogram: "柑来", coverURL: nil),
+        MediaCard(id: "rr-1", source: .renren, title: "人生切割术 第二季", subtitle: "科幻 · 悬疑 · 更新至第10集", author: "本·斯蒂勒", authorId: "u-rr1", aspect: .poster, badge: "更新至10集", categoryTag: "美剧", score: "9.2", durationSec: 3120, progressSec: 1480, episode: 6, totalEpisodes: 10, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "18.4万", commentCountText: "4312", publishedText: "2026", artworkMood: .midnightCyan, artworkMonogram: "切割", coverURL: nil),
+        MediaCard(id: "rr-2", source: .renren, title: "熊家餐馆 第三季", subtitle: "剧情 · 喜剧 · 全10集", author: "克里斯托弗·斯托勒", authorId: "u-rr2", aspect: .poster, badge: "全10集", categoryTag: "美剧", score: "8.9", durationSec: 2280, progressSec: 0, episode: 1, totalEpisodes: 10, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "12.1万", commentCountText: "2180", publishedText: "2025", artworkMood: .obsidianEmber, artworkMonogram: "餐馆", coverURL: nil),
+        MediaCard(id: "rr-3", source: .renren, title: "重启人生", subtitle: "奇幻 · 治愈 · 全10集", author: "笨蛋节奏", authorId: "u-rr3", aspect: .poster, badge: "全10集", categoryTag: "日剧", score: "9.4", durationSec: 2760, progressSec: 0, episode: 1, totalEpisodes: 10, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "24.8万", commentCountText: "6190", publishedText: "2024", artworkMood: .warmOchre, artworkMonogram: "重启", coverURL: nil),
+        MediaCard(id: "rr-4", source: .renren, title: "流人 第四季", subtitle: "谍战 · 黑色幽默 · 全6集", author: "加里·奥德曼", authorId: "u-rr4", aspect: .poster, badge: "全6集", categoryTag: "英剧", score: "9.1", durationSec: 2940, progressSec: 0, episode: 1, totalEpisodes: 6, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "9.6万", commentCountText: "1520", publishedText: "2025", artworkMood: .inkPorcelain, artworkMonogram: "流人", coverURL: nil),
+        MediaCard(id: "rr-5", source: .renren, title: "苦尽柑来遇见你", subtitle: "年代 · 温情 · 全16集", author: "金元锡", authorId: "u-rr5", aspect: .poster, badge: "全16集", categoryTag: "韩剧", score: "9.3", durationSec: 3600, progressSec: 0, episode: 1, totalEpisodes: 16, isLive: false, isVertical: false, viewerCountText: "", likeCountText: "31.2万", commentCountText: "8420", publishedText: "2025", artworkMood: .forestJade, artworkMonogram: "柑来", coverURL: nil),
     ]
 
     private lazy var tvboxCards: [MediaCard] = [

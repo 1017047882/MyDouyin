@@ -29,6 +29,8 @@
 	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>MyDouyin 需要使用相机扫描电脑上「客厅伴侣」的配对二维码。</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>MyDouyin 需要写入相册，用来保存你在评论里查看的图片。</string>
 	<key>NSLocalNetworkUsageDescription</key>
 	<string>MyDouyin 需要访问局域网，用来发现并连接同一 Wi-Fi 下电脑上的「客厅伴侣」，同步登录、片源配置与观看记录。</string>
 	<key>UIBackgroundModes</key>

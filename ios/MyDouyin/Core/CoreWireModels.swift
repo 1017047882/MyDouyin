@@ -321,9 +321,24 @@ struct CoreDetail: Codable, Sendable, Hashable {
 }
 
 struct CoreCommentReply: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
     @Lenient var author: String = ""
+    @Lenient var avatar: String = ""
+    @Lenient var replyTo: String = ""
     @Lenient var text: String = ""
+    @Lenient var timeText: String = ""
+    @Lenient var location: String = ""
+    @Lenient var likeCount: Int64 = 0
+    @Lenient var liked: Bool = false
     @Lenient var images: [String] = []
+    @Lenient var segments: [CoreCommentSegment] = []
+}
+
+/// A run of a comment's text (internal/core/model.go CommentSegment).
+struct CoreCommentSegment: Codable, Sendable, Hashable {
+    @Lenient var kind: String = ""
+    @Lenient var text: String = ""
+    @Lenient var url: String = ""
 }
 
 struct CoreComment: Codable, Sendable, Hashable {
@@ -332,10 +347,19 @@ struct CoreComment: Codable, Sendable, Hashable {
     @Lenient var avatar: String = ""
     @Lenient var text: String = ""
     @Lenient var timeText: String = ""
+    @Lenient var location: String = ""
+    @Lenient var replyTo: String = ""
+    @Lenient var score: String = ""
     @Lenient var likeCount: Int64 = 0
+    @Lenient var liked: Bool = false
     @Lenient var replyCount: Int64 = 0
+    @Lenient var pinned: Bool = false
+    @Lenient var level: Int = 0
+    @Lenient var vip: Bool = false
+    @Lenient var isAuthor: Bool = false
     @Lenient var images: [String] = []
     @Lenient var replies: [CoreCommentReply] = []
+    @Lenient var segments: [CoreCommentSegment] = []
 }
 
 struct CoreCommentPage: Codable, Sendable, Hashable {
@@ -344,6 +368,7 @@ struct CoreCommentPage: Codable, Sendable, Hashable {
     @Lenient var hasMore: Bool = false
     /// The signed-in account may post here (POST /api/v1/modes/{mode}/comments).
     @Lenient var canPost: Bool = false
+    @Lenient var total: Int64 = 0
 }
 
 /// POST /api/v1/modes/{mode}/comments: a top-level comment, or a reply under `replyId`.
@@ -352,6 +377,36 @@ struct CoreCommentPostRequest: Encodable, Sendable, Hashable {
     var text: String
     var replyId: String?
     var replyToReplyId: String?
+}
+
+/// POST /api/v1/modes/{mode}/comments/like.
+struct CoreCommentLikeRequest: Encodable, Sendable, Hashable {
+    var id: String
+    var commentId: String
+    var like: Bool
+}
+
+struct CoreCommentLikeResult: Codable, Sendable, Hashable {
+    @Lenient var liked: Bool = false
+}
+
+/// GET /api/v1/modes/{mode}/emotes: the comment emote panel's tabs.
+struct CoreEmotePanel: Codable, Sendable, Hashable {
+    @Lenient var packages: [CoreEmotePackage] = []
+}
+
+struct CoreEmotePackage: Codable, Sendable, Hashable {
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+    @Lenient var icon: String = ""
+    /// Kaomoji: the emotes have no picture and go in as they read.
+    @Lenient var text: Bool = false
+    @Lenient var emotes: [CoreEmote] = []
+}
+
+struct CoreEmote: Codable, Sendable, Hashable {
+    @Lenient var text: String = ""
+    @Lenient var url: String = ""
 }
 
 // MARK: - Search
@@ -430,7 +485,11 @@ struct CorePlayActions: Codable, Sendable, Hashable {
     @Lenient var collected: Bool = false
     @Lenient var canFollow: Bool = false
     @Lenient var followed: Bool = false
+    @Lenient var coined: Bool = false
     @Lenient var likeCount: Int64 = 0
+    @Lenient var coinCount: Int64 = 0
+    @Lenient var favoriteCount: Int64 = 0
+    @Lenient var shareCount: Int64 = 0
     @Lenient var commentCount: Int64 = 0
 }
 
@@ -504,6 +563,8 @@ struct CoreDanmakuItem: Codable, Sendable, Hashable {
     /// 1 scroll, 4 bottom, 5 top.
     @Lenient var mode: Int = 1
     @Lenient var size: Int = 25
+    @Lenient var user: String = ""
+    @Lenient var badge: String = ""
 }
 
 struct CoreDanmakuPage: Codable, Sendable, Hashable {

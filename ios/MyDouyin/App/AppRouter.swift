@@ -21,12 +21,18 @@ protocol AppRouting: AnyObject {
     func openAudioPlayer(from presenter: UIViewController)
     /// Plays a finished download with no network: audio in the audio player, else the long player.
     func openOfflineDownload(_ item: CoreDownloadItem, from presenter: UIViewController)
-    func openComments(for card: MediaCard, from presenter: UIViewController)
+    func openComments(for card: MediaCard, episode: EpisodeItem?, defaultToEpisode: Bool, from presenter: UIViewController)
     func openCompanion(from presenter: UIViewController)
     /// The accounts & proxy page; with a mode, its login methods open right away.
     func openAccounts(highlighting mode: ModeID?, from presenter: UIViewController)
     func switchToSearchTab()
     func switchToTab(_ tab: AppTab)
+}
+
+extension AppRouting {
+    func openComments(for card: MediaCard, from presenter: UIViewController) {
+        openComments(for: card, episode: nil, defaultToEpisode: false, from: presenter)
+    }
 }
 
 @MainActor
@@ -196,12 +202,27 @@ final class AppRouter: AppRouting {
         presenter.present(vc, animated: true)
     }
 
-    func openComments(for card: MediaCard, from presenter: UIViewController) {
-        let vc = CommentsSheetController(card: card, store: store)
+    func openComments(
+        for card: MediaCard,
+        episode: EpisodeItem? = nil,
+        defaultToEpisode: Bool = false,
+        from presenter: UIViewController
+    ) {
+        let vc = CommentsSheetController(
+            card: card,
+            store: store,
+            episode: episode,
+            defaultToEpisode: defaultToEpisode
+        )
         if let sheet = vc.sheetPresentationController {
-            sheet.detents = [.medium(), .large()]
-            sheet.prefersGrabberVisible = true
-            sheet.preferredCornerRadius = Theme.Radius.sheet
+            let douyinDetent = UISheetPresentationController.Detent.custom(identifier: .init("commentsSheet")) { context in
+                context.maximumDetentValue * 0.70
+            }
+            sheet.detents = [douyinDetent, .large()]
+            sheet.selectedDetentIdentifier = douyinDetent.identifier
+            sheet.prefersGrabberVisible = false
+            sheet.preferredCornerRadius = 16
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
         }
         presenter.present(vc, animated: true)
     }

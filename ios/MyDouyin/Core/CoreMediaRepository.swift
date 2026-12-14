@@ -8,8 +8,14 @@ protocol AsyncMediaRepository: Sendable {
     func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult
     func detail(for card: MediaCard) async throws -> MediaDetailData
     func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult
-    /// Posts on the card, or replies under comment `replyId`.
-    func postComment(on card: MediaCard, text: String, replyId: String?) async throws -> CommentItem
+    func comments(for card: MediaCard, episodeId: String?, cursor: String) async throws -> PagedCommentResult
+    func commentReplies(for card: MediaCard, parentId: String, cursor: String) async throws -> PagedCommentResult
+    func commentReplies(for card: MediaCard, episodeId: String?, parentId: String, cursor: String) async throws -> PagedCommentResult
+    /// Posts on the card, or replies under root comment `replyId` (answering its reply `replyToReplyId`).
+    func postComment(on card: MediaCard, episodeId: String?, text: String, replyId: String?, replyToReplyId: String?) async throws -> CommentItem
+    func likeComment(on card: MediaCard, episodeId: String?, commentId: String, like: Bool) async throws
+    /// The comment emote panel of `card`'s site; empty when it has none.
+    func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem]
     /// An empty `itemId` opens where the book was left.
     func chapter(bookId: String, itemId: String) async throws -> ReadChapterData
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
@@ -55,14 +61,59 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult {
-        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
-        return commentResult(try await client.comments(mode: source, id: card.id, cursor: cursor), source: source)
+        try await comments(for: card, episodeId: nil, cursor: cursor)
     }
 
-    func postComment(on card: MediaCard, text: String, replyId: String?) async throws -> CommentItem {
+    func comments(for card: MediaCard, episodeId: String?, cursor: String) async throws -> PagedCommentResult {
         let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
-        let posted = try await client.postComment(mode: source, id: card.id, text: text, replyId: replyId)
+        let targetId = Self.commentTargetId(for: card, episodeId: episodeId)
+        return commentResult(try await client.comments(mode: source, id: targetId, cursor: cursor), source: source)
+    }
+
+    func commentReplies(for card: MediaCard, parentId: String, cursor: String) async throws -> PagedCommentResult {
+        try await commentReplies(for: card, episodeId: nil, parentId: parentId, cursor: cursor)
+    }
+
+    func commentReplies(for card: MediaCard, episodeId: String?, parentId: String, cursor: String) async throws -> PagedCommentResult {
+        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
+        let targetId = Self.commentTargetId(for: card, episodeId: episodeId)
+        return commentResult(try await client.comments(mode: source, id: targetId, cursor: cursor, replyId: parentId), source: source)
+    }
+
+    static func commentTargetId(for card: MediaCard, episodeId: String?) -> String {
+        let ep = (episodeId ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if card.source == .hongguo, !ep.isEmpty {
+            return "\(card.id):\(ep)"
+        }
+        return card.id
+    }
+
+    func postComment(on card: MediaCard, episodeId: String?, text: String, replyId: String?, replyToReplyId: String?) async throws -> CommentItem {
+        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
+        let posted = try await client.postComment(
+            mode: source, id: Self.commentTargetId(for: card, episodeId: episodeId), text: text,
+            replyId: replyId, replyToReplyId: replyToReplyId
+        )
         return commentItem(posted, source: source)
+    }
+
+    func likeComment(on card: MediaCard, episodeId: String?, commentId: String, like: Bool) async throws {
+        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
+        _ = try await client.likeComment(
+            mode: source, id: Self.commentTargetId(for: card, episodeId: episodeId), commentId: commentId, like: like
+        )
+    }
+
+    func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem] {
+        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
+        return try await client.emotePanel(mode: source).packages.map { pkg in
+            EmotePackageItem(
+                id: pkg.id, title: pkg.title,
+                iconURL: client.imageURL(for: pkg.icon, source: source.rawValue),
+                isText: pkg.text,
+                emotes: pkg.emotes.map { EmoteItem(text: $0.text, url: client.imageURL(for: $0.url, source: source.rawValue)) }
+            )
+        }
     }
 
     func chapter(bookId: String, itemId: String) async throws -> ReadChapterData {
@@ -147,16 +198,30 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func card(_ wire: CoreMediaCard) -> MediaCard {
-        MediaCard(
+        let mode = Self.mode(wire.source)
+        let categoryTag: String
+        if mode == .hongguo {
+            let ctLabel = wire.extra["contentTypeLabel"]?.stringValue ?? ""
+            if !ctLabel.isEmpty {
+                categoryTag = ctLabel
+            } else if wire.badge != "待上线" && !wire.badge.isEmpty {
+                categoryTag = wire.badge
+            } else {
+                categoryTag = ""
+            }
+        } else {
+            categoryTag = ""
+        }
+        return MediaCard(
             id: wire.id,
-            source: Self.mode(wire.source),
+            source: mode,
             title: wire.title,
             subtitle: wire.subtitle,
             author: wire.author,
             authorId: wire.authorId,
             aspect: MediaAspect(rawValue: wire.aspect) ?? (wire.isVertical ? .vertical : .landscape),
             badge: wire.badge,
-            categoryTag: "",
+            categoryTag: categoryTag,
             score: wire.score,
             durationSec: wire.durationSec,
             progressSec: wire.progressSec,
@@ -164,10 +229,10 @@ final class CoreMediaRepository: AsyncMediaRepository {
             totalEpisodes: wire.totalEpisodes,
             isLive: wire.isLive,
             isVertical: wire.isVertical,
-            viewerCountText: "",
-            likeCountText: "",
-            commentCountText: "",
-            publishedText: "",
+            viewerCountText: wire.extra["viewCount"]?.stringValue ?? "",
+            likeCountText: (wire.extra["likeCount"]?.intValue ?? wire.extra["likes"]?.intValue).map(MediaFormat.compactCount) ?? "",
+            commentCountText: (wire.extra["commentCount"]?.intValue ?? wire.extra["comments"]?.intValue).map(MediaFormat.compactCount) ?? "",
+            publishedText: wire.extra["pubTime"]?.stringValue ?? "",
             artworkMood: Self.mood(seed: wire.source.rawValue + "/" + wire.id),
             artworkMonogram: Self.monogram(wire.title),
             coverURL: client.imageURL(for: wire.cover, source: wire.source.rawValue),
@@ -324,6 +389,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     private func parseSeasons(wire: CoreDetail, main: MediaCard, activeEpisodes: [EpisodeItem]) -> ([SeasonItem], Int) {
+        let followText = wire.card.extra["followCount"]?.intValue.flatMap { $0 > 0 ? MediaFormat.compactCount($0) : nil } ?? ""
         if let rawSeasons = wire.card.extra["seasons"]?.arrayValue, rawSeasons.count >= 2 {
             var activeIdx = 0
             let items: [SeasonItem] = rawSeasons.enumerated().compactMap { idx, entry in
@@ -347,7 +413,7 @@ final class CoreMediaRepository: AsyncMediaRepository {
                     ratingCountText: "",
                     heatValueText: "",
                     heatLabel: "",
-                    collectCountText: "",
+                    collectCountText: isCurrent ? followText : "",
                     description: isCurrent ? wire.description : statusText,
                     mood: isCurrent ? main.artworkMood : Self.mood(seed: "\(main.source.rawValue)/\(sid)"),
                     monogram: Self.monogram(title.isEmpty ? label : title),
@@ -424,7 +490,8 @@ final class CoreMediaRepository: AsyncMediaRepository {
     func commentResult(_ page: CoreCommentPage, source: CoreModeID) -> PagedCommentResult {
         PagedCommentResult(
             items: page.items.map { commentItem($0, source: source) },
-            nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost
+            nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost,
+            totalCount: Int(clamping: page.total)
         )
     }
 
@@ -432,20 +499,52 @@ final class CoreMediaRepository: AsyncMediaRepository {
         CommentItem(
             id: comment.id,
             author: comment.author,
-            location: "",
+            location: comment.location,
             text: comment.text,
             timeText: comment.timeText,
             likeCount: Int(clamping: comment.likeCount),
-            liked: false,
-            isPinned: false,
+            liked: comment.liked,
+            isPinned: comment.pinned,
             replies: comment.replies.enumerated().map { index, reply in
-                CommentReplyItem(id: "\(comment.id)-\(index)", author: reply.author, text: reply.text, timeText: "")
+                CommentReplyItem(
+                    id: reply.id.isEmpty ? "\(comment.id)-\(index)" : reply.id,
+                    author: reply.author,
+                    text: reply.text,
+                    timeText: reply.timeText,
+                    avatarURL: client.imageURL(for: reply.avatar, source: source.rawValue),
+                    avatarMood: Self.mood(seed: reply.author),
+                    replyTo: reply.replyTo,
+                    location: reply.location,
+                    likeCount: Int(clamping: reply.likeCount),
+                    liked: reply.liked,
+                    imageURLs: reply.images.compactMap { client.imageURL(for: $0, source: source.rawValue) },
+                    segments: commentSegments(reply.segments, source: source)
+                )
             },
             avatarMood: Self.mood(seed: comment.author),
             avatarURL: client.imageURL(for: comment.avatar, source: source.rawValue),
             imageURLs: comment.images.compactMap { client.imageURL(for: $0, source: source.rawValue) },
-            replyCount: Int(clamping: comment.replyCount)
+            replyCount: Int(clamping: comment.replyCount),
+            level: comment.level,
+            isVIP: comment.vip,
+            isAuthor: comment.isAuthor,
+            replyTo: comment.replyTo,
+            score: comment.score,
+            segments: commentSegments(comment.segments, source: source)
         )
+    }
+
+    /// An emote's picture loads like any image; a link keeps its own address.
+    func commentSegments(_ wire: [CoreCommentSegment], source: CoreModeID) -> [CommentSegment] {
+        wire.map { seg in
+            let kind = CommentSegment.Kind(rawValue: seg.kind) ?? .text
+            let url: URL? = switch kind {
+            case .emote: client.imageURL(for: seg.url, source: source.rawValue)
+            case .url: URL(string: seg.url)
+            case .text, .mention, .search: nil
+            }
+            return CommentSegment(kind: kind, text: seg.text, url: url)
+        }
     }
 
     static func chapter(_ wire: CoreReadChapter) -> ReadChapterData {
@@ -554,7 +653,12 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 canLike: wire.actions.canLike, liked: wire.actions.liked,
                 canCollect: wire.actions.canCollect, collected: wire.actions.collected,
                 canFollow: wire.actions.canFollow, followed: wire.actions.followed,
-                likeCount: Int(clamping: wire.actions.likeCount), commentCount: Int(clamping: wire.actions.commentCount)
+                coined: wire.actions.coined,
+                likeCount: Int(clamping: wire.actions.likeCount),
+                coinCount: Int(clamping: wire.actions.coinCount),
+                favoriteCount: Int(clamping: wire.actions.favoriteCount),
+                shareCount: Int(clamping: wire.actions.shareCount),
+                commentCount: Int(clamping: wire.actions.commentCount)
             ),
             nextCard: wire.nextCard.map(card)
         )

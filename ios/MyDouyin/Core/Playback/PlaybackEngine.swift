@@ -498,8 +498,12 @@ final class PlaybackEngine {
         ))
         return PlayActionState(
             canLike: wire.canLike, liked: wire.liked, canCollect: wire.canCollect, collected: wire.collected,
-            canFollow: wire.canFollow, followed: wire.followed,
-            likeCount: Int(clamping: wire.likeCount), commentCount: Int(clamping: wire.commentCount)
+            canFollow: wire.canFollow, followed: wire.followed, coined: wire.coined,
+            likeCount: Int(clamping: wire.likeCount),
+            coinCount: Int(clamping: wire.coinCount),
+            favoriteCount: Int(clamping: wire.favoriteCount),
+            shareCount: Int(clamping: wire.shareCount),
+            commentCount: Int(clamping: wire.commentCount)
         )
     }
 

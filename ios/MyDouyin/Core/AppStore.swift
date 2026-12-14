@@ -859,13 +859,50 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
     }
 
     func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult {
-        let items = await MainActor.run { MockMediaRepository.shared.comments(for: card) }
-        return PagedCommentResult(items: items, nextCursor: "", hasMore: false)
+        try await comments(for: card, episodeId: nil, cursor: cursor)
     }
 
-    func postComment(on card: MediaCard, text: String, replyId: String?) async throws -> CommentItem {
+    func comments(for card: MediaCard, episodeId: String?, cursor: String) async throws -> PagedCommentResult {
+        let items = await MainActor.run {
+            if let episodeId, !episodeId.isEmpty, card.source == .hongguo {
+                return MockMediaRepository.shared.episodeComments(for: card, episodeId: episodeId)
+            }
+            return MockMediaRepository.shared.comments(for: card)
+        }
+        let total = (episodeId?.isEmpty == false && card.source == .hongguo) ? 326 : (card.source == .hongguo ? 1080 : items.count)
+        return PagedCommentResult(items: items, nextCursor: "", hasMore: false, canPost: card.source != .hongguo, totalCount: total)
+    }
+
+    func commentReplies(for card: MediaCard, parentId: String, cursor: String) async throws -> PagedCommentResult {
+        try await commentReplies(for: card, episodeId: nil, parentId: parentId, cursor: cursor)
+    }
+
+    func commentReplies(for card: MediaCard, episodeId: String?, parentId: String, cursor: String) async throws -> PagedCommentResult {
+        let replies: [CommentItem] = [
+            CommentItem(
+                id: "\(parentId)-extra-1",
+                author: "远山青黛",
+                location: "北京",
+                text: "确实，这个思路很落地，比泛泛而谈强太多了。",
+                timeText: "昨天 16:20",
+                likeCount: 38,
+                liked: false,
+                isPinned: false,
+                replies: [],
+                avatarMood: .forestJade,
+                replyTo: ""
+            ),
+        ]
+        return PagedCommentResult(items: replies, nextCursor: "", hasMore: false)
+    }
+
+    func postComment(on card: MediaCard, episodeId: String?, text: String, replyId: String?, replyToReplyId: String?) async throws -> CommentItem {
         throw Self.unsupported
     }
+
+    func likeComment(on card: MediaCard, episodeId: String?, commentId: String, like: Bool) async throws {}
+
+    func emotePanel(for card: MediaCard) async throws -> [EmotePackageItem] { [] }
 
     func chapter(bookId: String, itemId: String) async throws -> ReadChapterData {
         throw Self.unsupported

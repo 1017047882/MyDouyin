@@ -97,7 +97,10 @@ final class HeroSpotlightCell: UICollectionViewCell {
 
     private let cardFrame = UIView()
     private let artworkView = MediaArtworkView()
-    private let bottomScrim = CAGradientLayer()
+    private let bottomScrim = GradientView(
+        colors: [.clear, UIColor(white: 0, alpha: 0.36), UIColor(white: 0, alpha: 0.80)],
+        locations: [0.25, 0.62, 1.0]
+    )
     private let metaBadge = MediaOverlayPill()
     private let titleLabel = UILabel()
     private let subtitleLabel = UILabel()
@@ -127,13 +130,8 @@ final class HeroSpotlightCell: UICollectionViewCell {
         artworkView.translatesAutoresizingMaskIntoConstraints = false
         cardFrame.addSubview(artworkView)
 
-        bottomScrim.colors = [
-            UIColor.clear.cgColor,
-            UIColor(white: 0, alpha: 0.36).cgColor,
-            UIColor(white: 0, alpha: 0.80).cgColor,
-        ]
-        bottomScrim.locations = [0.25, 0.62, 1.0]
-        artworkView.layer.addSublayer(bottomScrim)
+        artworkView.addSubview(bottomScrim)
+        bottomScrim.pin(to: artworkView)
 
         metaBadge.translatesAutoresizingMaskIntoConstraints = false
         artworkView.addSubview(metaBadge)
@@ -215,11 +213,6 @@ final class HeroSpotlightCell: UICollectionViewCell {
             self.cardFrame.applyCardChrome(cornerRadius: 18)
         }
         cardFrame.applyCardChrome(cornerRadius: 18)
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        bottomScrim.frame = artworkView.bounds
     }
 
     override var isHighlighted: Bool {
@@ -1423,27 +1416,6 @@ private final class HeroPlayButton: UIControl {
 }
 
 @MainActor
-private final class HeroGradientView: UIView {
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-
-    var gradientLayer: CAGradientLayer {
-        layer as! CAGradientLayer
-    }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        backgroundColor = .clear
-        gradientLayer.startPoint = CGPoint(x: 0.5, y: 0.0)
-        gradientLayer.endPoint = CGPoint(x: 0.5, y: 1.0)
-    }
-
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-}
-
-@MainActor
 final class CinematicHeroCell: UICollectionViewCell {
     static let reuseId = "CinematicHeroCell"
 
@@ -1459,12 +1431,12 @@ final class CinematicHeroCell: UICollectionViewCell {
     // top atmospheric scrim so actors' faces sit centered without fragile CALayer masks.
     private let artworkContainer = UIView()
     private let artworkView = MediaArtworkView()
-    private let topBlendScrimView = HeroGradientView()
+    private let topBlendScrimView = GradientView()
     private var artworkTopConstraint: NSLayoutConstraint!
     private var usesPortraitFocalOffset = false
 
-    private let darkVignetteView = HeroGradientView()
-    private let canvasMeltView = HeroGradientView()
+    private let darkVignetteView = GradientView()
+    private let canvasMeltView = GradientView()
 
     private let textBlockStack = UIStackView()
     private let eyebrowStack = UIStackView()

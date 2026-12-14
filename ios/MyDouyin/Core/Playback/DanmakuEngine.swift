@@ -326,6 +326,8 @@ final class DanmakuEngine {
     }
 
     let overlay = DanmakuOverlayView()
+    /// Optional hook for vertical live rooms that render live messages as bottom-left chat bubbles.
+    var onReceiveLiveItem: ((CoreDanmakuItem) -> Void)?
     private let store: AppStore
     private var session: PlaySessionData?
     private var loadedSegments = Set<Int>()
@@ -434,7 +436,13 @@ final class DanmakuEngine {
                 }
                 guard let self else { return }
                 let kept = DanmakuFilter.apply(Self.liveFrame(data), blocklist: self.blocklist ?? [])
-                for entry in kept { self.overlay.scheduler.pushLive(entry, nowSec: CACurrentMediaTime()) }
+                for entry in kept {
+                    if let onReceiveLiveItem = self.onReceiveLiveItem {
+                        onReceiveLiveItem(entry)
+                    } else {
+                        self.overlay.scheduler.pushLive(entry, nowSec: CACurrentMediaTime())
+                    }
+                }
             }
         })
     }

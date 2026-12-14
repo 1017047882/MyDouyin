@@ -213,14 +213,18 @@ func contractFixtures() map[string]any {
 				WSEndpoint: "",
 			},
 			Actions: PlayActions{
-				CanLike:      true,
-				Liked:        false,
-				CanCollect:   true,
-				Collected:    false,
-				CanFollow:    true,
-				Followed:     false,
-				LikeCount:    1234,
-				CommentCount: 56,
+				CanLike:       true,
+				Liked:         false,
+				CanCollect:    true,
+				Collected:     false,
+				CanFollow:     true,
+				Followed:      false,
+				Coined:        false,
+				LikeCount:     1234,
+				CoinCount:     321,
+				FavoriteCount: 456,
+				ShareCount:    78,
+				CommentCount:  56,
 			},
 			NextCard: nil,
 		},
@@ -245,13 +249,30 @@ func contractFixtures() map[string]any {
 		"commentPage": CommentPage{
 			Items: []Comment{
 				{
-					ID: "c1", Author: "观众", Text: "不错", TimeText: "刚刚", LikeCount: 3, ReplyCount: 1,
-					Images:  []string{"https://example.com/comment.jpg"},
-					Replies: []CommentReply{{Author: "作者", Images: []string{"https://example.com/reply.jpg"}}},
+					ID: "c1", Author: "观众", Text: "不错", TimeText: "刚刚", Location: "广东", ReplyTo: "作者",
+					LikeCount: 3, Liked: true, ReplyCount: 1, Pinned: true, Level: 6, VIP: true, IsAuthor: true,
+					Images: []string{"https://example.com/comment.jpg"},
+					Segments: []CommentSegment{
+						{Kind: "text", Text: "不错"},
+						{Kind: "emote", Text: "[doge]", URL: "https://example.com/doge.png"},
+					},
+					Replies: []CommentReply{{
+						ID: "r1", Author: "作者", Avatar: "https://example.com/avatar.jpg", ReplyTo: "观众",
+						Text: "谢谢", TimeText: "刚刚", Location: "浙江", LikeCount: 2,
+						Images: []string{"https://example.com/reply.jpg"},
+						Segments: []CommentSegment{{Kind: "mention", Text: "@观众"}, {Kind: "text", Text: " 谢谢"}},
+					}},
 				},
 			},
 			NextCursor: "p2",
 			HasMore:    true,
+			Total:      26000,
+		},
+		"emotePanel": map[string]any{
+			"packages": []EmotePackage{
+				{ID: "1", Title: "小黄脸", Icon: "https://example.com/icon.png", Emotes: []Emote{{Text: "[doge]", URL: "https://example.com/doge.png"}}},
+				{ID: "4", Title: "颜文字", Text: true, Emotes: []Emote{{Text: "_(:з」∠)_"}}},
+			},
 		},
 		"searchResponse": map[string]any{
 			"sections": []SearchSection{
@@ -260,7 +281,7 @@ func contractFixtures() map[string]any {
 		},
 		"danmakuPage": map[string]any{
 			"items": []DanmakuItem{
-				{TimeSec: 1.5, Text: "前方高能", Color: "#ff0000", Mode: 5, Size: 25},
+				{TimeSec: 1.5, Text: "前方高能", Color: "#ff0000", Mode: 5, Size: 25, User: "观众A", Badge: "荣誉 8"},
 			},
 		},
 		"qrStart": QRStart{
