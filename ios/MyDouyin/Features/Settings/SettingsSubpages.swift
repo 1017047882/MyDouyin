@@ -691,7 +691,7 @@ extension PlatformManagementViewController: UITableViewDataSource, UITableViewDe
 
     func tableView(_ tableView: UITableView, numberOfRowsInSection section: Int) -> Int {
         if section == 0 { return 1 }
-        return groups[section - 1].modes.count
+        return groups[section - 1].modes.filter(store.isInstalled).count
     }
 
     func tableView(_ tableView: UITableView, cellForRowAt indexPath: IndexPath) -> UITableViewCell {
@@ -710,7 +710,7 @@ extension PlatformManagementViewController: UITableViewDataSource, UITableViewDe
         }
 
         let group = groups[indexPath.section - 1]
-        let mode = group.modes[indexPath.row]
+        let mode = group.modes.filter(store.isInstalled)[indexPath.row]
         let isVisible = !store.settings.hiddenModes.contains(mode)
         let cell = tableView.dequeueReusableCell(withIdentifier: PlatformToggleCell.reuseId, for: indexPath) as! PlatformToggleCell
         cell.configure(mode: mode, isVisible: isVisible) { [weak self] toggleControl in

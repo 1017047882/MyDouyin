@@ -48,6 +48,7 @@ final class SettingsViewController: UIViewController {
     private enum PlatformRow: Int, CaseIterable {
         case visibilityAndGroups
         case accountsAndProxy
+        case pluginMarket
     }
 
     private enum AboutRow: Int, CaseIterable {
@@ -607,6 +608,15 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                     showsDisclosure: true,
                     tabularValue: true
                 )
+            case .pluginMarket:
+                cell.configure(
+                    symbol: "puzzlepiece.extension",
+                    badgeColor: SettingsPalette.cobalt,
+                    title: "插件市场",
+                    value: store.installedPlugins.map { "\($0.count) 已安装" },
+                    showsDisclosure: true,
+                    tabularValue: true
+                )
             }
             return cell
 
@@ -693,6 +703,8 @@ extension SettingsViewController: UITableViewDataSource, UITableViewDelegate {
                 navigationController?.pushViewController(vc, animated: true)
             case .accountsAndProxy:
                 router.openAccounts(highlighting: nil, from: self)
+            case .pluginMarket:
+                navigationController?.pushViewController(PluginMarketViewController(store: store), animated: true)
             }
 
         case .about:

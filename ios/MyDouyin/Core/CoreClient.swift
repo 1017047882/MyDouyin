@@ -148,6 +148,26 @@ final class CoreClient: Sendable {
         try await send("DELETE", ["search", "recent"], query: ["q": query])
     }
 
+    /// Asks a plugin declaring `ai_search` in plain words; answers once the plugin has finished.
+    func aiSearch(mode: CoreModeID, prompt: String) async throws -> CoreAISearchResponse {
+        try await send("POST", ["modes", mode.rawValue, "ai_search"], body: CoreAISearchRequest(prompt: prompt))
+    }
+
+    // MARK: - Plugins
+
+    func pluginMarket() async throws -> [CorePluginMarketItem] {
+        try await (get(["plugins", "market"]) as CorePluginMarketResponse).plugins
+    }
+
+    /// Installs the market's plugin, or updates it when installed.
+    func installMarketPlugin(id: String) async throws {
+        try await send("POST", ["plugins", "market", id, "install"], body: [String: String]())
+    }
+
+    func removePlugin(id: String) async throws {
+        try await send("DELETE", ["plugins", id])
+    }
+
     // MARK: - Playback
 
     func play(request: CorePlayRequest) async throws -> CorePlaySession {
