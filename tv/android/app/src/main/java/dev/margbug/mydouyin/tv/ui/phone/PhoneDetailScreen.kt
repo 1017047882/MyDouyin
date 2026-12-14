@@ -46,6 +46,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.selected
@@ -65,6 +66,8 @@ import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.Route
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
 import dev.margbug.mydouyin.tv.image.downloadCover
+import dev.margbug.mydouyin.tv.player.shareIntent
+import dev.margbug.mydouyin.tv.player.shareUrl
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
 import dev.margbug.mydouyin.tv.remote.RemoteKey
@@ -278,6 +281,20 @@ internal fun PhoneDetailScreen(
                             overflow = TextOverflow.Ellipsis,
                         )
                     }
+                }
+                val shareLink = shareUrl(card.source, card.id)
+                if (shareLink != null) {
+                    val context = LocalContext.current
+                    PhoneIconButton(
+                        icon = PhoneIcons.Share,
+                        contentDescription = "分享",
+                        onClick = { runCatching { context.startActivity(shareIntent(card.title, shareLink)) } },
+                        size = 40.dp,
+                        iconSize = 19.dp,
+                        containerColor = Color(0x73000000),
+                        borderColor = Color(0x33FFFFFF),
+                        tint = Color.White,
+                    )
                 }
                 if (card.cover.isNotBlank()) {
                     PhoneIconButton(

@@ -170,6 +170,7 @@ import dev.margbug.mydouyin.tv.ui.LocalImageLoader
 import dev.margbug.mydouyin.tv.ui.LocalIsTv
 import dev.margbug.mydouyin.tv.ui.PillButton
 import dev.margbug.mydouyin.tv.ui.ReplyThread
+import dev.margbug.mydouyin.tv.ui.VideoDownload
 import dev.margbug.mydouyin.tv.ui.replyThreadKey
 import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
 import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
@@ -1409,6 +1410,12 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                         if (s.cover.isNotBlank()) {
                             item { PillButton("下载封面", { vm.downloadCover(vm.sessionCoverUrl(s)) }, leading = "↓") }
                         }
+                        if (!isTv && sessionShareUrl(s) != null) {
+                            item { PillButton("分享", vm::shareCurrentVideo, leading = "↗") }
+                        }
+                        if (!isTv && !s.isLive) {
+                            item { PillButton(videoDownloadLabel(vm.videoDownload), vm::toggleVideoDownload, selected = vm.videoDownload != null, leading = "⇩") }
+                        }
                         if (canOpenPlayerDetail(s, vm.playbackQueue?.current ?: vm.playOrigin)) {
                             item { PillButton("查看剧集详情", { vm.openCurrentPlayerDetail() }) }
                         }
@@ -1819,6 +1826,8 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                             sleepState = vm.sleepTimer.state,
                             canOpenCreator = canOpenCreator,
                             videoScale = vm.settings.shortVideoScale,
+                            touch = true,
+                            download = vm.videoDownload,
                         ),
                     ) { button ->
                         PillButton(
@@ -2715,6 +2724,8 @@ private fun CommentRow(c: Comment, modifier: Modifier, onFocus: ((Boolean) -> Un
 internal sealed interface DockAction {
     data class Interact(val action: InteractAction) : DockAction
     data object DownloadCover : DockAction
+    data object ShareVideo : DockAction
+    data object DownloadVideo : DockAction
     data object RefreshDouyin : DockAction
     data object DislikeDouyin : DockAction
     data object OpenCreator : DockAction
@@ -2759,6 +2770,9 @@ internal fun shortFeedButtons(
     danmakuEnabled: Boolean? = null,
     includeSwitchMode: Boolean = false,
     videoScale: VideoScaleMode? = null,
+    /** Touch screens also share and download the video (#742). */
+    touch: Boolean = false,
+    download: VideoDownload? = null,
 ) = buildList {
     val actions = session?.actions
     if (actions?.canFollow == true) {
@@ -2788,6 +2802,12 @@ internal fun shortFeedButtons(
         add(DockButton("不感兴趣", DockAction.DislikeDouyin, "✕"))
     }
     if (!session?.cover.isNullOrBlank()) add(DockButton("下载封面", DockAction.DownloadCover, "↓"))
+    if (touch && session != null) {
+        if (sessionShareUrl(session) != null) add(DockButton("分享", DockAction.ShareVideo, "↗"))
+        if (!session.isLive) {
+            add(DockButton("下载视频", DockAction.DownloadVideo, "⇩", selected = download != null, text = videoDownloadLabel(download)))
+        }
+    }
     if (canOpenCreator) add(DockButton("主页", DockAction.OpenCreator, "👤", text = "作者主页"))
     if (canOpenDetail) add(DockButton("剧集详情", DockAction.OpenDetail, text = "查看剧集详情"))
     if (session?.source == Mode.HONGGUO || relatedCount > 0) {
@@ -2813,6 +2833,8 @@ internal fun shortFeedButtons(
 private fun AppViewModel.pressDock(action: DockAction, toggleClean: () -> Unit) = when (action) {
     is DockAction.Interact -> interact(action.action)
     DockAction.DownloadCover -> downloadCover(sessionCoverUrl(playback.session))
+    DockAction.ShareVideo -> shareCurrentVideo()
+    DockAction.DownloadVideo -> toggleVideoDownload()
     DockAction.RefreshDouyin, DockAction.DislikeDouyin -> {
         if ((remote as? RemoteState.ShortFeed)?.phase == ShortPhase.ACTION_DOCK) intent(UiIntent.PickedFromList)
         if (action == DockAction.RefreshDouyin) refreshDouyinRecommend() else dislikeDouyinVideo()

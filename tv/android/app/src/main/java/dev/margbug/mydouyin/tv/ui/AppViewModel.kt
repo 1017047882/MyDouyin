@@ -71,6 +71,11 @@ import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.saveVideo
+import dev.margbug.mydouyin.tv.player.sessionShareUrl
+import dev.margbug.mydouyin.tv.player.shareIntent
+import dev.margbug.mydouyin.tv.player.videoDownloadRefusal
+import dev.margbug.mydouyin.tv.player.videoFileName
 import dev.margbug.mydouyin.tv.remote.Effect
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
@@ -142,6 +147,9 @@ data class CommentsState(
     val loadingMore: Boolean = false,
     val loadMoreError: String? = null,
 )
+
+/** The one video download running (#742): the session it came from, and how far, 0..1 or -1 while the size is unknown. */
+data class VideoDownload(val sessionId: String, val title: String, val progress: Float = -1f)
 
 /** Second-level replies under one loaded comment; [page] is what the core paged in, null until first fetched. */
 data class ReplyThread(
@@ -895,6 +903,9 @@ class AppViewModel internal constructor(
     private var commentsJob: Job? = null
     var replyThreads by mutableStateOf(ReplyThreads())
         private set
+    var videoDownload by mutableStateOf<VideoDownload?>(null)
+        private set
+    private var videoDownloadJob: Job? = null
     var shortDrawerTab by mutableStateOf(ShortDrawerTab.EPISODES)
         private set
     var relatedWorks by mutableStateOf<Load<List<MediaCard>>?>(null)
@@ -2347,6 +2358,53 @@ class AppViewModel internal constructor(
                     pending.copy(loadingMore = false, loadMoreError = errorOf(err).message)
                 },
             )
+        }
+    }
+
+    fun shareCurrentVideo() {
+        val s = playback.session ?: return
+        val url = sessionShareUrl(s) ?: return showToast("这个视频没有可分享的网页链接", ToastLevel.WARN)
+        runCatching { getApplication<Application>().startActivity(shareIntent(s.title, url)) }
+            .onFailure { showToast("没有可以分享的应用", ToastLevel.ERROR) }
+    }
+
+    /**
+     * Starts saving the playing video, or cancels the download already running. It plays the same request in a
+     * core session of its own, so swiping on or closing the player does not cut it off.
+     */
+    fun toggleVideoDownload() {
+        videoDownloadJob?.let {
+            it.cancel()
+            return
+        }
+        val s = playback.session ?: return
+        val r = playback.request ?: return
+        val c = client ?: return
+        videoDownloadRefusal(s)?.let { return showToast(it, ToastLevel.WARN) }
+        val title = s.title.ifBlank { s.author }
+        videoDownload = VideoDownload(s.sessionId, title)
+        showToast("开始下载：${title.ifBlank { "视频" }}")
+        videoDownloadJob = viewModelScope.launch {
+            var own: PlaySession? = null
+            try {
+                val fresh = c.play(r).also { own = it }
+                val name = videoFileName(title, "MyDouyin_${System.currentTimeMillis()}")
+                val path = withContext(Dispatchers.IO) {
+                    saveVideo(getApplication(), c, fresh, name) { p ->
+                        withContext(Dispatchers.Main) { videoDownload = videoDownload?.copy(progress = p) }
+                    }
+                }
+                showToast("已保存视频：$path")
+            } catch (e: CancellationException) {
+                showToast("已取消下载")
+                throw e
+            } catch (e: Exception) {
+                showToast("下载视频失败：${errorOf(e).message}", ToastLevel.ERROR)
+            } finally {
+                own?.let { closeCorePlayAsync(it.sessionId) }
+                videoDownload = null
+                videoDownloadJob = null
+            }
         }
     }
 
