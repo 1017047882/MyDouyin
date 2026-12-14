@@ -63,6 +63,15 @@ final class CoreClient: Sendable {
         return try? url(["image"], query: ["url": rawURL, "source": source, "token": endpoint.token])
     }
 
+    /// Undoes `imageURL(for:source:)`: the site's own address, without the core's token.
+    func rawImageURL(_ url: URL?) -> String {
+        guard let url else { return "" }
+        guard isCoreURL(url), url.path.hasSuffix("/image"),
+              let raw = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems?.first(where: { $0.name == "url" })?.value
+        else { return url.absoluteString }
+        return raw
+    }
+
     /// `pathOrURL` resolved against the API base with the token in its query, for
     /// players and sockets that cannot set a header.
     func tokenizedURL(_ pathOrURL: String) -> URL? {
@@ -114,6 +123,13 @@ final class CoreClient: Sendable {
 
     func comments(mode: CoreModeID, id: String, cursor: String = "") async throws -> CoreCommentPage {
         try await get(["modes", mode.rawValue, "comments"], query: ["id": id, "cursor": cursor])
+    }
+
+    /// Posts a comment on `id`, or a reply under comment `replyId`; returns the comment as the site shows it.
+    func postComment(mode: CoreModeID, id: String, text: String, replyId: String? = nil, replyToReplyId: String? = nil) async throws -> CoreComment {
+        try await send("POST", ["modes", mode.rawValue, "comments"], body: CoreCommentPostRequest(
+            id: id, text: text, replyId: replyId, replyToReplyId: replyToReplyId
+        ))
     }
 
     // MARK: - Search
@@ -177,6 +193,29 @@ final class CoreClient: Sendable {
 
     func deleteHistory(source: CoreModeID, id: String) async throws {
         try await send("DELETE", ["hub", "history"], query: ["source": source.rawValue, "id": id])
+    }
+
+    // MARK: - Offline downloads
+
+    func downloads() async throws -> [CoreDownloadItem] {
+        try await (get(["downloads"]) as CoreDownloadsResponse).items
+    }
+
+    func enqueueDownload(_ request: CoreDownloadRequest) async throws -> CoreDownloadItem {
+        try await send("POST", ["downloads"], body: request)
+    }
+
+    func cancelDownload(jobId: String) async throws {
+        try await send("POST", ["downloads", jobId, "cancel"], body: [String: String]())
+    }
+
+    func retryDownload(jobId: String) async throws {
+        try await send("POST", ["downloads", jobId, "retry"], body: [String: String]())
+    }
+
+    /// Removes the job and its files.
+    func deleteDownload(jobId: String) async throws {
+        try await send("DELETE", ["downloads", jobId])
     }
 
     // MARK: - MyTV sources, disks, live

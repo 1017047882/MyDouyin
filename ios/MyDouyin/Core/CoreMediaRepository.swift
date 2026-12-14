@@ -8,6 +8,8 @@ protocol AsyncMediaRepository: Sendable {
     func feed(mode: ModeID, channelId: String, cursor: String, filter: [String: String]) async throws -> PagedFeedResult
     func detail(for card: MediaCard) async throws -> MediaDetailData
     func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult
+    /// Posts on the card, or replies under comment `replyId`.
+    func postComment(on card: MediaCard, text: String, replyId: String?) async throws -> CommentItem
     /// An empty `itemId` opens where the book was left.
     func chapter(bookId: String, itemId: String) async throws -> ReadChapterData
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
@@ -55,6 +57,12 @@ final class CoreMediaRepository: AsyncMediaRepository {
     func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult {
         let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
         return commentResult(try await client.comments(mode: source, id: card.id, cursor: cursor), source: source)
+    }
+
+    func postComment(on card: MediaCard, text: String, replyId: String?) async throws -> CommentItem {
+        let source = CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue)
+        let posted = try await client.postComment(mode: source, id: card.id, text: text, replyId: replyId)
+        return commentItem(posted, source: source)
     }
 
     func chapter(bookId: String, itemId: String) async throws -> ReadChapterData {
@@ -294,26 +302,30 @@ final class CoreMediaRepository: AsyncMediaRepository {
     }
 
     func commentResult(_ page: CoreCommentPage, source: CoreModeID) -> PagedCommentResult {
-        let items = page.items.map { comment in
-            CommentItem(
-                id: comment.id,
-                author: comment.author,
-                location: "",
-                text: comment.text,
-                timeText: comment.timeText,
-                likeCount: Int(clamping: comment.likeCount),
-                liked: false,
-                isPinned: false,
-                replies: comment.replies.enumerated().map { index, reply in
-                    CommentReplyItem(id: "\(comment.id)-\(index)", author: reply.author, text: reply.text, timeText: "")
-                },
-                avatarMood: Self.mood(seed: comment.author),
-                avatarURL: client.imageURL(for: comment.avatar, source: source.rawValue),
-                imageURLs: comment.images.compactMap { client.imageURL(for: $0, source: source.rawValue) },
-                replyCount: Int(clamping: comment.replyCount)
-            )
-        }
-        return PagedCommentResult(items: items, nextCursor: page.nextCursor, hasMore: page.hasMore)
+        PagedCommentResult(
+            items: page.items.map { commentItem($0, source: source) },
+            nextCursor: page.nextCursor, hasMore: page.hasMore, canPost: page.canPost
+        )
+    }
+
+    func commentItem(_ comment: CoreComment, source: CoreModeID) -> CommentItem {
+        CommentItem(
+            id: comment.id,
+            author: comment.author,
+            location: "",
+            text: comment.text,
+            timeText: comment.timeText,
+            likeCount: Int(clamping: comment.likeCount),
+            liked: false,
+            isPinned: false,
+            replies: comment.replies.enumerated().map { index, reply in
+                CommentReplyItem(id: "\(comment.id)-\(index)", author: reply.author, text: reply.text, timeText: "")
+            },
+            avatarMood: Self.mood(seed: comment.author),
+            avatarURL: client.imageURL(for: comment.avatar, source: source.rawValue),
+            imageURLs: comment.images.compactMap { client.imageURL(for: $0, source: source.rawValue) },
+            replyCount: Int(clamping: comment.replyCount)
+        )
     }
 
     static func chapter(_ wire: CoreReadChapter) -> ReadChapterData {
@@ -425,6 +437,38 @@ final class CoreMediaRepository: AsyncMediaRepository {
                 likeCount: Int(clamping: wire.actions.likeCount), commentCount: Int(clamping: wire.actions.commentCount)
             ),
             nextCard: wire.nextCard.map(card)
+        )
+    }
+
+    // MARK: - Offline downloads
+
+    /// The download as a card, tagged with `offlineJobId` so players hide their own download button.
+    func offlineCard(_ item: CoreDownloadItem) -> MediaCard {
+        card(CoreMediaCard(
+            source: item.source, id: item.id, title: item.title, subtitle: item.subtitle, author: item.author,
+            cover: item.cover, aspect: item.aspect, episode: item.episodeIndex + 1,
+            isVertical: item.aspect == MediaAspect.vertical.rawValue, extra: ["offlineJobId": .string(item.jobId)]
+        ))
+    }
+
+    /// A local session for a finished download: no core play session, nothing fetched from the site.
+    func offlineSession(_ item: CoreDownloadItem) -> PlaySessionData? {
+        guard let url = item.offlinePlaybackURL(resolve: client.tokenizedURL) else { return nil }
+        let main = offlineCard(item)
+        return PlaySessionData(
+            sessionId: "", card: main, authorAvatarURL: nil, streamURL: url,
+            streamKind: url.isFileURL ? .progressive : (PlayStreamKind(rawValue: item.streamType) ?? .hls),
+            headers: [:], audioURL: nil, volumeGain: 1,
+            aspectRatio: main.isVertical ? 9.0 / 16.0 : 16.0 / 9.0,
+            durationSec: 0, resumePositionSec: 0, skipIntroSec: 0, skipOutroSec: 0,
+            qualities: [], audioQualities: [], routes: [], episodes: [], currentEpisodeIndex: 0,
+            chapters: [], subtitles: [],
+            danmaku: DanmakuSourceInfo(supported: false, isLive: false, endpoint: "", wsEndpoint: ""),
+            actions: PlayActionState(
+                canLike: false, liked: false, canCollect: false, collected: false,
+                canFollow: false, followed: false, likeCount: 0, commentCount: 0
+            ),
+            nextCard: nil
         )
     }
 

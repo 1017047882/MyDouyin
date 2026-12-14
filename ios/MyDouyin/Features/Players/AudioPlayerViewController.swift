@@ -42,7 +42,10 @@ final class AudioPlayerViewController: UIViewController {
 
     private let speedButton = UIButton(type: .system)
     private let sleepTimerButton = UIButton(type: .system)
+    private let downloadButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
+    /// The offline download could not start (its file is gone); said once the sheet is up.
+    private var offlineStartFailed = false
 
     // MARK: - Transcript Container
 
@@ -57,12 +60,15 @@ final class AudioPlayerViewController: UIViewController {
 
     // MARK: - Init
 
-    init(store: AppStore) {
+    /// `offlineDownload` plays a finished audio download from disk instead of the current track.
+    init(store: AppStore, offlineDownload: CoreDownloadItem? = nil) {
         self.store = store
         super.init(nibName: nil, bundle: nil)
         let manager = AudioPlaybackManager.shared
         manager.install()
-        if let track = store.activeAudio {
+        if let offlineDownload {
+            offlineStartFailed = !store.startOfflineAudio(offlineDownload)
+        } else if let track = store.activeAudio {
             // Started before the manager was installed: hand the track to the real player.
             if store.coreRepository != nil, !manager.isActive, store.audioPlaybackDelegate === manager {
                 manager.start(card: track.card, episodeIndex: track.currentIndex)
@@ -104,6 +110,14 @@ final class AudioPlayerViewController: UIViewController {
             name: .myDouyinAudioDidChange,
             object: store
         )
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if offlineStartFailed {
+            offlineStartFailed = false
+            ToastPresenter.show("离线文件已不存在，请重新下载", in: self)
+        }
     }
 
     override func viewDidLayoutSubviews() {
@@ -272,10 +286,13 @@ final class AudioPlayerViewController: UIViewController {
         sleepTimerButton.showsMenuAsPrimaryAction = true
         rebuildSleepTimerMenu()
 
+        configureUtilityButton(downloadButton, symbol: "arrow.down.circle", title: "下载")
+        downloadButton.addTarget(self, action: #selector(didTapDownload), for: .touchUpInside)
+
         configureUtilityButton(shareButton, symbol: "square.and.arrow.up", title: "分享")
         shareButton.addTarget(self, action: #selector(didTapShare), for: .touchUpInside)
 
-        let utilityStack = UIStackView(arrangedSubviews: [speedButton, sleepTimerButton, shareButton])
+        let utilityStack = UIStackView(arrangedSubviews: [speedButton, sleepTimerButton, downloadButton, shareButton])
         utilityStack.axis = .horizontal
         utilityStack.distribution = .fillEqually
         utilityStack.spacing = Theme.Space.md
@@ -427,6 +444,7 @@ final class AudioPlayerViewController: UIViewController {
         modeBadge.layer.borderColor = border
         speedButton.layer.borderColor = border
         sleepTimerButton.layer.borderColor = border
+        downloadButton.layer.borderColor = border
         shareButton.layer.borderColor = border
     }
 
@@ -454,6 +472,7 @@ final class AudioPlayerViewController: UIViewController {
         updateUtilityButtonBorders()
 
         guard let track = store.activeAudio else { return }
+        downloadButton.isHidden = store.usesMockData || track.card.extra["offlineJobId"] != nil
 
         artworkView.configure(
             mood: track.card.artworkMood,
@@ -695,6 +714,24 @@ final class AudioPlayerViewController: UIViewController {
         let nextSpeed = speeds[(idx + 1) % speeds.count]
         store.updateAudioSpeed(nextSpeed)
         ToastPresenter.show("音频倍速：\(formatSpeed(nextSpeed))", in: self)
+    }
+
+    /// Queues the episode playing now (POST /api/v1/downloads).
+    @objc private func didTapDownload() {
+        guard let track = store.activeAudio else { return }
+        let episode = track.playlist.indices.contains(track.currentIndex) ? track.playlist[track.currentIndex] : nil
+        Task { [weak self] in
+            do {
+                try await self?.store.enqueueDownload(
+                    for: track.card, episodeIndex: episode?.index ?? track.currentIndex, episodeId: episode?.id ?? ""
+                )
+                guard let self else { return }
+                ToastPresenter.show("已加入离线下载", in: self)
+            } catch {
+                guard let self else { return }
+                ToastPresenter.show("下载失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
     }
 
     @objc private func didTapShare() {

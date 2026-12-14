@@ -12,6 +12,17 @@ final class CommentsSheetController: UIViewController {
     private var hasMore = false
     private var isLoading = false
     private var errorMessage: String?
+    /// The first page's `canPost`; nil until it arrives.
+    private var serverCanPost: Bool?
+    private var replyTarget: CommentItem?
+    private var isPosting = false
+
+    /// Modes whose comments the core can post; the compose bar shows for them while the first page loads.
+    private static let postableSources: Set<ModeID> = [.douyin, .bili, .tiktok]
+
+    private var showsCompose: Bool {
+        store.coreRepository != nil && (serverCanPost ?? Self.postableSources.contains(card.source))
+    }
 
     private let headerContainer = UIView()
     private let headerTitleLabel = UILabel()
@@ -22,9 +33,15 @@ final class CommentsSheetController: UIViewController {
     private let tableView = UITableView(frame: .zero, style: .plain)
     private let pagingSpinner = UIActivityIndicatorView(style: .medium)
 
+    private let footerBackdrop = UIView()
     private let footerContainer = UIView()
     private let footerHairline = UIView()
     private let footerNotice = UILabel()
+    private let replyBar = UIView()
+    private let replyLabel = UILabel()
+    private let inputRow = UIView()
+    private let inputField = UITextField()
+    private let sendButton = UIButton(type: .system)
 
     private var accentColor: UIColor { Theme.accent(for: card.source) }
 
@@ -133,8 +150,13 @@ final class CommentsSheetController: UIViewController {
         view.addSubview(tableView)
     }
 
+    /// The bottom bar rides the keyboard (`keyboardLayoutGuide` is the safe area when it is down): the
+    /// read-only notice, or the compose row with a dismissible reply target above it.
     private func setupFooter() {
-        footerContainer.backgroundColor = Theme.surface
+        footerBackdrop.backgroundColor = Theme.surface
+        footerBackdrop.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(footerBackdrop)
+
         footerContainer.translatesAutoresizingMaskIntoConstraints = false
         view.addSubview(footerContainer)
 
@@ -146,8 +168,46 @@ final class CommentsSheetController: UIViewController {
         footerNotice.font = Theme.Font.meta()
         footerNotice.textColor = Theme.textTertiary
         footerNotice.textAlignment = .center
-        footerNotice.translatesAutoresizingMaskIntoConstraints = false
-        footerContainer.addSubview(footerNotice)
+
+        replyLabel.font = Theme.Font.meta()
+        replyLabel.textColor = Theme.textSecondary
+        replyLabel.lineBreakMode = .byTruncatingTail
+        replyLabel.translatesAutoresizingMaskIntoConstraints = false
+        let clearReply = UIButton(type: .system)
+        clearReply.setImage(UIImage(systemName: "xmark.circle.fill"), for: .normal)
+        clearReply.tintColor = Theme.textTertiary
+        clearReply.accessibilityLabel = "取消回复"
+        clearReply.translatesAutoresizingMaskIntoConstraints = false
+        clearReply.addAction(UIAction { [weak self] _ in self?.setReplyTarget(nil) }, for: .touchUpInside)
+        replyBar.addSubview(replyLabel)
+        replyBar.addSubview(clearReply)
+
+        inputField.placeholder = "说点什么…"
+        inputField.font = Theme.Font.body()
+        inputField.textColor = Theme.textPrimary
+        inputField.backgroundColor = Theme.surfaceElevated
+        inputField.applyContinuousCorners(18)
+        inputField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 1))
+        inputField.leftViewMode = .always
+        inputField.clearButtonMode = .whileEditing
+        inputField.returnKeyType = .send
+        inputField.enablesReturnKeyAutomatically = true
+        inputField.delegate = self
+        inputField.translatesAutoresizingMaskIntoConstraints = false
+        inputField.addAction(UIAction { [weak self] _ in self?.refreshSendButton() }, for: .editingChanged)
+
+        sendButton.translatesAutoresizingMaskIntoConstraints = false
+        sendButton.setContentHuggingPriority(.required, for: .horizontal)
+        sendButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sendButton.addAction(UIAction { [weak self] _ in self?.postComment() }, for: .touchUpInside)
+        inputRow.addSubview(inputField)
+        inputRow.addSubview(sendButton)
+
+        let stack = UIStackView(arrangedSubviews: [replyBar, inputRow, footerNotice])
+        stack.axis = .vertical
+        stack.spacing = 8
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        footerContainer.addSubview(stack)
 
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
@@ -155,20 +215,133 @@ final class CommentsSheetController: UIViewController {
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             tableView.bottomAnchor.constraint(equalTo: footerContainer.topAnchor),
 
+            footerBackdrop.topAnchor.constraint(equalTo: footerContainer.topAnchor),
+            footerBackdrop.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            footerBackdrop.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            footerBackdrop.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+
             footerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             footerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            footerContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            footerContainer.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor),
 
             footerHairline.topAnchor.constraint(equalTo: footerContainer.topAnchor),
             footerHairline.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor),
             footerHairline.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor),
             footerHairline.heightAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 1)),
 
-            footerNotice.topAnchor.constraint(equalTo: footerContainer.topAnchor, constant: 12),
-            footerNotice.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: Theme.Space.lg),
-            footerNotice.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -Theme.Space.lg),
-            footerNotice.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
+            stack.topAnchor.constraint(equalTo: footerContainer.topAnchor, constant: 10),
+            stack.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: Theme.Space.lg),
+            stack.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -Theme.Space.lg),
+            stack.bottomAnchor.constraint(equalTo: footerContainer.bottomAnchor, constant: -10),
+
+            replyLabel.leadingAnchor.constraint(equalTo: replyBar.leadingAnchor, constant: 4),
+            replyLabel.centerYAnchor.constraint(equalTo: replyBar.centerYAnchor),
+            clearReply.leadingAnchor.constraint(greaterThanOrEqualTo: replyLabel.trailingAnchor, constant: 8),
+            clearReply.trailingAnchor.constraint(equalTo: replyBar.trailingAnchor),
+            clearReply.topAnchor.constraint(equalTo: replyBar.topAnchor),
+            clearReply.bottomAnchor.constraint(equalTo: replyBar.bottomAnchor),
+            clearReply.widthAnchor.constraint(equalToConstant: 28),
+            clearReply.heightAnchor.constraint(equalToConstant: 24),
+
+            inputField.leadingAnchor.constraint(equalTo: inputRow.leadingAnchor),
+            inputField.topAnchor.constraint(equalTo: inputRow.topAnchor),
+            inputField.bottomAnchor.constraint(equalTo: inputRow.bottomAnchor),
+            inputField.heightAnchor.constraint(equalToConstant: 36),
+            sendButton.leadingAnchor.constraint(equalTo: inputField.trailingAnchor, constant: 10),
+            sendButton.trailingAnchor.constraint(equalTo: inputRow.trailingAnchor),
+            sendButton.centerYAnchor.constraint(equalTo: inputRow.centerYAnchor),
         ])
+        refreshCompose()
+    }
+
+    // MARK: - Compose
+
+    /// The compose row or the read-only notice, the reply target and the send button's state.
+    private func refreshCompose() {
+        let compose = showsCompose
+        inputRow.isHidden = !compose
+        footerNotice.isHidden = compose
+        replyBar.isHidden = !compose || replyTarget == nil
+        if let replyTarget {
+            replyLabel.text = "回复 @\(replyTarget.author)"
+            inputField.placeholder = "回复 @\(replyTarget.author)…"
+        } else {
+            inputField.placeholder = "说点什么…"
+        }
+        if !compose, inputField.isFirstResponder { inputField.resignFirstResponder() }
+        refreshSendButton()
+    }
+
+    private func refreshSendButton() {
+        var config = UIButton.Configuration.filled()
+        config.cornerStyle = .capsule
+        config.baseBackgroundColor = accentColor
+        config.baseForegroundColor = Theme.accentOnFillInk(for: card.source)
+        config.title = "发送"
+        config.showsActivityIndicator = isPosting
+        config.contentInsets = NSDirectionalEdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16)
+        sendButton.configuration = config
+        sendButton.isEnabled = !isPosting && !draftText.isEmpty
+        inputField.isEnabled = !isPosting
+    }
+
+    private var draftText: String {
+        (inputField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private func setReplyTarget(_ comment: CommentItem?) {
+        replyTarget = comment
+        refreshCompose()
+        if comment != nil { inputField.becomeFirstResponder() }
+    }
+
+    /// POST /api/v1/modes/{mode}/comments. Success clears the draft and shows the comment (or reply)
+    /// in place; a failure keeps the draft.
+    private func postComment() {
+        let text = draftText
+        guard let repository = store.coreRepository, !text.isEmpty, !isPosting else { return }
+        let parent = replyTarget
+        isPosting = true
+        refreshSendButton()
+        let card = card
+        Task { [weak self] in
+            do {
+                let posted = try await repository.postComment(on: card, text: text, replyId: parent?.id)
+                guard let self else { return }
+                self.inputField.text = ""
+                self.replyTarget = nil
+                self.insertPosted(posted, under: parent)
+                ToastPresenter.show("评论已发布", in: self)
+            } catch {
+                guard let self else { return }
+                ToastPresenter.show(PlaybackEngine.interactionFailure(error, source: card.source), in: self)
+            }
+            guard let self else { return }
+            self.isPosting = false
+            self.refreshCompose()
+        }
+    }
+
+    /// A reply joins its parent's thread; a new comment goes on top of the "最新" order.
+    private func insertPosted(_ posted: CommentItem, under parent: CommentItem?) {
+        if let parent, let index = allComments.firstIndex(where: { $0.id == parent.id }) {
+            let reply = CommentReplyItem(
+                id: posted.id.isEmpty ? "\(parent.id)-mine-\(allComments[index].replies.count)" : posted.id,
+                author: posted.author, text: posted.text, timeText: posted.timeText
+            )
+            allComments[index].replies.append(reply)
+            allComments[index].replyCount += 1
+        } else {
+            allComments.insert(posted, at: 0)
+            sortSegmented.selectedSegmentIndex = 1
+            sortNewestFirst = true
+        }
+        refreshHeaderCount()
+        refreshBackground()
+        tableView.reloadData()
+        if parent == nil, !allComments.isEmpty {
+            tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: true)
+        }
     }
 
     // MARK: - Loading
@@ -194,6 +367,10 @@ final class CommentsSheetController: UIViewController {
                 self.allComments = reset ? page.items : self.allComments + page.items.filter { !known.contains($0.id) }
                 self.nextCursor = page.nextCursor
                 self.hasMore = page.hasMore && !page.nextCursor.isEmpty
+                if reset {
+                    self.serverCanPost = page.canPost
+                    self.refreshCompose()
+                }
             } catch {
                 guard let self, !(error is CancellationError) else { return }
                 self.errorMessage = PlaybackEngine.message(for: error)
@@ -290,6 +467,30 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
         if indexPath.row >= allComments.count - 4 {
             loadPage(reset: false)
         }
+    }
+
+    /// Tapping a comment replies to it.
+    func tableView(_ tableView: UITableView, didSelectRowAt indexPath: IndexPath) {
+        guard showsCompose, displayedComments.indices.contains(indexPath.row) else { return }
+        setReplyTarget(displayedComments[indexPath.row])
+    }
+
+    func tableView(_ tableView: UITableView, trailingSwipeActionsConfigurationForRowAt indexPath: IndexPath) -> UISwipeActionsConfiguration? {
+        guard showsCompose, displayedComments.indices.contains(indexPath.row) else { return nil }
+        let comment = displayedComments[indexPath.row]
+        let reply = UIContextualAction(style: .normal, title: "回复") { [weak self] _, _, done in
+            self?.setReplyTarget(comment)
+            done(true)
+        }
+        reply.backgroundColor = accentColor
+        return UISwipeActionsConfiguration(actions: [reply])
+    }
+}
+
+extension CommentsSheetController: UITextFieldDelegate {
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        postComment()
+        return false
     }
 }
 

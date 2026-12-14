@@ -13,6 +13,8 @@ protocol AppRouting: AnyObject {
     func openLongPlayer(card: MediaCard, episodeIndex: Int, multiLive: Bool, from presenter: UIViewController)
     func openNovelReader(book: MediaCard, chapterIndex: Int, from presenter: UIViewController)
     func openAudioPlayer(from presenter: UIViewController)
+    /// Plays a finished download with no network: audio in the audio player, else the long player.
+    func openOfflineDownload(_ item: CoreDownloadItem, from presenter: UIViewController)
     func openComments(for card: MediaCard, from presenter: UIViewController)
     func openCompanion(from presenter: UIViewController)
     /// The accounts & proxy page; with a mode, its login methods open right away.
@@ -147,6 +149,27 @@ final class AppRouter: AppRouting {
             sheet.prefersGrabberVisible = true
             sheet.preferredCornerRadius = 24
         }
+        presenter.present(vc, animated: true)
+    }
+
+    func openOfflineDownload(_ item: CoreDownloadItem, from presenter: UIViewController) {
+        guard let repository = store.coreRepository else { return }
+        if item.isAudio {
+            let vc = AudioPlayerViewController(store: store, offlineDownload: item)
+            if let sheet = vc.sheetPresentationController {
+                sheet.detents = [.large()]
+                sheet.prefersGrabberVisible = true
+                sheet.preferredCornerRadius = 24
+            }
+            presenter.present(vc, animated: true)
+            return
+        }
+        let vc = LongPlayerViewController(
+            card: repository.offlineCard(item), episodeIndex: item.episodeIndex, multiLive: false,
+            store: store, router: self, offlineDownload: item
+        )
+        vc.modalPresentationStyle = .overFullScreen
+        vc.modalTransitionStyle = .crossDissolve
         presenter.present(vc, animated: true)
     }
 

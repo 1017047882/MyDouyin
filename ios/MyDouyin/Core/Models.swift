@@ -416,7 +416,7 @@ struct CommentItem: Hashable, Sendable {
     var likeCount: Int
     var liked: Bool
     let isPinned: Bool
-    let replies: [CommentReplyItem]
+    var replies: [CommentReplyItem]
     let avatarMood: ArtworkMood
     var avatarURL: URL? = nil
     var imageURLs: [URL] = []
@@ -517,6 +517,7 @@ struct PagedCommentResult: Hashable, Sendable {
     let items: [CommentItem]
     let nextCursor: String
     let hasMore: Bool
+    var canPost: Bool = false
 }
 
 struct LiveChannelItem: Hashable, Sendable {

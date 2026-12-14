@@ -12,8 +12,15 @@ final class CreatorProfileViewController: UIViewController {
     private var profile: CreatorProfile
     private var isFollowed: Bool
     private var avatarURL: URL?
-    /// Douyin has a creator feed (`author:<secUid>`) and a follow; other modes show a name search.
-    private var hasCreatorFeed: Bool { source == .douyin && !store.usesMockData && !authorId.isEmpty }
+    /// The creator feed's first-page `hero`: name, stats, signature and follow state.
+    private var hero: CreatorHero?
+    /// Modes with a creator feed (`author:<id>`) and a follow; the others show a name search.
+    private static let creatorFeedSources: Set<ModeID> = [.douyin, .bili, .youtube, .tiktok]
+    private var hasCreatorFeed: Bool { Self.creatorFeedSources.contains(source) && !store.usesMockData && !authorId.isEmpty }
+    /// Bilibili and YouTube creators post 16:9 videos; Douyin and TikTok post portrait ones.
+    private var isLandscapeWorks: Bool {
+        hasCreatorFeed ? [.bili, .youtube].contains(source) : profile.works.first?.aspect == .landscape
+    }
     private var nextCursor = ""
     private var hasMore = false
     private var isLoading = false
@@ -99,7 +106,7 @@ final class CreatorProfileViewController: UIViewController {
     }
 
     private func makeLayout() -> UICollectionViewCompositionalLayout {
-        let isLandscapeWorks = profile.works.first?.aspect == .landscape
+        let isLandscapeWorks = isLandscapeWorks
         return UICollectionViewCompositionalLayout { sectionIndex, env in
             if sectionIndex == 0 {
                 let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(280))
@@ -157,7 +164,8 @@ final class CreatorProfileViewController: UIViewController {
         dismiss(animated: true)
     }
 
-    /// Demo data: the mock profile. Douyin: a page of the creator's feed. Others: a search for the name.
+    /// Demo data: the mock profile. Douyin, Bilibili, YouTube, TikTok: a page of the creator's feed
+    /// (GET /api/v1/modes/{mode}/feed?channel=author:<id>). Others: a search for the name.
     private func loadWorks(reset: Bool) {
         if store.usesMockData {
             profile = store.repository.creatorProfile(authorId: authorId, name: initialName, source: source)
@@ -176,34 +184,62 @@ final class CreatorProfileViewController: UIViewController {
                 let media = try await self.store.media()
                 let works: [MediaCard]
                 if self.hasCreatorFeed {
-                    let page = try await media.feed(mode: .douyin, channelId: "author:\(self.authorId)", cursor: cursor, filter: [:])
+                    let page = try await media.feed(mode: self.source, channelId: "author:\(self.authorId)", cursor: cursor, filter: [:])
                     works = page.snapshot.gridItems
                     self.nextCursor = page.nextCursor
                     self.hasMore = page.hasMore && !page.nextCursor.isEmpty
+                    if let hero = page.snapshot.hero {
+                        self.hero = CreatorHero(hero)
+                        self.isFollowed = self.hero?.followed ?? self.isFollowed
+                    }
                 } else {
                     let sections = try await media.search(query: self.initialName, mode: self.source, cursor: "")
                     works = sections.first { $0.source == self.source }?.items ?? sections.first?.items ?? []
                     self.hasMore = false
                 }
+                let before = reset ? 0 : self.profile.works.count
                 self.apply(works: works, reset: reset)
+                self.isLoading = false
+                if reset {
+                    self.collectionView.reloadData()
+                } else {
+                    self.appendWorks(from: before)
+                }
             } catch {
                 self.loadError = error.localizedDescription
+                self.isLoading = false
+                self.collectionView.reloadData()
             }
-            self.isLoading = false
-            self.collectionView.reloadData()
         }
         collectionView.reloadData()
+    }
+
+    /// Inserts the page's new cells under the ones on screen, so the scroll position stays.
+    private func appendWorks(from start: Int) {
+        let added = (start..<profile.works.count).map { IndexPath(item: $0, section: 1) }
+        if !added.isEmpty {
+            collectionView.performBatchUpdates { self.collectionView.insertItems(at: added) }
+        }
+        if let header = collectionView.visibleSupplementaryViews(ofKind: UICollectionView.elementKindSectionHeader)
+            .compactMap({ $0 as? ShelfSectionHeaderView }).first {
+            header.configure(title: "全部作品", subtitle: worksSubtitle)
+        }
+        if let cell = collectionView.cellForItem(at: IndexPath(item: 0, section: 0)) as? CreatorHeaderCell {
+            configure(cell)
+        }
     }
 
     private func apply(works newWorks: [MediaCard], reset: Bool) {
         let seen = Set(reset ? [] : profile.works.map(\.id))
         let works = (reset ? [] : profile.works) + newWorks.filter { !seen.contains($0.id) }
         let first = works.first { !$0.author.isEmpty }
-        avatarURL = avatarURL ?? first?.authorAvatarURL
+        avatarURL = hero?.avatarURL ?? avatarURL ?? first?.authorAvatarURL
+        let countText = hasMore ? "\(works.count)+" : "\(works.count)"
         profile = CreatorProfile(
-            id: profile.id, source: source, name: first?.author ?? profile.name, handle: profile.handle,
-            location: profile.location, signature: profile.signature, followersText: profile.followersText,
-            likesText: profile.likesText, worksCountText: hasMore ? "\(works.count)+" : "\(works.count)",
+            id: profile.id, source: source, name: hero?.name ?? first?.author ?? profile.name,
+            handle: hero?.handle ?? profile.handle, location: profile.location,
+            signature: hero?.signature ?? profile.signature, followersText: hero?.followers ?? profile.followersText,
+            likesText: hero?.likes ?? profile.likesText, worksCountText: hero?.worksCount ?? countText,
             followed: isFollowed, liveRoomCard: works.first(where: \.isLive), artworkMood: profile.artworkMood, works: works
         )
         navigationItem.title = profile.name
@@ -212,24 +248,48 @@ final class CreatorProfileViewController: UIViewController {
         }
     }
 
-    /// Douyin follow (POST /api/v1/play/interact, id `user:<secUid>`); flips back with a toast on a refusal.
+    /// Follow or subscribe (POST /api/v1/play/interact `follow` with the creator's id): TikTok and
+    /// Bilibili resolve the creator through one of their works; flips back with a toast on a refusal.
     private func toggleFollow() {
         let wanted = !isFollowed
         isFollowed = wanted
         collectionView.reloadSections(IndexSet(integer: 0))
+        let workId = profile.works.first(where: { !$0.isLive })?.id ?? (source == .douyin ? "user:\(authorId)" : "")
+        let verb = source == .youtube ? "订阅" : "关注"
         Task { [weak self] in
             guard let self else { return }
             do {
                 self.isFollowed = try await self.store.setFollowing(
-                    wanted, source: self.source, id: "user:\(self.authorId)", authorId: self.authorId
+                    wanted, source: self.source, id: workId, authorId: self.authorId
                 )
-                ToastPresenter.show(wanted ? "已关注 \(self.profile.name)" : "已取消关注", in: self)
+                ToastPresenter.show(wanted ? "已\(verb) \(self.profile.name)" : "已取消\(verb)", in: self)
             } catch {
                 self.isFollowed = !wanted
-                ToastPresenter.show("关注失败：\(error.localizedDescription)", in: self)
+                ToastPresenter.show(PlaybackEngine.interactionFailure(error, source: self.source), in: self)
             }
             self.collectionView.reloadSections(IndexSet(integer: 0))
         }
+    }
+
+    private var worksSubtitle: String {
+        if let loadError { return loadError }
+        if isLoading && profile.works.isEmpty { return "加载中…" }
+        if profile.works.isEmpty { return "没有找到作品" }
+        return "\(profile.works.count) 部 · \(hasCreatorFeed || store.usesMockData ? source.label : "\(source.label)搜索")"
+    }
+
+    private func configure(_ cell: CreatorHeaderCell) {
+        cell.configure(
+            profile: profile,
+            avatarURL: avatarURL,
+            canFollow: hasCreatorFeed || store.usesMockData,
+            followed: isFollowed,
+            followVerb: source == .youtube ? "订阅" : "关注",
+            accent: accentColor,
+            onFillInk: accentOnFill,
+            onToggleFollow: { [weak self] in self?.toggleFollow() },
+            onTapLive: { [weak self] in self?.openLiveRoom() }
+        )
     }
 
     private func openLiveRoom() {
@@ -256,16 +316,7 @@ extension CreatorProfileViewController: UICollectionViewDataSource, UICollection
                 withReuseIdentifier: CreatorHeaderCell.reuseId,
                 for: indexPath
             ) as! CreatorHeaderCell
-            cell.configure(
-                profile: profile,
-                avatarURL: avatarURL,
-                canFollow: hasCreatorFeed || store.usesMockData,
-                followed: isFollowed,
-                accent: accentColor,
-                onFillInk: accentOnFill,
-                onToggleFollow: { [weak self] in self?.toggleFollow() },
-                onTapLive: { [weak self] in self?.openLiveRoom() }
-            )
+            configure(cell)
             return cell
         }
 
@@ -273,7 +324,7 @@ extension CreatorProfileViewController: UICollectionViewDataSource, UICollection
             withReuseIdentifier: CreatorWorkCell.reuseId,
             for: indexPath
         ) as! CreatorWorkCell
-        cell.configure(card: profile.works[indexPath.item])
+        cell.configure(card: profile.works[indexPath.item], landscape: isLandscapeWorks)
         return cell
     }
 
@@ -287,17 +338,7 @@ extension CreatorProfileViewController: UICollectionViewDataSource, UICollection
             withReuseIdentifier: ShelfSectionHeaderView.reuseId,
             for: indexPath
         ) as! ShelfSectionHeaderView
-        let subtitle: String
-        if let loadError {
-            subtitle = loadError
-        } else if isLoading && profile.works.isEmpty {
-            subtitle = "加载中…"
-        } else if profile.works.isEmpty {
-            subtitle = "没有找到作品"
-        } else {
-            subtitle = "\(profile.works.count) 部 · \(hasCreatorFeed || store.usesMockData ? source.label : "\(source.label)搜索")"
-        }
-        header.configure(title: "全部作品", subtitle: subtitle)
+        header.configure(title: "全部作品", subtitle: worksSubtitle)
         return header
     }
 
@@ -311,6 +352,42 @@ extension CreatorProfileViewController: UICollectionViewDataSource, UICollection
         guard indexPath.section == 1, profile.works.indices.contains(indexPath.item) else { return }
         let card = profile.works[indexPath.item]
         router.openCard(card, playlist: profile.works, from: self)
+    }
+}
+
+// MARK: - Creator Hero
+
+/// The creator feed's `hero` card: `author` or `title` is the name, the cover or author avatar the
+/// avatar, and `extra` carries followed, signature, followers, likes, worksCount and handle.
+/// Counts come as numbers or preformatted strings ("12.3万").
+private struct CreatorHero {
+    let name: String?
+    let handle: String?
+    let signature: String?
+    let followers: String?
+    let likes: String?
+    let worksCount: String?
+    let followed: Bool?
+    let avatarURL: URL?
+
+    init(_ card: MediaCard) {
+        func text(_ value: String?) -> String? { value.flatMap { $0.isEmpty ? nil : $0 } }
+        func count(_ key: String) -> String? {
+            switch card.extra[key] {
+            case .int(let value)?: return MediaFormat.compactCount(value)
+            case .double(let value)? where value.isFinite: return MediaFormat.compactCount(Int(value))
+            case .string(let value)?: return text(value)
+            default: return nil
+            }
+        }
+        name = text(card.author) ?? text(card.title)
+        handle = text(card.extra["handle"]?.stringValue)
+        signature = text(card.extra["signature"]?.stringValue) ?? text(card.subtitle)
+        followers = count("followers")
+        likes = count("likes")
+        worksCount = count("worksCount")
+        followed = card.extra["followed"]?.boolValue
+        avatarURL = card.authorAvatarURL ?? card.coverURL
     }
 }
 
@@ -566,6 +643,7 @@ private final class CreatorHeaderCell: UICollectionViewCell {
         avatarURL: URL?,
         canFollow: Bool,
         followed: Bool,
+        followVerb: String,
         accent: UIColor,
         onFillInk: UIColor,
         onToggleFollow: @escaping () -> Void,
@@ -615,7 +693,7 @@ private final class CreatorHeaderCell: UICollectionViewCell {
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
             )
             fConfig.attributedTitle = AttributedString(
-                "已关注",
+                "已\(followVerb)",
                 attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .semibold)])
             )
         } else {
@@ -626,7 +704,7 @@ private final class CreatorHeaderCell: UICollectionViewCell {
                 withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)
             )
             fConfig.attributedTitle = AttributedString(
-                "关注",
+                followVerb,
                 attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .semibold)])
             )
         }
@@ -708,8 +786,9 @@ private final class CreatorWorkCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    func configure(card: MediaCard) {
-        let multiplier: CGFloat = card.aspect == .landscape ? (9.0 / 16.0) : (4.0 / 3.0)
+    /// `landscape` is the grid's shape (16:9), else portrait (3:4).
+    func configure(card: MediaCard, landscape: Bool) {
+        let multiplier: CGFloat = landscape ? (9.0 / 16.0) : (4.0 / 3.0)
         if let old = aspectConstraint, abs(old.multiplier - multiplier) > 0.01 {
             old.isActive = false
             let updated = artworkView.heightAnchor.constraint(equalTo: artworkView.widthAnchor, multiplier: multiplier)

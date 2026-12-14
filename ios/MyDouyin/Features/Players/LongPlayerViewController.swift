@@ -9,6 +9,8 @@ final class LongPlayerViewController: UIViewController {
     private let store: AppStore
     private let router: AppRouting
     private var detail: MediaDetailData
+    /// A finished download playing from disk or the core's local bundle: no /api/v1/play, no detail fetch.
+    private let offlineDownload: CoreDownloadItem?
 
     private var selectedRouteIndex: Int = 0
     private var playbackSpeed: Float
@@ -139,11 +141,12 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Init
 
-    init(card: MediaCard, episodeIndex: Int, multiLive: Bool, store: AppStore, router: AppRouting) {
+    init(card: MediaCard, episodeIndex: Int, multiLive: Bool, store: AppStore, router: AppRouting, offlineDownload: CoreDownloadItem? = nil) {
         self.card = card
         self.episodeIndex = max(0, episodeIndex)
         self.store = store
         self.router = router
+        self.offlineDownload = offlineDownload
         // Without a core the catalogue fills the page; with one the real detail loads in viewDidLoad.
         let loadedDetail = store.coreRepository == nil ? store.repository.detail(for: card) : Self.emptyDetail(for: card)
         self.detail = loadedDetail
@@ -221,7 +224,7 @@ final class LongPlayerViewController: UIViewController {
         )
 
         startStream()
-        loadDetail()
+        if offlineDownload == nil { loadDetail() }
         if isLiveMode { loadLiveRooms() }
     }
 
@@ -1024,6 +1027,12 @@ final class LongPlayerViewController: UIViewController {
             })
         }
 
+        if !isLiveMode, offlineDownload == nil, !store.usesMockData {
+            actions.append(UIAction(title: "离线下载", image: UIImage(systemName: "arrow.down.circle")) { [weak self] _ in
+                self?.downloadCurrentEpisode()
+            })
+        }
+
         actions.append(UIAction(
             title: "分享视频",
             image: UIImage(systemName: "square.and.arrow.up")
@@ -1639,8 +1648,34 @@ final class LongPlayerViewController: UIViewController {
 
     // MARK: - Playback
 
+    /// Queues the episode on stage at the quality and route playing now.
+    private func downloadCurrentEpisode() {
+        let episode = currentEpisodes.first { $0.index == episodeIndex }
+        let quality = session?.qualities.first(where: \.active)?.id ?? ""
+        let routeId = session?.routes.first(where: \.active)?.id ?? ""
+        let target = card
+        let index = episodeIndex
+        Task { [weak self] in
+            do {
+                try await self?.store.enqueueDownload(
+                    for: target, episodeIndex: index, episodeId: episode?.id ?? "", routeId: routeId, quality: quality
+                )
+                guard let self else { return }
+                ToastPresenter.show("已加入离线下载", in: self)
+            } catch {
+                guard let self else { return }
+                ToastPresenter.show("下载失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
+    }
+
     /// Opens the card on stage at `episodeIndex` (the core picks the route it left off on).
     private func startStream(startAt: Int? = nil) {
+        if let offlineDownload {
+            engine.openOffline(store.coreRepository?.offlineSession(offlineDownload), card: card, startAt: startAt)
+            mount(engine.videoView, in: videoHost)
+            return
+        }
         let episode = currentEpisodes.first { $0.index == episodeIndex }
         engine.open(PlaybackRequest(card: card, episodeIndex: episodeIndex, episodeId: episode?.id ?? ""), startAt: startAt)
         mount(engine.videoView, in: videoHost)

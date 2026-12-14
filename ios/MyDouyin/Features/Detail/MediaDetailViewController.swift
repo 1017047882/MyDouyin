@@ -200,6 +200,7 @@ final class MediaDetailViewController: UIViewController {
     private let primaryActionButton = UIButton(type: .system)
     private let collectButton = FrostedCircleActionButton()
     private let novelButton = FrostedCircleActionButton()
+    private let downloadButton = FrostedCircleActionButton()
 
     // Unified Mood-Tinted Content Surface
     private let contentContainer = UIView()
@@ -565,6 +566,12 @@ final class MediaDetailViewController: UIViewController {
             },
         ]
 
+        if canDownload {
+            actions.append(UIAction(title: "离线下载", image: UIImage(systemName: "arrow.down.to.line")) { [weak self] _ in
+                self?.didTapDownload()
+            })
+        }
+
         if detail.originalNovelCard != nil {
             actions.append(
                 UIAction(
@@ -844,8 +851,14 @@ final class MediaDetailViewController: UIViewController {
         novelButton.isHidden = (detail.originalNovelCard == nil)
         novelButton.addTarget(self, action: #selector(didTapOriginalNovel), for: .touchUpInside)
 
+        downloadButton.configure(symbolName: "arrow.down.to.line", tint: .white, highlightedBorder: false)
+        downloadButton.accessibilityLabel = "下载"
+        downloadButton.isHidden = !canDownload
+        downloadButton.addTarget(self, action: #selector(didTapDownload), for: .touchUpInside)
+
         actionRow.addArrangedSubview(primaryActionButton)
         actionRow.addArrangedSubview(collectButton)
+        actionRow.addArrangedSubview(downloadButton)
         actionRow.addArrangedSubview(novelButton)
 
         heroOverlayStack.addArrangedSubview(eyebrowRow)
@@ -2186,6 +2199,27 @@ final class MediaDetailViewController: UIViewController {
             startIndex = 0
         }
         launchEpisode(at: startIndex)
+    }
+
+    /// Video and audio a player opens can be downloaded; live rooms and novels cannot.
+    private var canDownload: Bool {
+        !store.usesMockData && !card.isLive && card.source != .live && card.source != .fanqie
+    }
+
+    /// Queues the episode the primary button would play (POST /api/v1/downloads).
+    @objc private func didTapDownload() {
+        let route = detail.routes.first { $0.id == detail.resumeRouteId } ?? detail.routes.first
+        let index = detail.resumeEpisodeIndex
+        let episodeId = route?.episodes.first { $0.index == index }?.id ?? ""
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await self.store.enqueueDownload(for: self.card, episodeIndex: index, episodeId: episodeId, routeId: route?.id ?? "")
+                ToastPresenter.show("已加入离线下载", in: self)
+            } catch {
+                ToastPresenter.show("下载失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
     }
 
     /// Collects in the platform account (POST /api/v1/play/interact); rolls back with a toast on a refusal.

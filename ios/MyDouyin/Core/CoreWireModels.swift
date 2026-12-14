@@ -98,6 +98,20 @@ enum JSONValue: Codable, Sendable, Hashable {
         return nil
     }
 
+    var boolValue: Bool? {
+        if case .bool(let value) = self { return value }
+        return nil
+    }
+
+    var intValue: Int? {
+        switch self {
+        case .int(let value): return value
+        case .double(let value) where value.isFinite: return Int(value)
+        case .string(let value): return Int(value)
+        default: return nil
+        }
+    }
+
     subscript(key: String) -> JSONValue? {
         if case .object(let object) = self { return object[key] }
         return nil
@@ -323,6 +337,16 @@ struct CoreCommentPage: Codable, Sendable, Hashable {
     @Lenient var items: [CoreComment] = []
     @Lenient var nextCursor: String = ""
     @Lenient var hasMore: Bool = false
+    /// The signed-in account may post here (POST /api/v1/modes/{mode}/comments).
+    @Lenient var canPost: Bool = false
+}
+
+/// POST /api/v1/modes/{mode}/comments: a top-level comment, or a reply under `replyId`.
+struct CoreCommentPostRequest: Encodable, Sendable, Hashable {
+    var id: String
+    var text: String
+    var replyId: String?
+    var replyToReplyId: String?
 }
 
 // MARK: - Search
@@ -759,6 +783,88 @@ struct CoreActivateCompanionResult: Codable, Sendable, Hashable {
     @Lenient var lastSyncAt: String = ""
 }
 
+// MARK: - Offline downloads
+
+/// POST /api/v1/downloads: one episode of a card at a quality.
+struct CoreDownloadRequest: Encodable, Sendable, Hashable {
+    var source: CoreModeID
+    var id: String
+    var title: String = ""
+    var subtitle: String = ""
+    var author: String = ""
+    var cover: String = ""
+    var aspect: String = ""
+    var routeId: String = ""
+    var episodeIndex: Int = 0
+    var episodeId: String = ""
+    var quality: String = ""
+    var audioQuality: String = ""
+}
+
+/// One download job; the `download.updated` event carries the same shape.
+struct CoreDownloadItem: Codable, Sendable, Hashable {
+    @Lenient var jobId: String = ""
+    @Lenient var source: CoreModeID = CoreModeID()
+    @Lenient var id: String = ""
+    @Lenient var title: String = ""
+    @Lenient var subtitle: String = ""
+    @Lenient var author: String = ""
+    @Lenient var cover: String = ""
+    @Lenient var aspect: String = ""
+    @Lenient var episodeIndex: Int = 0
+    @Lenient var episodeId: String = ""
+    @Lenient var quality: String = ""
+    /// "video" or "audio".
+    @Lenient var mediaType: String = ""
+    /// "progressive" (one file at `filePath`) or "hls" (a local bundle the core serves at `fileUrl`).
+    @Lenient var streamType: String = ""
+    /// queued downloading completed failed canceled
+    @Lenient var status: String = ""
+    /// 0...1.
+    @Lenient var progress: Double = 0
+    @Lenient var bytesDone: Int64 = 0
+    @Lenient var bytesTotal: Int64 = 0
+    @Lenient var filePath: String = ""
+    @Lenient var fileUrl: String = ""
+    @Lenient var error: String = ""
+    @Lenient var createdAt: String = ""
+    @Lenient var updatedAt: String = ""
+
+    enum Phase { case active, completed, failed }
+
+    /// queued and downloading are active; an unknown status counts as failed so it can be retried or deleted.
+    var phase: Phase {
+        switch status {
+        case "queued", "downloading": return .active
+        case "completed": return .completed
+        default: return .failed
+        }
+    }
+
+    var isAudio: Bool { mediaType == "audio" }
+
+    /// The finished single file, when it is still on disk.
+    func localFile(fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:)) -> URL? {
+        guard phase == .completed, streamType == "progressive", !filePath.isEmpty, fileExists(filePath) else { return nil }
+        return URL(fileURLWithPath: filePath)
+    }
+
+    /// What a player opens with no network: the file on disk, else the core's local HLS bundle
+    /// (`resolve` adds the core's base and token to `fileUrl`).
+    func offlinePlaybackURL(
+        fileExists: (String) -> Bool = FileManager.default.fileExists(atPath:),
+        resolve: (String) -> URL?
+    ) -> URL? {
+        guard phase == .completed else { return nil }
+        if let file = localFile(fileExists: fileExists) { return file }
+        return fileUrl.isEmpty ? nil : resolve(fileUrl)
+    }
+}
+
+struct CoreDownloadsResponse: Codable, Sendable, Hashable {
+    @Lenient var items: [CoreDownloadItem] = []
+}
+
 // MARK: - Events and the native bridge (internal/core/events.go, bridge.go, web.go)
 
 /// One frame of WS /api/v1/events.
@@ -774,6 +880,7 @@ struct CoreEvent: Codable, Sendable, Hashable {
     static let companionHandoff = "companion.handoff"
     static let companionStatus = "companion.status"
     static let authUpdated = "auth.updated"
+    static let downloadUpdated = "download.updated"
     static let toast = "toast"
 }
 

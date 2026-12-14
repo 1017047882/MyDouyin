@@ -752,6 +752,47 @@ final class ShortFeedViewController: UIViewController {
         engine.applyVolume()
     }
 
+    /// The share rail button: share, or queue the video (or drama episode) for offline viewing.
+    /// A live room or the demo catalogue only shares.
+    private func presentShareActions(_ page: PageItem, from sourceView: UIView) {
+        let card = page.card
+        guard !card.isLive, !store.usesMockData else {
+            sharePage(page, from: sourceView)
+            return
+        }
+        let sheet = UIAlertController(title: nil, message: nil, preferredStyle: .actionSheet)
+        sheet.addAction(UIAlertAction(title: "分享", style: .default) { [weak self] _ in
+            self?.sharePage(page, from: sourceView)
+        })
+        sheet.addAction(UIAlertAction(title: "离线下载", style: .default) { [weak self] _ in
+            self?.download(page)
+        })
+        sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
+        sheet.popoverPresentationController?.sourceView = sourceView
+        sheet.popoverPresentationController?.sourceRect = sourceView.bounds
+        present(sheet, animated: true)
+    }
+
+    private func download(_ page: PageItem) {
+        var episodeIndex = 0
+        var episodeId = ""
+        if case .dramaBingeEpisode(_, _, let episode, _, _) = page {
+            episodeIndex = episode.index
+            episodeId = episode.id
+        }
+        let card = page.card
+        Task { [weak self] in
+            do {
+                try await self?.store.enqueueDownload(for: card, episodeIndex: episodeIndex, episodeId: episodeId)
+                guard let self else { return }
+                ToastPresenter.show("已加入离线下载", in: self)
+            } catch {
+                guard let self else { return }
+                ToastPresenter.show("下载失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
+    }
+
     private func sharePage(_ page: PageItem, from sourceView: UIView) {
         let card = page.card
         let text: String
@@ -979,7 +1020,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             self.router.openComments(for: card, from: self)
         }
         cell.onShare = { [weak self] anchorView in
-            self?.sharePage(page, from: anchorView)
+            self?.presentShareActions(page, from: anchorView)
         }
         cell.onSeek = { [weak self] newSeconds in
             guard let self else { return }

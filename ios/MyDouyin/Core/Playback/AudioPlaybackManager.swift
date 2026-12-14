@@ -18,6 +18,8 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
     private var anchor = ""
     private var currentIndex = 0
     private var session: PlaySessionData?
+    /// A finished download playing from disk: `play(index:)` reattaches it instead of asking the core.
+    private var offlineSession: PlaySessionData?
     private var isPlaying = false
     private var speed: Float = 1
     private var generation = 0
@@ -80,7 +82,11 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
             store.updateActiveAudio(store.repository.audioTrack(for: card))
             return
         }
-        let sameAlbum = self.card?.id == card.id && self.card?.source == card.source && !playlist.isEmpty
+        let sameAlbum = offlineSession == nil && self.card?.id == card.id && self.card?.source == card.source && !playlist.isEmpty
+        if offlineSession != nil {
+            closeSession()
+            offlineSession = nil
+        }
         self.card = card
         speed = speed > 0 ? speed : PlaybackMath.clampedRate(store.settings.defaultSpeed)
         if !sameAlbum {
@@ -109,6 +115,24 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
             }
             self.play(index: self.currentIndex)
         }
+    }
+
+    func startOffline(card: MediaCard, session: PlaySessionData) {
+        installRemoteCommands()
+        reportProgress(flush: true)
+        closeSession()
+        loadTask?.cancel()
+        generation += 1
+        self.card = card
+        offlineSession = session
+        playlist = []
+        albumTitle = card.title
+        anchor = card.author
+        currentIndex = 0
+        speed = speed > 0 ? speed : PlaybackMath.clampedRate(store.settings.defaultSpeed)
+        loadArtwork(card.coverURL)
+        isPlaying = true
+        play(index: 0)
     }
 
     func togglePlayPause() {
@@ -143,6 +167,7 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
         loadTask?.cancel()
         generation += 1
         card = nil
+        offlineSession = nil
         playlist = []
         isPlaying = false
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
@@ -152,7 +177,13 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
     // MARK: - Playback
 
     private func play(index: Int) {
-        guard let card, let repository = store.coreRepository else { return }
+        guard let card else { return }
+        if let offlineSession {
+            stopPlayer()
+            attach(offlineSession)
+            return
+        }
+        guard let repository = store.coreRepository else { return }
         reportProgress(flush: true)
         closeSession()
         stopPlayer()
@@ -283,7 +314,8 @@ final class AudioPlaybackManager: AudioPlaybackControlling {
     }
 
     private func reportProgress(finished: Bool = false, flush: Bool = false) {
-        guard let session, let card, let client = store.coreClient, let repository = store.coreRepository else { return }
+        guard let session, let card, offlineSession == nil,
+              let client = store.coreClient, let repository = store.coreRepository else { return }
         lastReport = Date()
         let duration = durationSec
         let position = finished ? duration : PlaybackMath.clampedSeconds(currentSeconds, durationSec: Double(duration))

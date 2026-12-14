@@ -10,6 +10,7 @@ final class LibraryViewController: UIViewController {
         case collections = 1
         case bookshelf = 2
         case sources = 3
+        case downloads = 4
 
         var title: String {
             switch self {
@@ -17,6 +18,7 @@ final class LibraryViewController: UIViewController {
             case .collections: return "收藏追剧"
             case .bookshelf: return "书架订阅"
             case .sources: return "影视源"
+            case .downloads: return "离线下载"
             }
         }
     }
@@ -31,6 +33,8 @@ final class LibraryViewController: UIViewController {
         case addSourceAction
         /// A platform that could not fill its shelf (signed out, failed), or the loading note.
         case hints([LibraryHint])
+        /// Download jobs of one phase; the header subtitle counts them (and their size once finished).
+        case downloads(title: String, subtitle: String, items: [CoreDownloadItem])
 
         var itemCount: Int {
             switch self {
@@ -42,6 +46,7 @@ final class LibraryViewController: UIViewController {
             case .sources(let items): return items.count
             case .addSourceAction: return 1
             case .hints(let hints): return hints.count
+            case .downloads(_, _, let items): return items.count
             }
         }
     }
@@ -170,6 +175,7 @@ final class LibraryViewController: UIViewController {
         collectionView.register(LibrarySourceRowCell.self, forCellWithReuseIdentifier: LibrarySourceRowCell.reuseId)
         collectionView.register(AddSourceActionCell.self, forCellWithReuseIdentifier: AddSourceActionCell.reuseId)
         collectionView.register(LibraryHintCell.self, forCellWithReuseIdentifier: LibraryHintCell.reuseId)
+        collectionView.register(DownloadRowCell.self, forCellWithReuseIdentifier: DownloadRowCell.reuseId)
         let refreshControl = UIRefreshControl()
         refreshControl.addTarget(self, action: #selector(handlePullToRefresh), for: .valueChanged)
         collectionView.refreshControl = refreshControl
@@ -312,6 +318,22 @@ final class LibraryViewController: UIViewController {
             layoutSection.boundarySupplementaryItems = [makeHeaderItem()]
             return layoutSection
 
+        case .downloads:
+            let columns = width >= 680 ? 2 : 1
+            let itemSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0 / CGFloat(columns)),
+                heightDimension: .estimated(92)
+            )
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(92))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            group.interItemSpacing = .fixed(Theme.Space.md)
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.interGroupSpacing = 10
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.xl, trailing: inset)
+            layoutSection.boundarySupplementaryItems = [makeHeaderItem()]
+            return layoutSection
+
         case .sources:
             let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(74))
             let item = NSCollectionLayoutItem(layoutSize: itemSize)
@@ -419,6 +441,19 @@ final class LibraryViewController: UIViewController {
         case .sources:
             built.append(.sources(store.tvboxSources))
             built.append(.addSourceAction)
+
+        case .downloads:
+            let groups: [(CoreDownloadItem.Phase, String)] = [(.active, "正在下载"), (.completed, "已下载"), (.failed, "失败与已取消")]
+            for (phase, title) in groups {
+                let items = store.downloads.filter { $0.phase == phase }
+                guard !items.isEmpty else { continue }
+                var subtitle = "\(items.count) 个"
+                if phase == .completed {
+                    let bytes = items.reduce(Int64(0)) { $0 + max($1.bytesTotal, $1.bytesDone) }
+                    subtitle += " · 共 " + ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
+                }
+                built.append(.downloads(title: title, subtitle: subtitle, items: items))
+            }
         }
 
         sections = built
@@ -496,6 +531,12 @@ final class LibraryViewController: UIViewController {
                 title: "暂无影视源",
                 subtitle: "点按下方按钮添加 TVBox 订阅、OpenList 网盘或 M3U 直播源"
             )
+        case .downloads:
+            emptyStateView.configure(
+                symbol: "arrow.down.circle",
+                title: "暂无离线下载",
+                subtitle: "在详情页、播放器或短视频的「下载」里加入，下载完成后没有网络也能在这里播放"
+            )
         }
     }
 
@@ -523,6 +564,54 @@ final class LibraryViewController: UIViewController {
             Task { [weak self] in
                 await self?.store.refreshTvboxSources()
                 self?.collectionView.refreshControl?.endRefreshing()
+            }
+        case .downloads:
+            Task { [weak self] in
+                await self?.store.refreshDownloads()
+                self?.collectionView.refreshControl?.endRefreshing()
+            }
+        }
+    }
+
+    // MARK: - Downloads
+
+    private func performDownloadAction(_ action: DownloadRowCell.Action, item: CoreDownloadItem, from source: UIView) {
+        switch action {
+        case .cancel:
+            runDownloadAction("已取消下载") { try await $0.cancelDownload(jobId: item.jobId) }
+        case .retry:
+            runDownloadAction("已重新开始下载") { try await $0.retryDownload(jobId: item.jobId) }
+        case .share:
+            guard let file = item.localFile() else {
+                ToastPresenter.show("文件已不在本机", in: self)
+                return
+            }
+            let activity = UIActivityViewController(activityItems: [file], applicationActivities: nil)
+            activity.popoverPresentationController?.sourceView = source
+            activity.popoverPresentationController?.sourceRect = source.bounds
+            present(activity, animated: true)
+        case .delete:
+            let alert = UIAlertController(
+                title: "删除「\(item.title)」？",
+                message: item.phase == .completed ? "下载的文件会从本机删除" : nil,
+                preferredStyle: .alert
+            )
+            alert.addAction(UIAlertAction(title: "取消", style: .cancel))
+            alert.addAction(UIAlertAction(title: "删除", style: .destructive) { [weak self] _ in
+                self?.runDownloadAction("已删除") { try await $0.deleteDownload(jobId: item.jobId) }
+            })
+            present(alert, animated: true)
+        }
+    }
+
+    private func runDownloadAction(_ done: String, _ action: @escaping (AppStore) async throws -> Void) {
+        Task { [weak self] in
+            guard let self else { return }
+            do {
+                try await action(self.store)
+                ToastPresenter.show(done, in: self)
+            } catch {
+                ToastPresenter.show("操作失败：\(PlaybackEngine.message(for: error))", in: self)
             }
         }
     }
@@ -814,6 +903,18 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
             ) as? LibraryHintCell else { return UICollectionViewCell() }
             cell.configure(hint: hints[indexPath.item], accent: Theme.accent(for: store.activeMode))
             return cell
+
+        case .downloads(_, _, let items):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: DownloadRowCell.reuseId,
+                for: indexPath
+            ) as? DownloadRowCell else { return UICollectionViewCell() }
+            let item = items[indexPath.item]
+            cell.configure(item: item, card: store.coreRepository?.offlineCard(item)) { [weak self, weak cell] action in
+                guard let self, let cell else { return }
+                self.performDownloadAction(action, item: item, from: cell)
+            }
+            return cell
         }
     }
 
@@ -848,6 +949,8 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
             ) { [weak self] in
                 self?.didTapAddSource()
             }
+        case .downloads(let title, let subtitle, _):
+            header.configure(title: title, subtitle: subtitle)
         default:
             break
         }
@@ -879,6 +982,10 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
         case .hints(let hints):
             guard hints.indices.contains(indexPath.item) else { return }
             performHintAction(hints[indexPath.item])
+
+        case .downloads(_, _, let items):
+            guard items.indices.contains(indexPath.item), items[indexPath.item].phase == .completed else { return }
+            router.openOfflineDownload(items[indexPath.item], from: self)
         }
     }
 
@@ -973,8 +1080,177 @@ extension LibraryViewController: UICollectionViewDataSource, UICollectionViewDel
                 ])
             }
 
+        case .downloads(_, _, let items):
+            guard items.indices.contains(indexPath.item) else { return nil }
+            let item = items[indexPath.item]
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+                guard let self, let cell = collectionView.cellForItem(at: indexPath) else { return nil }
+                let actions = DownloadRowCell.actions(for: item).map { action in
+                    UIAction(
+                        title: action.title, image: UIImage(systemName: action.symbol),
+                        attributes: action == .delete ? .destructive : []
+                    ) { [weak self] _ in
+                        self?.performDownloadAction(action, item: item, from: cell)
+                    }
+                }
+                return UIMenu(title: item.title, children: actions)
+            }
+
         case .addSourceAction, .hints:
             return nil
+        }
+    }
+}
+
+// MARK: - Download Row Cell
+
+/// One download job: cover, title, progress or size, and the actions its phase allows.
+@MainActor
+private final class DownloadRowCell: UICollectionViewCell {
+    static let reuseId = "DownloadRowCell"
+
+    enum Action {
+        case cancel, retry, share, delete
+
+        var title: String {
+            switch self {
+            case .cancel: return "取消"
+            case .retry: return "重试"
+            case .share: return "导出"
+            case .delete: return "删除"
+            }
+        }
+
+        var symbol: String {
+            switch self {
+            case .cancel: return "xmark.circle"
+            case .retry: return "arrow.clockwise"
+            case .share: return "square.and.arrow.up"
+            case .delete: return "trash"
+            }
+        }
+    }
+
+    /// Active jobs can be canceled; finished ones exported (a single file still on disk) or deleted;
+    /// failed or canceled ones retried or deleted.
+    static func actions(for item: CoreDownloadItem) -> [Action] {
+        switch item.phase {
+        case .active: return [.cancel]
+        case .completed: return item.localFile() != nil ? [.share, .delete] : [.delete]
+        case .failed: return [.retry, .delete]
+        }
+    }
+
+    private let cardContainer = UIView()
+    private let artworkView = MediaArtworkView()
+    private let titleLabel = UILabel()
+    private let metaLabel = UILabel()
+    private let progressView = UIProgressView(progressViewStyle: .default)
+    private let buttonStack = UIStackView()
+    private var onAction: ((Action) -> Void)?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        cardContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardContainer)
+        cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: DownloadRowCell, _) in
+            self.cardContainer.applyCardChrome(cornerRadius: Theme.Radius.card)
+        }
+
+        artworkView.translatesAutoresizingMaskIntoConstraints = false
+        artworkView.applyContinuousCorners(8)
+        artworkView.clipsToBounds = true
+
+        titleLabel.font = Theme.Font.cardTitleCompact()
+        titleLabel.textColor = Theme.textPrimary
+        titleLabel.numberOfLines = 2
+        metaLabel.font = Theme.Font.tabularMeta(size: 12, weight: .regular)
+        metaLabel.textColor = Theme.textSecondary
+        metaLabel.numberOfLines = 2
+        progressView.trackTintColor = Theme.surfaceElevated
+
+        buttonStack.axis = .horizontal
+        buttonStack.spacing = 8
+
+        let textStack = UIStackView(arrangedSubviews: [titleLabel, metaLabel, progressView, buttonStack])
+        textStack.axis = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 6
+        textStack.setCustomSpacing(8, after: progressView)
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        cardContainer.addSubview(artworkView)
+        cardContainer.addSubview(textStack)
+        NSLayoutConstraint.activate([
+            cardContainer.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            cardContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            cardContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            artworkView.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor, constant: 12),
+            artworkView.topAnchor.constraint(equalTo: cardContainer.topAnchor, constant: 12),
+            artworkView.bottomAnchor.constraint(lessThanOrEqualTo: cardContainer.bottomAnchor, constant: -12),
+            artworkView.widthAnchor.constraint(equalToConstant: 104),
+            artworkView.heightAnchor.constraint(equalToConstant: 58),
+
+            textStack.leadingAnchor.constraint(equalTo: artworkView.trailingAnchor, constant: 12),
+            textStack.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -12),
+            textStack.topAnchor.constraint(equalTo: cardContainer.topAnchor, constant: 12),
+            textStack.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor, constant: -12),
+            progressView.widthAnchor.constraint(equalTo: textStack.widthAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(item: CoreDownloadItem, card: MediaCard?, onAction: @escaping (Action) -> Void) {
+        self.onAction = onAction
+        artworkView.configure(
+            mood: card?.artworkMood ?? .obsidianEmber,
+            monogram: card?.artworkMonogram ?? "",
+            topLeftText: item.isAudio ? "音频" : nil,
+            showBottomScrim: false,
+            coverURL: card?.coverURL
+        )
+        titleLabel.text = item.title.isEmpty ? item.id : item.title
+
+        let size = { (bytes: Int64) in ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
+        let episode = item.episodeIndex > 0 ? "第 \(item.episodeIndex + 1) 集" : ""
+        progressView.isHidden = item.phase != .active
+        switch item.phase {
+        case .active:
+            let fraction = Float(min(max(item.progress, 0), 1))
+            progressView.progress = fraction
+            progressView.progressTintColor = Theme.accent(for: CoreMediaRepository.mode(item.source))
+            let done = item.bytesTotal > 0 ? "\(size(item.bytesDone)) / \(size(item.bytesTotal))" : size(item.bytesDone)
+            let state = item.status == "queued" ? "等待中" : "\(Int(fraction * 100))%"
+            metaLabel.text = [state, done].joined(separator: " · ")
+            metaLabel.textColor = Theme.textSecondary
+        case .completed:
+            let bytes = max(item.bytesTotal, item.bytesDone)
+            metaLabel.text = [item.author, episode, bytes > 0 ? size(bytes) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+            metaLabel.textColor = Theme.textSecondary
+        case .failed:
+            let reason = item.status == "canceled" ? "已取消" : (item.error.isEmpty ? "下载失败" : "失败：\(item.error)")
+            metaLabel.text = reason
+            metaLabel.textColor = item.status == "canceled" ? Theme.textTertiary : Theme.danger
+        }
+
+        buttonStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for action in Self.actions(for: item) {
+            var config = UIButton.Configuration.gray()
+            config.cornerStyle = .capsule
+            config.buttonSize = .mini
+            config.image = UIImage(systemName: action.symbol)
+            config.imagePadding = 4
+            config.title = action.title
+            config.baseForegroundColor = action == .delete ? Theme.danger : Theme.textPrimary
+            let button = UIButton(configuration: config)
+            button.addAction(UIAction { [weak self] _ in self?.onAction?(action) }, for: .touchUpInside)
+            buttonStack.addArrangedSubview(button)
         }
     }
 }

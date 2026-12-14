@@ -35,10 +35,11 @@ final class CompanionViewController: UIViewController {
 
     private enum AddRow: Int, CaseIterable {
         case scanLAN
+        case scanQR
         case manualPair
     }
 
-    private static let defaultPort = 43220
+    private static let defaultPort = CompanionPairQRParser.defaultPort
 
     init(store: AppStore) {
         self.store = store
@@ -173,8 +174,28 @@ final class CompanionViewController: UIViewController {
         }
     }
 
+    /// The desktop's pairing QR: a full address pairs at once; a bare code pairs with the one peer
+    /// the LAN scan found, else fills the code into the manual form.
+    private func presentQRScanner() {
+        let scanner = CompanionQRScannerViewController(
+            onScan: { [weak self] payload in self?.handleScanned(payload) },
+            onManualEntry: { [weak self] in self?.presentPairingAlert() }
+        )
+        present(scanner, animated: true)
+    }
+
+    private func handleScanned(_ payload: CompanionPairQRPayload) {
+        if !payload.isCodeOnly {
+            pair(host: payload.host, port: payload.port, code: payload.code)
+        } else if let peers = discovered, peers.count == 1 {
+            pair(host: peers[0].host, port: peers[0].port, code: payload.code)
+        } else {
+            presentPairingAlert(code: payload.code)
+        }
+    }
+
     /// Host, port and the 6-digit code the desktop shows; a discovered peer fills in its address.
-    private func presentPairingAlert(prefill: CompanionDevice? = nil) {
+    private func presentPairingAlert(prefill: CompanionDevice? = nil, code: String? = nil) {
         let alert = UIAlertController(
             title: prefill.map { "配对 \($0.name)" } ?? "手动配对桌面 / NAS 伴侣",
             message: "输入桌面端「客厅伴侣」里显示的 6 位配对码",
@@ -195,6 +216,7 @@ final class CompanionViewController: UIViewController {
         }
         alert.addTextField { field in
             field.placeholder = "6 位配对码"
+            field.text = code
             field.keyboardType = .numberPad
         }
         alert.addAction(UIAlertAction(title: "配对并连接", style: .default) { [weak self, weak alert] _ in
@@ -344,6 +366,15 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
                     showsSpinner: isScanning,
                     showsDisclosure: false
                 )
+            case .scanQR:
+                cell.configure(
+                    symbol: "qrcode.viewfinder",
+                    badgeColor: SettingsPalette.teal,
+                    title: "扫码配对",
+                    subtitle: "扫描电脑「客厅伴侣」里的配对二维码，也能从相册选截图",
+                    showsSpinner: false,
+                    showsDisclosure: true
+                )
             case .manualPair:
                 cell.configure(
                     symbol: "plus.square.on.square",
@@ -380,6 +411,8 @@ extension CompanionViewController: UITableViewDataSource, UITableViewDelegate {
             switch row {
             case .scanLAN:
                 triggerLANScan()
+            case .scanQR:
+                presentQRScanner()
             case .manualPair:
                 presentPairingAlert()
             }

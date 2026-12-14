@@ -17,6 +17,8 @@ extension Notification.Name {
 @MainActor
 protocol AudioPlaybackControlling: AnyObject {
     func start(card: MediaCard, episodeIndex: Int)
+    /// Plays a finished download's local session; no core play session, no network.
+    func startOffline(card: MediaCard, session: PlaySessionData)
     func togglePlayPause()
     func seek(seconds: Int)
     func selectEpisode(index: Int)
@@ -108,6 +110,8 @@ final class AppStore {
     private(set) var tvboxSources: [TvboxSourceItem] = []
     private(set) var companionStatus: CompanionStatusSnapshot?
     private(set) var recentSearches: [String] = []
+    /// The core's download jobs, newest first as the core lists them; `download.updated` keeps them current.
+    private(set) var downloads: [CoreDownloadItem] = []
     private var channelsByMode: [ModeID: [ChannelTab]] = [:]
 
     var companions: [CompanionDevice] { companionStatus?.devices ?? [] }
@@ -249,6 +253,10 @@ final class AppStore {
             await refreshHistory()
         case CoreEvent.remoteSourceAdded:
             await refreshTvboxSources()
+        case CoreEvent.downloadUpdated:
+            guard let data = try? CoreJSON.encoder().encode(event.payload),
+                  let item = try? CoreJSON.decoder().decode(CoreDownloadItem.self, from: data) else { return }
+            upsertDownload(item)
         default:
             break
         }
@@ -263,7 +271,8 @@ final class AppStore {
         async let history: Void = refreshHistory()
         async let sources: Void = refreshTvboxSources()
         async let companion: Void = refreshCompanion()
-        _ = await (settings, statuses, history, sources, companion)
+        async let downloads: Void = refreshDownloads()
+        _ = await (settings, statuses, history, sources, companion, downloads)
     }
 
     func refreshModeStatuses() async {
@@ -302,6 +311,63 @@ final class AppStore {
         guard let coreRepository, let snapshot = try? await coreRepository.companionStatus() else { return }
         companionStatus = snapshot
         NotificationCenter.default.post(name: .myDouyinCompanionDidChange, object: self)
+    }
+
+    func refreshDownloads() async {
+        guard let coreClient, let items = try? await coreClient.downloads() else { return }
+        downloads = items
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    // MARK: - Offline downloads
+
+    private func upsertDownload(_ item: CoreDownloadItem) {
+        guard !item.jobId.isEmpty else { return }
+        if let index = downloads.firstIndex(where: { $0.jobId == item.jobId }) {
+            downloads[index] = item
+        } else {
+            downloads.insert(item, at: 0)
+        }
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    /// Queues one episode of `card` (POST /api/v1/downloads); the core fetches it in the background.
+    func enqueueDownload(
+        for card: MediaCard, episodeIndex: Int = 0, episodeId: String = "", routeId: String = "",
+        quality: String = "", audioQuality: String = ""
+    ) async throws {
+        let client = try await self.client()
+        let item = try await client.enqueueDownload(CoreDownloadRequest(
+            source: CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue), id: card.id,
+            title: card.title, subtitle: card.subtitle, author: card.author, cover: client.rawImageURL(card.coverURL),
+            aspect: card.aspect.rawValue, routeId: routeId, episodeIndex: episodeIndex, episodeId: episodeId,
+            quality: quality, audioQuality: audioQuality
+        ))
+        upsertDownload(item)
+    }
+
+    func cancelDownload(jobId: String) async throws {
+        try await client().cancelDownload(jobId: jobId)
+        await refreshDownloads()
+    }
+
+    func retryDownload(jobId: String) async throws {
+        try await client().retryDownload(jobId: jobId)
+        await refreshDownloads()
+    }
+
+    func deleteDownload(jobId: String) async throws {
+        try await client().deleteDownload(jobId: jobId)
+        downloads.removeAll { $0.jobId == jobId }
+        NotificationCenter.default.post(name: .myDouyinLibraryDidChange, object: self)
+    }
+
+    /// Starts a finished audio download in the background player; false when its file is gone.
+    func startOfflineAudio(_ item: CoreDownloadItem) -> Bool {
+        guard let coreRepository, let session = coreRepository.offlineSession(item),
+              let delegate = audioPlaybackDelegate else { return false }
+        delegate.startOffline(card: session.card, session: session)
+        return true
     }
 
     // MARK: - Settings persistence
@@ -752,6 +818,10 @@ struct MockAsyncMediaRepository: AsyncMediaRepository {
     func comments(for card: MediaCard, cursor: String) async throws -> PagedCommentResult {
         let items = await MainActor.run { MockMediaRepository.shared.comments(for: card) }
         return PagedCommentResult(items: items, nextCursor: "", hasMore: false)
+    }
+
+    func postComment(on card: MediaCard, text: String, replyId: String?) async throws -> CommentItem {
+        throw Self.unsupported
     }
 
     func chapter(bookId: String, itemId: String) async throws -> ReadChapterData {

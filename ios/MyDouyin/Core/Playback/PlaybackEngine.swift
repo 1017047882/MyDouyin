@@ -99,6 +99,8 @@ final class PlaybackEngine {
         didSet { if state != oldValue { onStateChange?(state) } }
     }
     private(set) var request: PlaybackRequest?
+    /// A finished download playing locally; Retry reattaches it instead of asking the core.
+    private var offlineSession: PlaySessionData?
     private(set) var rate: Float = 1
 
     var isMuted: Bool {
@@ -175,6 +177,7 @@ final class PlaybackEngine {
         generation += 1
         let token = generation
         self.request = request
+        offlineSession = nil
         state = PlaybackState(isLoading: store.coreRepository != nil, isPlaying: autoplay)
         guard let repository = store.coreRepository else { return }
         let client = store.coreClient
@@ -198,10 +201,30 @@ final class PlaybackEngine {
         }
     }
 
+    /// Plays a finished download from disk or the core's local HLS bundle, without /api/v1/play.
+    /// A nil `session` (the file is gone) shows the error instead.
+    func openOffline(_ session: PlaySessionData?, card: MediaCard, startAt: Int? = nil) {
+        releaseSession(flush: true)
+        generation += 1
+        request = PlaybackRequest(card: card)
+        offlineSession = session
+        state = PlaybackState(isLoading: session != nil, isPlaying: true)
+        guard let session else {
+            state.errorMessage = "离线文件已不存在，请在片库「离线下载」里重新下载"
+            return
+        }
+        attach(session, startAt: startAt)
+    }
+
     /// Opens the last request again, for a Retry button.
     func retry() {
+        let position = state.currentSec > 1 ? Int(state.currentSec) : nil
+        if let offlineSession, let request {
+            openOffline(offlineSession, card: request.card, startAt: position)
+            return
+        }
         guard let request else { return }
-        open(request, startAt: state.currentSec > 1 ? Int(state.currentSec) : nil)
+        open(request, startAt: position)
     }
 
     /// Reopens the current stream at another quality, route or episode, keeping the position for a quality change.
@@ -342,6 +365,7 @@ final class PlaybackEngine {
         releaseSession(flush: true)
         generation += 1
         request = nil
+        offlineSession = nil
         state = PlaybackState()
     }
 
@@ -382,7 +406,8 @@ final class PlaybackEngine {
     }
 
     private func reportProgress(finished: Bool = false, flush: Bool = false) {
-        guard let session = state.session, let request, !session.card.isLive,
+        // A download plays offline: no history entry, nothing for the core to report to the site.
+        guard let session = state.session, let request, !session.card.isLive, offlineSession == nil,
               let client = store.coreClient, let repository = store.coreRepository else { return }
         lastReport = Date()
         let position = PlaybackMath.clampedSeconds(finished ? state.durationSec : currentSeconds, durationSec: state.durationSec)
