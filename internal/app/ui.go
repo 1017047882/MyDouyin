@@ -4932,7 +4932,11 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 		sh.rows = append(sh.rows, commentRow{kind: rowComment, ci: i})
 		if cm.Replies > 0 {
 			if th := sh.threads[cm.ID]; th != nil && th.open {
-				for j := range th.items {
+				n := len(th.items)
+				if !a.isTikTok() {
+					n = th.visibleReplies()
+				}
+				for j := range n {
 					sh.rows = append(sh.rows, commentRow{kind: rowReply, ci: i, ri: j})
 				}
 			}
@@ -5268,7 +5272,7 @@ func (a *app) commentBody(c *ui.Context, sh *sheet, cm dy.Comment, size float32)
 	}
 }
 
-// replyThreadActions renders the reply thread status and 展开 / 展开更多 / 收起 controls.
+// replyThreadActions offers another batch or the short remainder of a thread.
 func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 	th := sh.threads[cm.ID]
 	open := th != nil && th.open
@@ -5292,13 +5296,20 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 		case th.fetching || th.verifying:
 			ui.Text(c, tl("载入中…")).FontSize(cmLink).TextColor(pal.faint)
 			return
-		case !th.done && len(th.items) < cm.Replies:
-			label := "展开更多"
-			if th.msg != "" {
-				label = "重试"
-			}
-			if link("more", label) {
+		case th.msg != "":
+			if link("retry", "重试") {
 				a.moreReplies(th)
+			}
+		case a.isTikTok():
+			if !th.done && len(th.items) < cm.Replies && link("more", "展开更多") {
+				a.moreReplies(th)
+			}
+		default:
+			if label, target := th.nextReplyBatch(cm.Replies); label != "" && link("more", label) {
+				th.limit = target
+				if target > len(th.items) {
+					a.moreReplies(th)
+				}
 			}
 		}
 		if link("close", "收起") {

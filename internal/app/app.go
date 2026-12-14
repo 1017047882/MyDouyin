@@ -2601,6 +2601,7 @@ func (f *sheetFeed) videos() (vs []dy.Video, busy, done bool, msg string) {
 type thread struct {
 	video, cid string // the comment's
 	items      []dy.Comment
+	limit      int // requested prefix after the first batch, including replies still loading
 	next       dy.Pager[dy.Comment]
 	open       bool
 	fetching   bool
@@ -2768,6 +2769,36 @@ func (a *app) prefetchComments(s *slot) {
 	a.moreComments(s.comments)
 }
 
+const (
+	replyBatch = 5
+	replyTail  = 10
+)
+
+func (th *thread) visibleReplies() int {
+	return min(len(th.items), max(replyBatch, th.limit))
+}
+
+// nextReplyBatch uses buffered rows first. Only the short final batch can
+// span the end of the buffer and the next page in one click.
+func (th *thread) nextReplyBatch(total int) (string, int) {
+	loaded := len(th.items)
+	if th.done || th.next == nil {
+		total = loaded
+	}
+	shown := th.visibleReplies()
+	remaining := max(total, loaded) - shown
+	switch {
+	case remaining == 0:
+		return "", 0
+	case remaining <= replyTail:
+		return "全部展开", shown + remaining
+	case shown < loaded:
+		return "继续展开", min(shown+replyBatch, loaded)
+	default:
+		return "继续展开", shown + replyBatch
+	}
+}
+
 // toggleReplies shows the replies to cm under it, or hides them.
 func (a *app) toggleReplies(cm dy.Comment) {
 	sh := a.sheet
@@ -2780,6 +2811,7 @@ func (a *app) toggleReplies(cm dy.Comment) {
 		sh.threads[cm.ID] = th
 	}
 	th.open = !th.open
+	th.limit, th.msg = 0, ""
 	if th.open && len(th.items) == 0 {
 		a.moreReplies(th)
 	}
@@ -2807,7 +2839,7 @@ func appendCommentPage(items, page []dy.Comment) []dy.Comment {
 
 // moreReplies loads the next page of th.
 func (a *app) moreReplies(th *thread) {
-	if th.fetching || th.verifying || th.done {
+	if th.fetching || th.verifying || th.done || th.next == nil {
 		return
 	}
 	sh := a.sheet
@@ -2853,7 +2885,7 @@ func (a *app) moreReplies(th *thread) {
 			th.msg, th.done, th.verified = "", len(cs) == 0, false
 			before := len(th.items)
 			th.items = appendCommentPage(th.items, cs)
-			if !th.done && len(th.items) == before && th.open && a.sheet == sh {
+			if !th.done && th.open && a.sheet == sh && (len(th.items) == before || len(th.items) < th.limit) {
 				a.moreReplies(th)
 			}
 		})
