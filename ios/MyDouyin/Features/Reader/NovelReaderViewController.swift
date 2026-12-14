@@ -192,18 +192,21 @@ final class NovelReaderViewController: UIViewController {
         readingColumn.addArrangedSubview(chapterNavRow)
 
         let maxMeasure = readingColumn.widthAnchor.constraint(lessThanOrEqualToConstant: 660)
+        let maxFrameWidth = readingColumn.widthAnchor.constraint(lessThanOrEqualTo: scrollView.frameLayoutGuide.widthAnchor, constant: -44)
         let fullWidth = readingColumn.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor, constant: -44)
-        fullWidth.priority = .defaultHigh
+        fullWidth.priority = UILayoutPriority(999)
 
         NSLayoutConstraint.activate([
             scrollView.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
             scrollView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             scrollView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             scrollView.bottomAnchor.constraint(equalTo: footerBar.topAnchor),
+            scrollView.contentLayoutGuide.widthAnchor.constraint(equalTo: scrollView.frameLayoutGuide.widthAnchor),
 
             readingColumn.topAnchor.constraint(equalTo: scrollView.contentLayoutGuide.topAnchor, constant: 12),
             readingColumn.bottomAnchor.constraint(equalTo: scrollView.contentLayoutGuide.bottomAnchor, constant: -24),
             readingColumn.centerXAnchor.constraint(equalTo: scrollView.frameLayoutGuide.centerXAnchor),
+            maxFrameWidth,
             fullWidth,
             maxMeasure,
         ])
@@ -613,7 +616,12 @@ final class NovelReaderViewController: UIViewController {
         guard let repository = store.coreRepository else { return }
         let requested = currentChapterIndex
         let resumes = requested == 0 || requested == max(0, book.episode - 1)
-        if resumes { loadChapter(itemId: "", direction: 0) }
+        if resumes {
+            loadChapter(itemId: "", direction: 0)
+        } else {
+            isChapterLoading = true
+            loadingSpinner.startAnimating()
+        }
         let book = book
         Task { [weak self] in
             let detail = try? await repository.detail(for: book)

@@ -16,6 +16,7 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         AppPlatformChrome.configureWindowScene(windowScene)
 
         let store = AppStore.shared
+        AudioPlaybackManager.shared.install()
         store.bootstrapCore()
         let router = AppRouter(store: store)
         self.router = router

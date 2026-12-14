@@ -40,6 +40,13 @@ final class RemoteImageLoader {
     }
 }
 
+/// `UIImageView` whose loaded bitmap size never overrides its card's aspect-ratio constraints.
+private final class NonIntrinsicImageView: UIImageView {
+    override var intrinsicContentSize: CGSize {
+        CGSize(width: UIView.noIntrinsicMetric, height: UIView.noIntrinsicMetric)
+    }
+}
+
 /// Editorial cover artwork view with seeded atmospheric compositions for offline mock previews
 /// and seamless async URL image display once the Go core image proxy is attached.
 @MainActor
@@ -49,8 +56,8 @@ final class MediaArtworkView: UIView {
     private let sheenLayer = CAGradientLayer()
     private let decorativeRingLayer = CAShapeLayer()
     private let bookSpineView = UIView()
-    private let imageView = UIImageView()
-    private let remoteImageView = UIImageView()
+    private let imageView = NonIntrinsicImageView()
+    private let remoteImageView = NonIntrinsicImageView()
     private let remoteLoader = RemoteImageLoader()
     private let bottomScrimLayer = CAGradientLayer()
 
@@ -390,7 +397,7 @@ final class PillBadgeView: UIView {
 final class AvatarBadgeView: UIView {
     private let gradient = CAGradientLayer()
     private let initialLabel = UILabel()
-    private let imageView = UIImageView()
+    private let imageView = NonIntrinsicImageView()
     private let remoteLoader = RemoteImageLoader()
 
     override init(frame: CGRect) {

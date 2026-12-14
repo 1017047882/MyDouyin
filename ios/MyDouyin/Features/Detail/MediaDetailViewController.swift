@@ -1504,7 +1504,8 @@ final class MediaDetailViewController: UIViewController {
                     trailingParts.append(detail.year)
                 }
                 if card.totalEpisodes > 1 {
-                    trailingParts.append("全 \(episodesCount) \(episodeUnit)")
+                    let count = max(episodesCount, card.totalEpisodes)
+                    trailingParts.append("全 \(count) \(episodeUnit)")
                 } else if !card.formattedDuration.isEmpty {
                     trailingParts.append(card.formattedDuration)
                 } else if !detail.area.isEmpty {

@@ -1152,6 +1152,7 @@ final class BrowseViewController: UIViewController {
         let cursor = reset ? "" : state.nextCursor
         feedTasks[key] = Task { [weak self] in
             guard let self else { return }
+            var appendedItems: [MediaCard] = []
             do {
                 let page = try await self.store.media().feed(
                     mode: key.mode, channelId: key.channelId, cursor: cursor, filter: key.filter
@@ -1165,7 +1166,8 @@ final class BrowseViewController: UIViewController {
                     next.items = page.snapshot.gridItems
                 } else {
                     let seen = Set(next.items.map { "\($0.source.rawValue)/\($0.id)" })
-                    next.items += page.snapshot.gridItems.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
+                    appendedItems = page.snapshot.gridItems.filter { !seen.contains("\($0.source.rawValue)/\($0.id)") }
+                    next.items += appendedItems
                 }
                 next.nextCursor = page.nextCursor
                 next.hasMore = page.hasMore && !page.nextCursor.isEmpty
@@ -1183,7 +1185,11 @@ final class BrowseViewController: UIViewController {
                 self.refreshControl.endRefreshing()
             }
             if key == self.currentFeedKey {
-                self.reloadFeedContent(scrollToTop: false)
+                if !reset, self.isShowingImmersiveSwipe, let swipeVC = self.embeddedSwipeVC {
+                    swipeVC.appendItems(appendedItems)
+                } else {
+                    self.reloadFeedContent(scrollToTop: false)
+                }
             }
         }
     }
@@ -1261,7 +1267,14 @@ final class BrowseViewController: UIViewController {
 
     private func mountOrReloadEmbeddedSwipe(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int) {
         let clearance = mainShell?.compactTabBarClearance ?? 0
+        let requestMore: () -> Void = { [weak self] in
+            guard let self, let key = self.currentFeedKey else { return }
+            let state = self.feedStates[key] ?? FeedState()
+            guard state.hasMore, !state.isLoading else { return }
+            self.loadFeed(key, reset: false)
+        }
         if let existing = embeddedSwipeVC {
+            existing.onNeedMoreItems = requestMore
             existing.bottomOverlayInset = clearance
             existing.reload(items: items, kind: kind, startIndex: startIndex)
             if existing.parent !== self {
@@ -1276,6 +1289,7 @@ final class BrowseViewController: UIViewController {
                 store: store,
                 router: router
             )
+            swipeVC.onNeedMoreItems = requestMore
             swipeVC.bottomOverlayInset = clearance
             embeddedSwipeVC = swipeVC
             attachEmbeddedSwipe(swipeVC)
