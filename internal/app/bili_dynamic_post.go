@@ -243,7 +243,7 @@ func (a *app) biliPostText(c *ui.Context, b *biliApp, title, text string, segs [
 	}
 	if biliDynamicHasEmote(segs) {
 		spans, pics := biliEmoteSpans(b, segs, 15)
-		ui.RichText(c, spans...).FontSize(15).LineHeight(1.65).TextColor(pal.text).DrawObjects(pics.draw).Selectable()
+		ui.RichText(c, spans...).FontSize(15).LineHeight(1.65).TextColor(pal.text).Label(rawStr(text)).DrawObjects(pics.draw).Selectable()
 		return
 	}
 	ui.Text(c, rawStr(text)).FontSize(15).LineHeight(1.65).TextColor(pal.text).Selectable()
@@ -279,9 +279,13 @@ func biliEmoteSpans(b *biliApp, segs []bili.CommentSegment, size float32) ([]ui.
 
 func (a *app) biliDynamicEmoteText(c *ui.Context, b *biliApp, segs []bili.CommentSegment, size float32, lines int) ui.Element {
 	spans, pics := biliEmoteSpans(b, segs, size)
+	var label strings.Builder
+	for _, s := range segs {
+		label.WriteString(s.Text)
+	}
 	// Not Selectable: this is drawn inside a card's cover button, and a
 	// selectable text would swallow the click that opens the post.
-	rt := ui.RichText(c, spans...).FontSize(size).DrawObjects(pics.draw).PassThrough()
+	rt := ui.RichText(c, spans...).FontSize(size).Label(rawStr(label.String())).DrawObjects(pics.draw).PassThrough()
 	if lines > 0 {
 		rt.MaxLines(lines)
 	}

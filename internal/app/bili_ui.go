@@ -1457,7 +1457,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 		}
 		titleBtn.Children(func() {
 			ui.Box(c).MinHeight(onOff(spec.wide, float32(44), 40)).Children(func() {
-				if !textPost && v.Dynamic != nil && biliDynamicHasEmote(v.Dynamic.TextSegments) {
+				if !textPost && v.Dynamic != nil && v.Dynamic.Title == "" && biliDynamicHasEmote(v.Dynamic.TextSegments) {
 					a.biliDynamicEmoteText(c, b, v.Dynamic.TextSegments, spec.titleSize, 2).FontWeight(600).LineHeight(1.42).TextColor(titleColor)
 				} else {
 					ui.Text(c, tl(displayTitle)).FontSize(spec.titleSize).FontWeight(600).LineHeight(1.42).TextColor(titleColor).MaxLines(2)

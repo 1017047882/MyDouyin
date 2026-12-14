@@ -340,7 +340,7 @@ func (it *rawDynamicItem) card(includeText bool) (Video, bool) {
 		switch {
 		case nd.Emoji != nil && strings.TrimSpace(nd.Emoji.IconURL) != "":
 			textSegs = append(textSegs, CommentSegment{Kind: SegmentEmote, Text: nd.Text, URL: NormalizeImageURL(nd.Emoji.IconURL)})
-		case strings.TrimSpace(nd.Text) != "":
+		case nd.Text != "":
 			textSegs = append(textSegs, CommentSegment{Kind: SegmentText, Text: nd.Text})
 		}
 	}
