@@ -2352,7 +2352,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 					upper.MarginBottom(-62)
 				}
 				upper.Children(func() {
-					if a.caption(c, p, s, bounds.H, alpha, wantControls) {
+					if a.caption(c, p, s, bounds.H-barH, alpha, wantControls) {
 						overlayHovered = true
 					}
 					if !s.v.IsReplay() && a.rail(c, p, s, bounds.H-barH, alpha, wantControls) {
@@ -2537,19 +2537,34 @@ func (s *slot) clearDanmaku() {
 	s.danmaku, s.dm = nil, dmField{}
 }
 
-// caption is the author, the day and the text, over the foot of the video;
-// the fade keeps it readable over a bright frame. It fades with the controls
-// and reports whether an interactive button inside it is hovered.
+// Douyin videos keep the caption above the mini progress bar when idle.
+// Other media fade the caption with the controls.
 func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, active bool) bool {
 	if isLocalVideo(s.v) {
 		return a.localCaption(c, s, stageH, alpha, active)
 	}
-	if alpha <= 0.01 && !active {
+	left, bottom := float32(18), float32(6)
+	if a.mode == modeDouyin && s.v.Live == nil && !s.v.IsAlbum() {
+		if a.theater && stageH < 240 && (active || alpha > 0.01) {
+			// In short windows the caption can reach the theater back button.
+			padL, _ := a.windowButtonsInset(c, 16)
+			left = padL + 40
+		}
+		bottom = 1
+		if !active && alpha <= 0.01 {
+			bottom = 7 // 3 DIP mini progress and 4 DIP clearance
+		}
+		alpha = 1
+	} else if alpha <= 0.01 && !active {
 		return false
 	}
-	col := ui.Column(c.Key("caption")).Absolute().Left(0).Right(0).Bottom(0).Padding(64, 96, 6, 18).Gap(6).
+	col := ui.Column(c.Key("caption")).Absolute().Left(0).Right(0).Bottom(0).Padding(64, 96, bottom, left).Gap(4).
 		Opacity(alpha).Translate(0, (1-alpha)*8).
 		Gradient(ui.RGBA(0, 0, 0, 0), ui.RGBA(0, 0, 0, 0.55), 180)
+	compact := stageH < 100
+	if compact {
+		col.Gap(0)
+	}
 	if !active {
 		col.PassThrough()
 	}
@@ -2557,12 +2572,12 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 	col.Children(func() {
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := "@" + s.v.Author
-			b := ui.ButtonBase(c.Key("author")).FocusRing(false).Label(tl(name))
+			b := ui.ButtonBase(c.Key("author")).Shrink(1).MinWidth(0).FocusRing(false).Label(tl(name))
 			if b.Hovered() {
 				hovered = true
 			}
 			b.Children(func() {
-				t := ui.Text(c, tl(name)).FontSize(16).FontWeight(700).TextColor(white).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4))
+				t := ui.Text(c, tl(name)).SingleLine().Shrink(1).MinWidth(0).FontSize(16).FontWeight(700).TextColor(white).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.4))
 				if b.Hovered() {
 					t.Underline()
 				}
@@ -2575,13 +2590,28 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				when = "直播中"
 			}
 			ui.Text(c, tl("· "+when)).FontSize(12.5).TextColor(ui.RGBA(255, 255, 255, 0.6))
+			if compact && s.v.Mix.ID != "" {
+				b := ui.ButtonBase(c.Key("mix")).Label(tl("合集：" + s.v.Mix.Name)).PaddingX(6).FocusRing(false)
+				b.Children(func() { ui.Icon(c, iconLayers).Size(16, 16).TextColor(white) })
+				hovered = hovered || b.Hovered()
+				if b.Clicked() {
+					a.toggleVideoSheet(s, sheetTabMix)
+				}
+			}
 		})
 		descText := s.v.Desc
 		if a.isTikTok() && s.descShowTrans && s.descTrans != "" {
 			descText = s.descTrans
 		}
+		translate := a.isTikTok() && strings.TrimSpace(s.v.Desc) != "" && !tiktok.IsMostlyChinese(s.v.Desc)
+		if translate {
+			stageH -= 24
+		}
+		if !compact && s.v.Mix.ID != "" {
+			stageH -= 38
+		}
 		a.captionDesc(c, p, s, descText, a.isTikTok(), stageH, &hovered)
-		if a.isTikTok() && strings.TrimSpace(s.v.Desc) != "" && !tiktok.IsMostlyChinese(s.v.Desc) {
+		if translate {
 			label := "查看翻译"
 			switch {
 			case s.descTranslating:
@@ -2604,7 +2634,7 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 				a.toggleDescTranslation(s)
 			}
 		}
-		if m := s.v.Mix; m.ID != "" {
+		if m := s.v.Mix; !compact && m.ID != "" {
 			text := "合集 · " + m.Name
 			if m.Episode > 0 {
 				text += fmt.Sprintf(" · 第%d集", m.Episode)
@@ -2651,23 +2681,32 @@ func (a *app) captionDesc(c *ui.Context, p *page, s *slot, descText string, plai
 	}
 	a.descScrollHit = false
 	paraKey := "caption-desc:" + s.v.ID
+	compact := stageH < 100
 	if !s.descOpen {
-		para := draw(paraKey, 2)
 		if s.descMeasured != descText {
 			s.descMeasured = descText
 			c.After(0)
 		}
-		if para.Truncated() && captionToggleButton(c, "caption-expand:"+s.v.ID, "展开", hovered) {
-			s.descOpen = true
-			s.descScroll = ui.ScrollState{}
+		collapsed := func() {
+			para := draw(paraKey, onOff(compact, 1, 2))
+			if compact {
+				para.Grow(1).Basis(0).MinWidth(0)
+			}
+			if para.Truncated() && captionToggleButton(c, "caption-expand:"+s.v.ID, "展开", hovered) {
+				s.descOpen = true
+				s.descScroll = ui.ScrollState{}
+			}
+		}
+		if compact {
+			ui.Row(c).AlignItems(ui.Center).Children(collapsed)
+		} else {
+			collapsed()
 		}
 		return
 	}
 
-	maxH := float32(220)
-	if stageH > 0 {
-		maxH = min(float32(280), max(float32(120), stageH*0.42))
-	}
+	// Leave space for the author, the collapse button and the box padding.
+	maxH := max(float32(20), min(280, stageH*0.42, stageH-80))
 	box := ui.Column(c.Key("caption-unfolded:"+s.v.ID)).FillWidth().Gap(6).Padding(8, 10).Radius(10).
 		Background(ui.RGBA(0, 0, 0, 0.52)).
 		HandleInput(func(ev ui.InputEvent) bool {
@@ -2676,12 +2715,22 @@ func (a *app) captionDesc(c *ui.Context, p *page, s *slot, descText string, plai
 			}
 			return false
 		})
+	if compact {
+		// Put the toggle beside the scroll area to keep the author in view.
+		box.Row().Padding(0, 4)
+		maxH = max(20, stageH-24)
+	}
 	if box.Hovered() && hovered != nil {
 		*hovered = true
 	}
 	box.Children(func() {
-		ui.Scroll(c.Key("caption-scroll:" + s.v.ID)).MaxHeight(maxH).FillWidth().
-			AlignItems(ui.Stretch).TrackScroll(&s.descScroll).Children(func() {
+		scroll := ui.Scroll(c.Key("caption-scroll:" + s.v.ID)).MaxHeight(maxH)
+		if compact {
+			scroll.Grow(1).Basis(0).MinWidth(0)
+		} else {
+			scroll.FillWidth()
+		}
+		scroll.AlignItems(ui.Stretch).TrackScroll(&s.descScroll).Children(func() {
 			draw(paraKey+":open", 0)
 		})
 		if captionToggleButton(c, "caption-collapse:"+s.v.ID, "收起", hovered) {
