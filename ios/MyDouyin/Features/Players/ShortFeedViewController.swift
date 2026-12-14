@@ -74,15 +74,18 @@ final class ShortFeedViewController: UIViewController {
     private var collectionView: UICollectionView!
 
     // Top floating HUD (modal only; hidden when embedded == true)
+    private let topScrimView = ShortFeedTopScrimView()
     private let topBar = ShortFeedPassThroughView()
-    private let backButton = UIButton(type: .system)
-    private let centerModePill = UIView()
+    private let backButton = ShortFeedGlassCircleButton(systemName: "chevron.backward")
+    private let centerModePill = ShortFeedGlassCapsuleControl(interactive: false)
     private let centerModeIconView = UIImageView()
     private let centerModeTitleLabel = UILabel()
-    private let centerBingeStack = UIStackView()
+    private let centerBingePill = ShortFeedGlassCapsuleControl(interactive: true)
     private let centerDramaTitleLabel = UILabel()
-    private let centerEpisodePill = PillBadgeView()
-    private let cleanScreenButton = UIButton(type: .system)
+    private let centerBingeDivider = UIView()
+    private let centerEpisodeLabel = UILabel()
+    private let centerEpisodeChevron = UIImageView()
+    private let cleanScreenButton = ShortFeedGlassCircleButton(systemName: "eye")
 
     // Per-item ephemeral interaction state
     private var likedStateById: [String: Bool] = [:]
@@ -381,27 +384,27 @@ final class ShortFeedViewController: UIViewController {
     }
 
     private func setupTopHUD() {
+        topScrimView.isUserInteractionEnabled = false
+        topScrimView.isHidden = embedded
+        topScrimView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(topScrimView)
+
         topBar.translatesAutoresizingMaskIntoConstraints = false
         topBar.isHidden = embedded
         view.addSubview(topBar)
 
-        configureTopCircleButton(backButton, systemName: "chevron.backward")
         backButton.accessibilityLabel = "返回"
         backButton.addTarget(self, action: #selector(didTapBack), for: .touchUpInside)
 
-        configureTopCircleButton(cleanScreenButton, systemName: "eye")
         cleanScreenButton.accessibilityLabel = "切换清屏模式"
         cleanScreenButton.addTarget(self, action: #selector(didTapCleanScreen), for: .touchUpInside)
 
         // Mode pill (shortVideo / dramaRecommend modal presentation)
-        centerModePill.backgroundColor = UIColor(white: 0.08, alpha: 0.44)
-        centerModePill.applyContinuousCorners(16)
-        centerModePill.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
-        centerModePill.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
         centerModePill.translatesAutoresizingMaskIntoConstraints = false
+        centerModePill.isUserInteractionEnabled = false
 
         centerModeIconView.contentMode = .scaleAspectFit
-        centerModeIconView.applyContinuousCorners(5)
+        centerModeIconView.applyContinuousCorners(4.5)
         centerModeIconView.clipsToBounds = true
         centerModeIconView.translatesAutoresizingMaskIntoConstraints = false
 
@@ -409,33 +412,58 @@ final class ShortFeedViewController: UIViewController {
         centerModeTitleLabel.textColor = .white
         centerModeTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        centerModePill.addSubview(centerModeIconView)
-        centerModePill.addSubview(centerModeTitleLabel)
+        centerModePill.contentContainer.addSubview(centerModeIconView)
+        centerModePill.contentContainer.addSubview(centerModeTitleLabel)
 
-        // Binge center title + tabular episode pill (dramaBinge modal presentation)
-        centerBingeStack.axis = .horizontal
-        centerBingeStack.alignment = .center
-        centerBingeStack.spacing = 8
-        centerBingeStack.translatesAutoresizingMaskIntoConstraints = false
+        // Unified frosted glass binge capsule: title | 第 X / Y 集 ⌄ (tappable to pick episode)
+        centerBingePill.translatesAutoresizingMaskIntoConstraints = false
+        centerBingePill.accessibilityLabel = "选集"
+        centerBingePill.addTarget(self, action: #selector(didTapTopBingePill), for: .touchUpInside)
 
-        centerDramaTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        centerDramaTitleLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
         centerDramaTitleLabel.textColor = .white
         centerDramaTitleLabel.lineBreakMode = .byTruncatingTail
         centerDramaTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        applySoftDropShadow(to: centerDramaTitleLabel)
+        centerDramaTitleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        centerEpisodePill.setContentCompressionResistancePriority(.required, for: .horizontal)
-        centerEpisodePill.setContentHuggingPriority(.required, for: .horizontal)
+        centerBingeDivider.backgroundColor = UIColor(white: 1.0, alpha: 0.32)
+        centerBingeDivider.isUserInteractionEnabled = false
+        centerBingeDivider.translatesAutoresizingMaskIntoConstraints = false
 
-        centerBingeStack.addArrangedSubview(centerDramaTitleLabel)
-        centerBingeStack.addArrangedSubview(centerEpisodePill)
+        centerEpisodeLabel.font = Theme.Font.tabularMeta(size: 12.5, weight: .medium)
+        centerEpisodeLabel.textColor = UIColor(white: 1.0, alpha: 0.86)
+        centerEpisodeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        centerEpisodeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        centerEpisodeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        centerEpisodeChevron.image = UIImage(
+            systemName: "chevron.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .semibold)
+        )
+        centerEpisodeChevron.tintColor = UIColor(white: 1.0, alpha: 0.62)
+        centerEpisodeChevron.contentMode = .scaleAspectFit
+        centerEpisodeChevron.setContentCompressionResistancePriority(.required, for: .horizontal)
+        centerEpisodeChevron.setContentHuggingPriority(.required, for: .horizontal)
+        centerEpisodeChevron.translatesAutoresizingMaskIntoConstraints = false
+
+        let bingeContent = centerBingePill.contentContainer
+        bingeContent.addSubview(centerDramaTitleLabel)
+        bingeContent.addSubview(centerBingeDivider)
+        bingeContent.addSubview(centerEpisodeLabel)
+        bingeContent.addSubview(centerEpisodeChevron)
 
         topBar.addSubview(backButton)
         topBar.addSubview(centerModePill)
-        topBar.addSubview(centerBingeStack)
+        topBar.addSubview(centerBingePill)
         topBar.addSubview(cleanScreenButton)
 
+        let hairline = 1.0 / max(traitCollection.displayScale, 1)
         NSLayoutConstraint.activate([
+            topScrimView.topAnchor.constraint(equalTo: view.topAnchor),
+            topScrimView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            topScrimView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            topScrimView.bottomAnchor.constraint(equalTo: topBar.bottomAnchor, constant: 38),
+
             topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
             topBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Theme.Space.lg),
             topBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Theme.Space.lg),
@@ -443,48 +471,50 @@ final class ShortFeedViewController: UIViewController {
 
             backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
             backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            backButton.widthAnchor.constraint(equalToConstant: 40),
-            backButton.heightAnchor.constraint(equalToConstant: 40),
+            backButton.widthAnchor.constraint(equalToConstant: 38),
+            backButton.heightAnchor.constraint(equalToConstant: 38),
 
             cleanScreenButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
             cleanScreenButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            cleanScreenButton.widthAnchor.constraint(equalToConstant: 40),
-            cleanScreenButton.heightAnchor.constraint(equalToConstant: 40),
+            cleanScreenButton.widthAnchor.constraint(equalToConstant: 38),
+            cleanScreenButton.heightAnchor.constraint(equalToConstant: 38),
 
             centerModePill.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
             centerModePill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            centerModePill.heightAnchor.constraint(equalToConstant: 32),
+            centerModePill.heightAnchor.constraint(equalToConstant: 36),
+            centerModePill.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 10),
+            centerModePill.trailingAnchor.constraint(lessThanOrEqualTo: cleanScreenButton.leadingAnchor, constant: -10),
 
-            centerModeIconView.leadingAnchor.constraint(equalTo: centerModePill.leadingAnchor, constant: 6),
-            centerModeIconView.centerYAnchor.constraint(equalTo: centerModePill.centerYAnchor),
-            centerModeIconView.widthAnchor.constraint(equalToConstant: 20),
-            centerModeIconView.heightAnchor.constraint(equalToConstant: 20),
+            centerModeIconView.leadingAnchor.constraint(equalTo: centerModePill.contentContainer.leadingAnchor, constant: 8),
+            centerModeIconView.centerYAnchor.constraint(equalTo: centerModePill.contentContainer.centerYAnchor),
+            centerModeIconView.widthAnchor.constraint(equalToConstant: 18),
+            centerModeIconView.heightAnchor.constraint(equalToConstant: 18),
 
             centerModeTitleLabel.leadingAnchor.constraint(equalTo: centerModeIconView.trailingAnchor, constant: 7),
-            centerModeTitleLabel.trailingAnchor.constraint(equalTo: centerModePill.trailingAnchor, constant: -11),
-            centerModeTitleLabel.centerYAnchor.constraint(equalTo: centerModePill.centerYAnchor),
+            centerModeTitleLabel.trailingAnchor.constraint(equalTo: centerModePill.contentContainer.trailingAnchor, constant: -13),
+            centerModeTitleLabel.centerYAnchor.constraint(equalTo: centerModePill.contentContainer.centerYAnchor),
 
-            centerBingeStack.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
-            centerBingeStack.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
-            centerBingeStack.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 10),
-            centerBingeStack.trailingAnchor.constraint(lessThanOrEqualTo: cleanScreenButton.leadingAnchor, constant: -10),
+            centerBingePill.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            centerBingePill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            centerBingePill.heightAnchor.constraint(equalToConstant: 36),
+            centerBingePill.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 10),
+            centerBingePill.trailingAnchor.constraint(lessThanOrEqualTo: cleanScreenButton.leadingAnchor, constant: -10),
+
+            centerDramaTitleLabel.leadingAnchor.constraint(equalTo: bingeContent.leadingAnchor, constant: 14),
+            centerDramaTitleLabel.centerYAnchor.constraint(equalTo: bingeContent.centerYAnchor),
+
+            centerBingeDivider.leadingAnchor.constraint(equalTo: centerDramaTitleLabel.trailingAnchor, constant: 8),
+            centerBingeDivider.centerYAnchor.constraint(equalTo: bingeContent.centerYAnchor),
+            centerBingeDivider.widthAnchor.constraint(equalToConstant: hairline),
+            centerBingeDivider.heightAnchor.constraint(equalToConstant: 12),
+
+            centerEpisodeLabel.leadingAnchor.constraint(equalTo: centerBingeDivider.trailingAnchor, constant: 8),
+            centerEpisodeLabel.centerYAnchor.constraint(equalTo: bingeContent.centerYAnchor),
+
+            centerEpisodeChevron.leadingAnchor.constraint(equalTo: centerEpisodeLabel.trailingAnchor, constant: 4),
+            centerEpisodeChevron.trailingAnchor.constraint(equalTo: bingeContent.trailingAnchor, constant: -12),
+            centerEpisodeChevron.centerYAnchor.constraint(equalTo: bingeContent.centerYAnchor),
         ])
-    }
-
-    private func configureTopCircleButton(_ button: UIButton, systemName: String) {
-        var config = UIButton.Configuration.filled()
-        config.baseBackgroundColor = UIColor(white: 0.08, alpha: 0.42)
-        config.baseForegroundColor = .white
-        config.cornerStyle = .capsule
-        config.image = UIImage(
-            systemName: systemName,
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        )
-        button.configuration = config
-        button.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
-        button.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
-        button.applyContinuousCorners(20)
-        button.translatesAutoresizingMaskIntoConstraints = false
     }
 
     private func updateTopHUDForCurrentPage() {
@@ -492,44 +522,33 @@ final class ShortFeedViewController: UIViewController {
         switch pages[currentIndex] {
         case .shortVideo(let card):
             centerModePill.isHidden = false
-            centerBingeStack.isHidden = true
+            centerBingePill.isHidden = true
             centerModeIconView.image = UIImage(named: card.source.iconAssetName)
             let suffix = card.source == .tiktok ? "For You" : "推荐"
             centerModeTitleLabel.text = "\(card.source.label) · \(suffix)"
 
         case .dramaRecommend(let card):
             centerModePill.isHidden = false
-            centerBingeStack.isHidden = true
+            centerBingePill.isHidden = true
             centerModeIconView.image = UIImage(named: card.source.iconAssetName)
             centerModeTitleLabel.text = "\(card.source.label) · 刷剧"
 
         case .dramaBingeEpisode(let card, _, let episode, let totalEpisodes, _):
             centerModePill.isHidden = true
-            centerBingeStack.isHidden = false
+            centerBingePill.isHidden = false
             centerDramaTitleLabel.text = card.title
-            centerEpisodePill.configure(
-                text: "第 \(episode.index + 1) / \(totalEpisodes) 集",
-                fill: UIColor(white: 1.0, alpha: 0.16),
-                ink: .white
-            )
+            centerEpisodeLabel.text = "第 \(episode.index + 1) / \(totalEpisodes) 集"
         }
     }
 
     private func updateCleanScreenChrome(animated: Bool) {
         guard !embedded else { return }
-        var config = cleanScreenButton.configuration
-        config?.image = UIImage(
-            systemName: isCleanScreen ? "eye.slash" : "eye",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
-        )
-        config?.baseBackgroundColor = isCleanScreen
-            ? UIColor(white: 1.0, alpha: 0.22)
-            : UIColor(white: 0.08, alpha: 0.42)
-        cleanScreenButton.configuration = config
+        cleanScreenButton.setSymbol(isCleanScreen ? "eye.slash" : "eye", active: isCleanScreen)
 
         let apply = {
+            self.topScrimView.alpha = self.isCleanScreen ? 0 : 1
             self.centerModePill.alpha = self.isCleanScreen ? 0 : 1
-            self.centerBingeStack.alpha = self.isCleanScreen ? 0 : 1
+            self.centerBingePill.alpha = self.isCleanScreen ? 0 : 1
             self.backButton.alpha = self.isCleanScreen ? 0.55 : 1
         }
         if animated {
@@ -747,6 +766,14 @@ final class ShortFeedViewController: UIViewController {
 
     @objc private func didTapCleanScreen() {
         toggleCleanScreen()
+    }
+
+    @objc private func didTapTopBingePill() {
+        guard pages.indices.contains(currentIndex),
+              case .dramaBingeEpisode(let card, let detail, let episode, _, _) = pages[currentIndex] else { return }
+        presentEpisodeSheet(for: card, detail: detail, activeEpisodeIndex: episode.index) { [weak self] pickedIndex in
+            self?.scrollToPage(pickedIndex, animated: true)
+        }
     }
 
     @objc private func handleLibraryDidChange() {
@@ -1828,7 +1855,6 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaBadgePill.isHidden = true
         dramaTitleLabel.isHidden = true
         captionLabel.isHidden = false
-        audioMetaLabel.isHidden = false
 
         let authorAttr = NSMutableAttributedString(
             string: "@\(card.author)",
@@ -1853,14 +1879,19 @@ private final class ShortFeedCell: UICollectionViewCell {
         captionLabel.numberOfLines = 2
         captionLabel.text = card.subtitle.isEmpty ? card.title : "\(card.title)  \(card.subtitle)"
 
-        if card.source == .tiktok {
-            audioMetaLabel.text = showBilingualCaption
-                ? "CC 双语字幕 · ♪ 原声 · \(card.author)"
-                : "♪ 原声 · \(card.author)"
-        } else if card.totalEpisodes > 1 {
-            audioMetaLabel.text = "♪ 原声 · \(card.author) · 合集 \(card.totalEpisodes) 集"
+        var metaTags: [String] = []
+        if card.source == .tiktok && showBilingualCaption {
+            metaTags.append("CC 双语字幕")
+        }
+        if card.totalEpisodes > 1 {
+            metaTags.append("合集 · 共 \(card.totalEpisodes) 集")
+        }
+        if metaTags.isEmpty {
+            audioMetaLabel.text = nil
+            audioMetaLabel.isHidden = true
         } else {
-            audioMetaLabel.text = "♪ 原声 · \(card.author)"
+            audioMetaLabel.text = metaTags.joined(separator: " · ")
+            audioMetaLabel.isHidden = false
         }
 
         updatePlaybackTime(elapsed: elapsedSec, duration: totalDurationSec)
@@ -1896,20 +1927,21 @@ private final class ShortFeedCell: UICollectionViewCell {
         episodesLabel.text = "选集"
         shareCountLabel.text = "分享"
 
-        // Meta visibility: avoid repeating total episode count across badge, subtitle and drama bar.
+        // Meta visibility: avoid repeating platform name or total episode count across badge, subtitle and drama bar.
+        let cleanCategory = Self.nonRedundantDramaSubtitle(card.categoryTag, source: card.source, title: card.title)
         authorButton.isHidden = true
-        dramaBadgePill.isHidden = card.categoryTag.isEmpty
+        dramaBadgePill.isHidden = cleanCategory.isEmpty
         dramaTitleLabel.isHidden = false
         audioMetaLabel.isHidden = true
 
         let total = max(card.totalEpisodes, 1)
         dramaBadgeDot.backgroundColor = currentAccent
-        dramaBadgeLabel.text = card.categoryTag
+        dramaBadgeLabel.text = cleanCategory
 
         dramaTitleLabel.font = .systemFont(ofSize: 18, weight: .bold)
         dramaTitleLabel.text = card.title
 
-        let cleanSub = Self.nonRedundantDramaSubtitle(card.subtitle)
+        let cleanSub = Self.nonRedundantDramaSubtitle(card.subtitle, source: card.source, title: card.title)
         captionLabel.isHidden = cleanSub.isEmpty
         captionLabel.font = .systemFont(ofSize: 13, weight: .regular)
         captionLabel.textColor = UIColor(white: 1.0, alpha: 0.82)
@@ -1958,7 +1990,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         episodesLabel.text = "选集"
         shareCountLabel.text = "分享"
 
-        // Meta visibility: top bar already carries "第 X / Y 集", so keep bottom HUD quiet and non-redundant.
+        // Meta visibility: top bar carries "第 X / Y 集", keep bottom HUD quiet without redundant platform labels.
         authorButton.isHidden = true
         dramaBadgePill.isHidden = true
         dramaTitleLabel.isHidden = false
@@ -1974,11 +2006,12 @@ private final class ShortFeedCell: UICollectionViewCell {
         if !cleanQuality.isEmpty {
             captionParts.append(cleanQuality)
         }
-        let cleanSub = Self.nonRedundantDramaSubtitle(card.subtitle)
+        let cleanSub = Self.nonRedundantDramaSubtitle(card.subtitle, source: card.source, title: card.title)
+        let cleanCategory = Self.nonRedundantDramaSubtitle(card.categoryTag, source: card.source, title: card.title)
         if !cleanSub.isEmpty {
             captionParts.append(cleanSub)
-        } else if !card.categoryTag.isEmpty {
-            captionParts.append(card.categoryTag)
+        } else if !cleanCategory.isEmpty {
+            captionParts.append(cleanCategory)
         }
         captionLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
         captionLabel.textColor = UIColor(white: 1.0, alpha: 0.76)
@@ -1997,14 +2030,29 @@ private final class ShortFeedCell: UICollectionViewCell {
         startAmbientMotionIfPlaying()
     }
 
-    private static func nonRedundantDramaSubtitle(_ raw: String) -> String {
+    private static func nonRedundantDramaSubtitle(_ raw: String, source: ModeID, title: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return "" }
-        // Strip pure episode-count / progress strings already shown in the top bar and drama bar.
-        if trimmed.range(of: #"^(全\s*\d+\s*集|共\s*\d+\s*集|更新至\s*\d+\s*集|已完结\s*·?\s*全\s*\d+\s*集|看到第\s*\d+\s*集)$"#, options: .regularExpression) != nil {
-            return ""
-        }
-        return trimmed
+        let genericTokens: Set<String> = [
+            source.label,
+            source.shortLabel,
+            "红果短剧",
+            "红果剧场",
+            "红果",
+            "短剧",
+            title.trimmingCharacters(in: .whitespacesAndNewlines),
+        ]
+        let episodePattern = #"^(全\s*\d+\s*集|共\s*\d+\s*集|更新至\s*\d+\s*集|已完结|看到第\s*\d+\s*集|已看至第\s*\d+\s*集)$"#
+        let kept = trimmed
+            .components(separatedBy: CharacterSet(charactersIn: "·|/"))
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { token in
+                guard !token.isEmpty else { return false }
+                if genericTokens.contains(token) { return false }
+                if token.range(of: episodePattern, options: .regularExpression) != nil { return false }
+                return true
+            }
+        return kept.joined(separator: " · ")
     }
 
     private func setBottomAnchors(usesDramaBar: Bool) {
@@ -2950,5 +2998,211 @@ private final class ShortFeedPassThroughView: UIView {
     override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
         let hit = super.hitTest(point, with: event)
         return hit === self ? nil : hit
+    }
+}
+
+/// Multi-stop top readability gradient behind the modal player's status bar and floating glass HUD.
+@MainActor
+private final class ShortFeedTopScrimView: UIView {
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+
+    private var gradientLayer: CAGradientLayer { layer as! CAGradientLayer }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        gradientLayer.colors = [
+            UIColor(white: 0, alpha: 0.54).cgColor,
+            UIColor(white: 0, alpha: 0.30).cgColor,
+            UIColor(white: 0, alpha: 0.10).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        gradientLayer.locations = [0.0, 0.44, 0.78, 1.0]
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+}
+
+/// Circular glass control for standalone player top bar actions (Back / Clean Screen).
+/// Uses native Liquid Glass on iOS 26+ and falls back to frosted dark glass on iOS 17–25.
+@MainActor
+private final class ShortFeedGlassCircleButton: UIControl {
+    private let effectView = UIVisualEffectView()
+    private let fallbackTint = UIView()
+    private let iconView = UIImageView()
+    private var isActiveState = false
+
+    init(systemName: String) {
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        overrideUserInterfaceStyle = .dark
+
+        effectView.isUserInteractionEnabled = false
+        effectView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(effectView)
+
+        fallbackTint.isUserInteractionEnabled = false
+        fallbackTint.translatesAutoresizingMaskIntoConstraints = false
+        effectView.contentView.addSubview(fallbackTint)
+
+        iconView.contentMode = .scaleAspectFit
+        iconView.tintColor = .white
+        iconView.isUserInteractionEnabled = false
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        effectView.contentView.addSubview(iconView)
+
+        NSLayoutConstraint.activate([
+            effectView.topAnchor.constraint(equalTo: topAnchor),
+            effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            fallbackTint.topAnchor.constraint(equalTo: effectView.contentView.topAnchor),
+            fallbackTint.leadingAnchor.constraint(equalTo: effectView.contentView.leadingAnchor),
+            fallbackTint.trailingAnchor.constraint(equalTo: effectView.contentView.trailingAnchor),
+            fallbackTint.bottomAnchor.constraint(equalTo: effectView.contentView.bottomAnchor),
+
+            iconView.centerXAnchor.constraint(equalTo: effectView.contentView.centerXAnchor),
+            iconView.centerYAnchor.constraint(equalTo: effectView.contentView.centerYAnchor),
+        ])
+
+        applyGlassStyle(active: false)
+        setSymbol(systemName, active: false)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if #unavailable(iOS 26.0) {
+            let radius = min(bounds.width, bounds.height) * 0.5
+            effectView.layer.cornerRadius = radius
+            effectView.clipsToBounds = true
+        }
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        let dx = max(0, (44 - bounds.width) * 0.5)
+        let dy = max(0, (44 - bounds.height) * 0.5)
+        return bounds.insetBy(dx: -dx, dy: -dy).contains(point)
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.91, y: 0.91) : .identity
+                self.iconView.alpha = self.isHighlighted ? 0.72 : 1.0
+            }
+        }
+    }
+
+    func setSymbol(_ systemName: String, active: Bool) {
+        iconView.image = UIImage(
+            systemName: systemName,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        if active != isActiveState {
+            isActiveState = active
+            applyGlassStyle(active: active)
+        }
+    }
+
+    private func applyGlassStyle(active: Bool) {
+        if #available(iOS 26.0, *) {
+            let glass = UIGlassEffect(style: .clear)
+            glass.isInteractive = true
+            glass.tintColor = active
+                ? UIColor(white: 1.0, alpha: 0.24)
+                : UIColor(white: 0.06, alpha: 0.24)
+            effectView.effect = glass
+            effectView.cornerConfiguration = .capsule()
+            fallbackTint.isHidden = true
+        } else {
+            effectView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            effectView.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
+            effectView.layer.borderColor = UIColor(white: 1.0, alpha: active ? 0.30 : 0.20).cgColor
+            fallbackTint.isHidden = false
+            fallbackTint.backgroundColor = active
+                ? UIColor(white: 1.0, alpha: 0.16)
+                : UIColor(white: 0.06, alpha: 0.22)
+        }
+    }
+}
+
+/// Unified capsule glass container for the modal player's center title / episode or mode badge.
+@MainActor
+private final class ShortFeedGlassCapsuleControl: UIControl {
+    private let effectView = UIVisualEffectView()
+    private let fallbackTint = UIView()
+    private let interactive: Bool
+
+    var contentContainer: UIView { effectView.contentView }
+
+    init(interactive: Bool) {
+        self.interactive = interactive
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        overrideUserInterfaceStyle = .dark
+
+        effectView.isUserInteractionEnabled = false
+        effectView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(effectView)
+
+        fallbackTint.isUserInteractionEnabled = false
+        fallbackTint.translatesAutoresizingMaskIntoConstraints = false
+        effectView.contentView.addSubview(fallbackTint)
+
+        NSLayoutConstraint.activate([
+            effectView.topAnchor.constraint(equalTo: topAnchor),
+            effectView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            effectView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            effectView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            fallbackTint.topAnchor.constraint(equalTo: effectView.contentView.topAnchor),
+            fallbackTint.leadingAnchor.constraint(equalTo: effectView.contentView.leadingAnchor),
+            fallbackTint.trailingAnchor.constraint(equalTo: effectView.contentView.trailingAnchor),
+            fallbackTint.bottomAnchor.constraint(equalTo: effectView.contentView.bottomAnchor),
+        ])
+
+        if #available(iOS 26.0, *) {
+            let glass = UIGlassEffect(style: .clear)
+            glass.isInteractive = interactive
+            glass.tintColor = UIColor(white: 0.06, alpha: 0.28)
+            effectView.effect = glass
+            effectView.cornerConfiguration = .capsule()
+            fallbackTint.isHidden = true
+        } else {
+            effectView.effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
+            effectView.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
+            effectView.layer.borderColor = UIColor(white: 1.0, alpha: 0.20).cgColor
+            fallbackTint.isHidden = false
+            fallbackTint.backgroundColor = UIColor(white: 0.06, alpha: 0.24)
+        }
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        if #unavailable(iOS 26.0) {
+            effectView.layer.cornerRadius = min(bounds.width, bounds.height) * 0.5
+            effectView.clipsToBounds = true
+        }
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            guard interactive else { return }
+            UIView.animate(withDuration: 0.14, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+                self.transform = self.isHighlighted ? CGAffineTransform(scaleX: 0.96, y: 0.96) : .identity
+                self.contentContainer.alpha = self.isHighlighted ? 0.78 : 1.0
+            }
+        }
     }
 }
