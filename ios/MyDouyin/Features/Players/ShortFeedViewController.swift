@@ -1,0 +1,2365 @@
+import UIKit
+
+@MainActor
+final class ShortFeedViewController: UIViewController {
+
+    // MARK: - Internal Page Model
+
+    private enum PageItem {
+        case shortVideo(MediaCard)
+        case dramaRecommend(MediaCard)
+        case dramaBingeEpisode(card: MediaCard, detail: MediaDetailData, episode: EpisodeItem, totalEpisodes: Int, routeQuality: String)
+
+        var card: MediaCard {
+            switch self {
+            case .shortVideo(let card), .dramaRecommend(let card):
+                return card
+            case .dramaBingeEpisode(let card, _, _, _, _):
+                return card
+            }
+        }
+
+        var durationSec: Int {
+            switch self {
+            case .shortVideo(let card), .dramaRecommend(let card):
+                return max(card.durationSec, 60)
+            case .dramaBingeEpisode(_, _, let episode, _, _):
+                return max(episode.durationSec, 60)
+            }
+        }
+
+        var initialElapsedSec: Int {
+            switch self {
+            case .shortVideo(let card):
+                return min(max(0, card.progressSec), durationSec)
+            case .dramaRecommend:
+                return 0
+            case .dramaBingeEpisode(let card, let detail, let episode, _, _):
+                if episode.index == detail.resumeEpisodeIndex {
+                    return min(max(0, detail.resumePositionSec), durationSec)
+                }
+                return episode.index == max(0, card.episode - 1) ? min(max(0, card.progressSec), durationSec) : 0
+            }
+        }
+    }
+
+    // MARK: - Public Properties
+
+    /// Extra bottom clearance (e.g. above iPhone Tab Bar / Mini Audio Bar when embedded).
+    var bottomOverlayInset: CGFloat = 0 {
+        didSet {
+            guard abs(oldValue - bottomOverlayInset) > 0.5 else { return }
+            applyLayoutInsetsToVisibleCells()
+        }
+    }
+
+    private(set) var isCleanScreen: Bool = false
+
+    // MARK: - Dependencies & State
+
+    private let embedded: Bool
+    private let store: AppStore
+    private let router: AppRouting
+
+    private var kind: SwipeFeedKind
+    private var pages: [PageItem] = []
+    private var currentIndex: Int = 0
+    private var needsScrollToCurrentPage = true
+
+    private var collectionView: UICollectionView!
+
+    // Top floating HUD (modal only; hidden when embedded == true)
+    private let topBar = ShortFeedPassThroughView()
+    private let backButton = UIButton(type: .system)
+    private let centerModePill = UIView()
+    private let centerModeIconView = UIImageView()
+    private let centerModeTitleLabel = UILabel()
+    private let centerBingeStack = UIStackView()
+    private let centerDramaTitleLabel = UILabel()
+    private let centerEpisodePill = PillBadgeView()
+    private let cleanScreenButton = UIButton(type: .system)
+
+    // Per-item ephemeral interaction state
+    private var likedStateById: [String: Bool] = [:]
+    private var likeDeltaById: [String: Int] = [:]
+    private var followedAuthors: Set<String> = []
+    private var pausedByIndex: [Int: Bool] = [:]
+    private var elapsedByIndex: [Int: Int] = [:]
+
+    private nonisolated(unsafe) var playbackTimer: Timer?
+
+    // MARK: - Init
+
+    init(
+        items: [MediaCard],
+        startIndex: Int = 0,
+        kind: SwipeFeedKind = .shortVideo,
+        embedded: Bool = false,
+        store: AppStore,
+        router: AppRouting
+    ) {
+        self.kind = kind
+        self.embedded = embedded
+        self.store = store
+        self.router = router
+        super.init(nibName: nil, bundle: nil)
+        configureData(items: items, kind: kind, startIndex: startIndex)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    deinit {
+        playbackTimer?.invalidate()
+    }
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+
+    // MARK: - Public API
+
+    func reload(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int = 0) {
+        self.kind = kind
+        pausedByIndex.removeAll()
+        elapsedByIndex.removeAll()
+        configureData(items: items, kind: kind, startIndex: startIndex)
+
+        guard isViewLoaded else { return }
+        collectionView.reloadData()
+        needsScrollToCurrentPage = true
+
+        let h = collectionView.bounds.height
+        if h > 0 {
+            needsScrollToCurrentPage = false
+            collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(currentIndex) * h), animated: false)
+        }
+        updateTopHUDForCurrentPage()
+        applyLayoutInsetsToVisibleCells()
+
+        if view.window != nil, pages.indices.contains(currentIndex) {
+            store.recordHistory(pages[currentIndex].card)
+        }
+    }
+
+    func toggleCleanScreen() {
+        isCleanScreen.toggle()
+        updateCleanScreenChrome(animated: true)
+        for case let cell as ShortFeedCell in collectionView.visibleCells {
+            cell.setCleanScreen(isCleanScreen, animated: true)
+        }
+        ToastPresenter.show(isCleanScreen ? "已开启清屏模式" : "已恢复界面覆盖层", in: self)
+    }
+
+    // MARK: - Lifecycle
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = .black
+
+        setupCollectionView()
+        setupTopHUD()
+        updateTopHUDForCurrentPage()
+        updateCleanScreenChrome(animated: false)
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleLibraryDidChange),
+            name: .myDouyinLibraryDidChange,
+            object: store
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioDidChange),
+            name: .myDouyinAudioDidChange,
+            object: store
+        )
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        startTimer()
+        applyLayoutInsetsToVisibleCells()
+        if pages.indices.contains(currentIndex) {
+            store.recordHistory(pages[currentIndex].card)
+        }
+    }
+
+    override func viewWillDisappear(_ animated: Bool) {
+        super.viewWillDisappear(animated)
+        stopTimer()
+    }
+
+    override func viewSafeAreaInsetsDidChange() {
+        super.viewSafeAreaInsetsDidChange()
+        applyLayoutInsetsToVisibleCells()
+    }
+
+    override func viewDidLayoutSubviews() {
+        super.viewDidLayoutSubviews()
+        guard let layout = collectionView.collectionViewLayout as? UICollectionViewFlowLayout else { return }
+        let targetSize = collectionView.bounds.size
+        if targetSize.width > 0 && targetSize.height > 0 {
+            let sizeChanged = layout.itemSize != targetSize
+            if sizeChanged {
+                layout.itemSize = targetSize
+                layout.invalidateLayout()
+            }
+            if sizeChanged || needsScrollToCurrentPage {
+                needsScrollToCurrentPage = false
+                let targetOffset = CGPoint(x: 0, y: CGFloat(currentIndex) * targetSize.height)
+                if abs(collectionView.contentOffset.y - targetOffset.y) > 0.5 || abs(collectionView.contentOffset.x - targetOffset.x) > 0.5 {
+                    collectionView.setContentOffset(targetOffset, animated: false)
+                }
+            }
+        }
+        applyLayoutInsetsToVisibleCells()
+    }
+
+    override func viewWillTransition(to size: CGSize, with coordinator: UIViewControllerTransitionCoordinator) {
+        super.viewWillTransition(to: size, with: coordinator)
+        let savedIndex = currentIndex
+        coordinator.animate { _ in
+            self.view.layoutIfNeeded()
+            let targetSize = self.collectionView.bounds.size
+            guard targetSize.width > 0 && targetSize.height > 0 else { return }
+            if let layout = self.collectionView.collectionViewLayout as? UICollectionViewFlowLayout {
+                layout.itemSize = targetSize
+                layout.invalidateLayout()
+            }
+            self.collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(savedIndex) * targetSize.height), animated: false)
+            self.applyLayoutInsetsToVisibleCells()
+        }
+    }
+
+    // MARK: - Data Preparation
+
+    private func configureData(items: [MediaCard], kind: SwipeFeedKind, startIndex: Int) {
+        switch kind {
+        case .shortVideo:
+            let sourceItems = items.isEmpty
+                ? store.repository.feed(mode: .douyin, channelId: "recommend", filterChip: nil).gridItems
+                : items
+            pages = sourceItems.map { .shortVideo($0) }
+            currentIndex = min(max(0, startIndex), max(0, pages.count - 1))
+
+        case .dramaRecommend:
+            let sourceItems = items.isEmpty
+                ? store.repository.feed(mode: .hongguo, channelId: "recommend", filterChip: nil).gridItems
+                : items
+            pages = sourceItems.map { .dramaRecommend($0) }
+            currentIndex = min(max(0, startIndex), max(0, pages.count - 1))
+
+        case .dramaBinge(let card, let detail, let startEpisode):
+            let primaryRoute = detail.routes.first
+            let rawEpisodes = primaryRoute?.episodes ?? []
+            let episodes: [EpisodeItem] = rawEpisodes.isEmpty
+                ? [EpisodeItem(index: 0, id: "ep-0", title: "第1集", durationSec: max(card.durationSec, 120), isCurrent: true, badge: "")]
+                : rawEpisodes
+            let total = max(card.totalEpisodes, episodes.count)
+            let quality = primaryRoute?.qualityHint ?? "1080P"
+            pages = episodes.map {
+                .dramaBingeEpisode(card: card, detail: detail, episode: $0, totalEpisodes: total, routeQuality: quality)
+            }
+            currentIndex = min(max(0, startEpisode), max(0, pages.count - 1))
+        }
+
+        for (idx, page) in pages.enumerated() {
+            elapsedByIndex[idx] = page.initialElapsedSec
+        }
+    }
+
+    private var resolvedBottomInset: CGFloat {
+        let safeBottom = view.safeAreaInsets.bottom
+        let audioFloor: CGFloat = (embedded && store.activeAudio != nil) ? (safeBottom + 68) : safeBottom
+        return max(audioFloor, bottomOverlayInset)
+    }
+
+    private func applyLayoutInsetsToVisibleCells() {
+        guard isViewLoaded else { return }
+        let bottom = resolvedBottomInset
+        let leading = view.safeAreaInsets.left
+        let trailing = view.safeAreaInsets.right
+        for case let cell as ShortFeedCell in collectionView.visibleCells {
+            cell.updateOverlayInsets(bottom: bottom, leading: leading, trailing: trailing)
+        }
+    }
+
+    // MARK: - Setup UI
+
+    private func setupCollectionView() {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .vertical
+        layout.minimumLineSpacing = 0
+        layout.minimumInteritemSpacing = 0
+
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView.backgroundColor = .black
+        collectionView.isPagingEnabled = true
+        collectionView.contentInsetAdjustmentBehavior = .never
+        collectionView.showsVerticalScrollIndicator = false
+        collectionView.showsHorizontalScrollIndicator = false
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        collectionView.dataSource = self
+        collectionView.delegate = self
+        collectionView.register(ShortFeedCell.self, forCellWithReuseIdentifier: ShortFeedCell.reuseId)
+
+        view.addSubview(collectionView)
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: view.topAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func setupTopHUD() {
+        topBar.translatesAutoresizingMaskIntoConstraints = false
+        topBar.isHidden = embedded
+        view.addSubview(topBar)
+
+        configureTopCircleButton(backButton, systemName: "chevron.backward")
+        backButton.accessibilityLabel = "返回"
+        backButton.addTarget(self, action: #selector(didTapBack), for: .touchUpInside)
+
+        configureTopCircleButton(cleanScreenButton, systemName: "eye")
+        cleanScreenButton.accessibilityLabel = "切换清屏模式"
+        cleanScreenButton.addTarget(self, action: #selector(didTapCleanScreen), for: .touchUpInside)
+
+        // Mode pill (shortVideo / dramaRecommend modal presentation)
+        centerModePill.backgroundColor = UIColor(white: 0.08, alpha: 0.44)
+        centerModePill.applyContinuousCorners(16)
+        centerModePill.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
+        centerModePill.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
+        centerModePill.translatesAutoresizingMaskIntoConstraints = false
+
+        centerModeIconView.contentMode = .scaleAspectFit
+        centerModeIconView.applyContinuousCorners(5)
+        centerModeIconView.clipsToBounds = true
+        centerModeIconView.translatesAutoresizingMaskIntoConstraints = false
+
+        centerModeTitleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        centerModeTitleLabel.textColor = .white
+        centerModeTitleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        centerModePill.addSubview(centerModeIconView)
+        centerModePill.addSubview(centerModeTitleLabel)
+
+        // Binge center title + tabular episode pill (dramaBinge modal presentation)
+        centerBingeStack.axis = .horizontal
+        centerBingeStack.alignment = .center
+        centerBingeStack.spacing = 8
+        centerBingeStack.translatesAutoresizingMaskIntoConstraints = false
+
+        centerDramaTitleLabel.font = .systemFont(ofSize: 15, weight: .semibold)
+        centerDramaTitleLabel.textColor = .white
+        centerDramaTitleLabel.lineBreakMode = .byTruncatingTail
+        centerDramaTitleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        applySoftDropShadow(to: centerDramaTitleLabel)
+
+        centerEpisodePill.setContentCompressionResistancePriority(.required, for: .horizontal)
+        centerEpisodePill.setContentHuggingPriority(.required, for: .horizontal)
+
+        centerBingeStack.addArrangedSubview(centerDramaTitleLabel)
+        centerBingeStack.addArrangedSubview(centerEpisodePill)
+
+        topBar.addSubview(backButton)
+        topBar.addSubview(centerModePill)
+        topBar.addSubview(centerBingeStack)
+        topBar.addSubview(cleanScreenButton)
+
+        NSLayoutConstraint.activate([
+            topBar.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 6),
+            topBar.leadingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.leadingAnchor, constant: Theme.Space.lg),
+            topBar.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -Theme.Space.lg),
+            topBar.heightAnchor.constraint(equalToConstant: 44),
+
+            backButton.leadingAnchor.constraint(equalTo: topBar.leadingAnchor),
+            backButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            backButton.widthAnchor.constraint(equalToConstant: 40),
+            backButton.heightAnchor.constraint(equalToConstant: 40),
+
+            cleanScreenButton.trailingAnchor.constraint(equalTo: topBar.trailingAnchor),
+            cleanScreenButton.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            cleanScreenButton.widthAnchor.constraint(equalToConstant: 40),
+            cleanScreenButton.heightAnchor.constraint(equalToConstant: 40),
+
+            centerModePill.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            centerModePill.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            centerModePill.heightAnchor.constraint(equalToConstant: 32),
+
+            centerModeIconView.leadingAnchor.constraint(equalTo: centerModePill.leadingAnchor, constant: 6),
+            centerModeIconView.centerYAnchor.constraint(equalTo: centerModePill.centerYAnchor),
+            centerModeIconView.widthAnchor.constraint(equalToConstant: 20),
+            centerModeIconView.heightAnchor.constraint(equalToConstant: 20),
+
+            centerModeTitleLabel.leadingAnchor.constraint(equalTo: centerModeIconView.trailingAnchor, constant: 7),
+            centerModeTitleLabel.trailingAnchor.constraint(equalTo: centerModePill.trailingAnchor, constant: -11),
+            centerModeTitleLabel.centerYAnchor.constraint(equalTo: centerModePill.centerYAnchor),
+
+            centerBingeStack.centerXAnchor.constraint(equalTo: topBar.centerXAnchor),
+            centerBingeStack.centerYAnchor.constraint(equalTo: topBar.centerYAnchor),
+            centerBingeStack.leadingAnchor.constraint(greaterThanOrEqualTo: backButton.trailingAnchor, constant: 10),
+            centerBingeStack.trailingAnchor.constraint(lessThanOrEqualTo: cleanScreenButton.leadingAnchor, constant: -10),
+        ])
+    }
+
+    private func configureTopCircleButton(_ button: UIButton, systemName: String) {
+        var config = UIButton.Configuration.filled()
+        config.baseBackgroundColor = UIColor(white: 0.08, alpha: 0.42)
+        config.baseForegroundColor = .white
+        config.cornerStyle = .capsule
+        config.image = UIImage(
+            systemName: systemName,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        button.configuration = config
+        button.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
+        button.layer.borderColor = UIColor(white: 1.0, alpha: 0.14).cgColor
+        button.applyContinuousCorners(20)
+        button.translatesAutoresizingMaskIntoConstraints = false
+    }
+
+    private func updateTopHUDForCurrentPage() {
+        guard !embedded, pages.indices.contains(currentIndex) else { return }
+        switch pages[currentIndex] {
+        case .shortVideo(let card):
+            centerModePill.isHidden = false
+            centerBingeStack.isHidden = true
+            centerModeIconView.image = UIImage(named: card.source.iconAssetName)
+            let suffix = card.source == .tiktok ? "For You" : "推荐"
+            centerModeTitleLabel.text = "\(card.source.label) · \(suffix)"
+
+        case .dramaRecommend(let card):
+            centerModePill.isHidden = false
+            centerBingeStack.isHidden = true
+            centerModeIconView.image = UIImage(named: card.source.iconAssetName)
+            centerModeTitleLabel.text = "\(card.source.label) · 刷剧"
+
+        case .dramaBingeEpisode(let card, _, let episode, let totalEpisodes, _):
+            centerModePill.isHidden = true
+            centerBingeStack.isHidden = false
+            centerDramaTitleLabel.text = card.title
+            centerEpisodePill.configure(
+                text: "第 \(episode.index + 1) / \(totalEpisodes) 集",
+                fill: UIColor(white: 1.0, alpha: 0.16),
+                ink: .white
+            )
+        }
+    }
+
+    private func updateCleanScreenChrome(animated: Bool) {
+        guard !embedded else { return }
+        var config = cleanScreenButton.configuration
+        config?.image = UIImage(
+            systemName: isCleanScreen ? "eye.slash" : "eye",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 15, weight: .semibold)
+        )
+        config?.baseBackgroundColor = isCleanScreen
+            ? UIColor(white: 1.0, alpha: 0.22)
+            : UIColor(white: 0.08, alpha: 0.42)
+        cleanScreenButton.configuration = config
+
+        let apply = {
+            self.centerModePill.alpha = self.isCleanScreen ? 0 : 1
+            self.centerBingeStack.alpha = self.isCleanScreen ? 0 : 1
+            self.backButton.alpha = self.isCleanScreen ? 0.55 : 1
+        }
+        if animated {
+            UIView.animate(withDuration: 0.22, animations: apply)
+        } else {
+            apply()
+        }
+    }
+
+    // MARK: - Playback Timer & Page Navigation
+
+    private func startTimer() {
+        stopTimer()
+        playbackTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.tickPlayback()
+            }
+        }
+    }
+
+    private func stopTimer() {
+        playbackTimer?.invalidate()
+        playbackTimer = nil
+    }
+
+    private func tickPlayback() {
+        guard pages.indices.contains(currentIndex) else { return }
+        if pausedByIndex[currentIndex] == true { return }
+
+        let duration = pages[currentIndex].durationSec
+        var nextSec = (elapsedByIndex[currentIndex] ?? 0) + 1
+        if nextSec > duration {
+            if case .dramaBinge = kind, store.settings.autoplayNext, currentIndex + 1 < pages.count {
+                elapsedByIndex[currentIndex] = 0
+                scrollToPage(currentIndex + 1, animated: true)
+                return
+            }
+            nextSec = 0
+        }
+        elapsedByIndex[currentIndex] = nextSec
+        if let cell = collectionView.cellForItem(at: IndexPath(item: currentIndex, section: 0)) as? ShortFeedCell {
+            cell.updatePlaybackTime(elapsed: nextSec, duration: duration)
+        }
+    }
+
+    private func scrollToPage(_ targetIndex: Int, animated: Bool) {
+        let clamped = min(max(0, targetIndex), max(0, pages.count - 1))
+        let h = collectionView.bounds.height
+        guard h > 0 else {
+            currentIndex = clamped
+            needsScrollToCurrentPage = true
+            updateTopHUDForCurrentPage()
+            return
+        }
+        currentIndex = clamped
+        pausedByIndex[clamped] = false
+        collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(clamped) * h), animated: animated)
+        updateTopHUDForCurrentPage()
+        if pages.indices.contains(clamped) {
+            store.recordHistory(pages[clamped].card)
+        }
+    }
+
+    // MARK: - Actions
+
+    @objc private func didTapBack() {
+        stopTimer()
+        if let nav = navigationController, nav.viewControllers.first !== self {
+            nav.popViewController(animated: true)
+        } else {
+            dismiss(animated: true)
+        }
+    }
+
+    @objc private func didTapCleanScreen() {
+        toggleCleanScreen()
+    }
+
+    @objc private func handleLibraryDidChange() {
+        for indexPath in collectionView.indexPathsForVisibleItems {
+            guard pages.indices.contains(indexPath.item),
+                  let cell = collectionView.cellForItem(at: indexPath) as? ShortFeedCell else { continue }
+            let page = pages[indexPath.item]
+            let collected = store.isCollected(page.card)
+            switch page {
+            case .shortVideo:
+                cell.updateCollected(collected)
+            case .dramaRecommend, .dramaBingeEpisode:
+                cell.updateDramaTracked(collected)
+            }
+        }
+    }
+
+    @objc private func handleAudioDidChange() {
+        applyLayoutInsetsToVisibleCells()
+    }
+
+    private func sharePage(_ page: PageItem, from sourceView: UIView) {
+        let card = page.card
+        let text: String
+        switch page {
+        case .shortVideo:
+            text = "\(card.title) — @\(card.author) (\(card.source.label))"
+        case .dramaRecommend:
+            text = "《\(card.title)》全 \(max(card.totalEpisodes, 1)) 集 · \(card.source.label)"
+        case .dramaBingeEpisode(_, _, let episode, let totalEpisodes, _):
+            text = "《\(card.title)》\(episode.title) / 全 \(totalEpisodes) 集 · \(card.source.label)"
+        }
+        let activity = UIActivityViewController(activityItems: [text], applicationActivities: nil)
+        activity.popoverPresentationController?.sourceView = sourceView
+        activity.popoverPresentationController?.sourceRect = sourceView.bounds
+        present(activity, animated: true)
+    }
+
+    private func presentEpisodeSheet(for card: MediaCard, detail: MediaDetailData, activeEpisodeIndex: Int, onPick: @escaping (Int) -> Void) {
+        let sheetVC = DramaEpisodeSheetController(
+            card: card,
+            detail: detail,
+            currentEpisodeIndex: activeEpisodeIndex,
+            accent: Theme.accent(for: card.source),
+            onSelectEpisode: onPick
+        )
+        if let sheet = sheetVC.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = Theme.Radius.sheet
+            sheet.prefersScrollingExpandsWhenScrolledToEdge = true
+        }
+        present(sheetVC, animated: true)
+    }
+}
+
+// MARK: - UICollectionViewDataSource & Delegate
+
+extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewDelegate {
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        pages.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let cell = collectionView.dequeueReusableCell(
+            withReuseIdentifier: ShortFeedCell.reuseId,
+            for: indexPath
+        ) as! ShortFeedCell
+
+        let index = indexPath.item
+        let page = pages[index]
+        let card = page.card
+        let paused = pausedByIndex[index] ?? false
+        let elapsed = elapsedByIndex[index] ?? page.initialElapsedSec
+
+        cell.updateOverlayInsets(
+            bottom: resolvedBottomInset,
+            leading: view.safeAreaInsets.left,
+            trailing: view.safeAreaInsets.right
+        )
+
+        switch page {
+        case .shortVideo:
+            let liked = likedStateById[card.id] ?? false
+            let likeDelta = likeDeltaById[card.id] ?? 0
+            let collected = store.isCollected(card)
+            let followed = followedAuthors.contains(card.authorId)
+            let showBilingual = card.source == .tiktok && store.settings.subtitlesEnabled
+
+            cell.configureShortVideo(
+                card: card,
+                liked: liked,
+                likeDelta: likeDelta,
+                collected: collected,
+                followed: followed,
+                isPaused: paused,
+                elapsedSec: elapsed,
+                isCleanScreen: isCleanScreen,
+                showBilingualCaption: showBilingual
+            )
+
+            cell.onToggleLike = { [weak self, weak cell] forcedLike in
+                guard let self else { return }
+                let current = self.likedStateById[card.id] ?? false
+                let next = forcedLike ?? !current
+                if next != current {
+                    self.likedStateById[card.id] = next
+                    self.likeDeltaById[card.id] = (self.likeDeltaById[card.id] ?? 0) + (next ? 1 : -1)
+                }
+                cell?.updateLike(liked: next, baseText: card.likeCountText, delta: self.likeDeltaById[card.id] ?? 0)
+            }
+            cell.onOpenCreator = { [weak self] in
+                guard let self else { return }
+                self.router.openCreator(authorId: card.authorId, name: card.author, source: card.source, from: self)
+            }
+            cell.onToggleFollow = { [weak self, weak cell] in
+                guard let self else { return }
+                if self.followedAuthors.contains(card.authorId) {
+                    self.followedAuthors.remove(card.authorId)
+                    cell?.updateFollowed(false)
+                    ToastPresenter.show("已取消关注 \(card.author)", in: self)
+                } else {
+                    self.followedAuthors.insert(card.authorId)
+                    cell?.updateFollowed(true)
+                    ToastPresenter.show("已关注 \(card.author)", in: self)
+                }
+            }
+            cell.onToggleCollect = { [weak self, weak cell] in
+                guard let self else { return }
+                let now = self.store.toggleCollection(card)
+                cell?.updateCollected(now)
+                ToastPresenter.show(now ? "已加入收藏" : "已取消收藏", in: self)
+            }
+            cell.onOpenEpisodes = nil
+            cell.onTapDramaBarPrimary = nil
+            cell.onOpenDetail = nil
+
+        case .dramaRecommend:
+            let tracked = store.isCollected(card)
+            cell.configureDramaRecommend(
+                card: card,
+                tracked: tracked,
+                isPaused: paused,
+                elapsedSec: elapsed,
+                isCleanScreen: isCleanScreen
+            )
+
+            cell.onToggleLike = { [weak self, weak cell] forcedLike in
+                guard let self else { return }
+                let currentlyTracked = self.store.isCollected(card)
+                if forcedLike == true && currentlyTracked {
+                    cell?.updateDramaTracked(true)
+                    return
+                }
+                let now = self.store.toggleCollection(card)
+                cell?.updateDramaTracked(now)
+                ToastPresenter.show(now ? "已加入追剧" : "已取消追剧", in: self)
+            }
+            cell.onOpenCreator = nil
+            cell.onToggleFollow = nil
+            cell.onToggleCollect = nil
+            cell.onOpenEpisodes = { [weak self] in
+                guard let self else { return }
+                let detail = self.store.repository.detail(for: card)
+                self.presentEpisodeSheet(for: card, detail: detail, activeEpisodeIndex: 0) { [weak self] pickedEpisode in
+                    guard let self else { return }
+                    self.router.openDramaBinge(card: card, episodeIndex: pickedEpisode, from: self)
+                }
+            }
+            cell.onTapDramaBarPrimary = { [weak self] in
+                guard let self else { return }
+                let startEp = max(0, card.episode - 1)
+                self.router.openDramaBinge(card: card, episodeIndex: startEp, from: self)
+            }
+            cell.onOpenDetail = { [weak self] in
+                guard let self else { return }
+                self.router.openDetail(for: card, from: self)
+            }
+
+        case .dramaBingeEpisode(_, let detail, let episode, let totalEpisodes, let routeQuality):
+            let tracked = store.isCollected(card)
+            cell.configureDramaBinge(
+                card: card,
+                episode: episode,
+                totalEpisodes: totalEpisodes,
+                routeQuality: routeQuality,
+                tracked: tracked,
+                isPaused: paused,
+                elapsedSec: elapsed,
+                isCleanScreen: isCleanScreen
+            )
+
+            cell.onToggleLike = { [weak self, weak cell] forcedLike in
+                guard let self else { return }
+                let currentlyTracked = self.store.isCollected(card)
+                if forcedLike == true && currentlyTracked {
+                    cell?.updateDramaTracked(true)
+                    return
+                }
+                let now = self.store.toggleCollection(card)
+                cell?.updateDramaTracked(now)
+                ToastPresenter.show(now ? "已加入追剧" : "已取消追剧", in: self)
+            }
+            cell.onOpenCreator = nil
+            cell.onToggleFollow = nil
+            cell.onToggleCollect = nil
+            let openSheetAction: () -> Void = { [weak self] in
+                guard let self else { return }
+                self.presentEpisodeSheet(for: card, detail: detail, activeEpisodeIndex: episode.index) { [weak self] pickedEpisode in
+                    self?.scrollToPage(pickedEpisode, animated: true)
+                }
+            }
+            cell.onOpenEpisodes = openSheetAction
+            cell.onTapDramaBarPrimary = openSheetAction
+            cell.onOpenDetail = { [weak self] in
+                guard let self else { return }
+                self.router.openDetail(for: card, from: self)
+            }
+        }
+
+        cell.onTogglePause = { [weak self] nowPaused in
+            self?.pausedByIndex[index] = nowPaused
+        }
+        cell.onOpenComments = { [weak self] in
+            guard let self else { return }
+            self.router.openComments(for: card, from: self)
+        }
+        cell.onShare = { [weak self] anchorView in
+            self?.sharePage(page, from: anchorView)
+        }
+        cell.onSeek = { [weak self] newSeconds in
+            self?.elapsedByIndex[index] = newSeconds
+        }
+
+        return cell
+    }
+
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        syncActivePage()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate {
+            syncActivePage()
+        }
+    }
+
+    func scrollViewDidEndScrollingAnimation(_ scrollView: UIScrollView) {
+        syncActivePage()
+    }
+
+    private func syncActivePage() {
+        let h = collectionView.bounds.height
+        guard h > 0 else { return }
+        let page = Int(round(collectionView.contentOffset.y / h))
+        let clamped = min(max(0, page), max(0, pages.count - 1))
+        if clamped != currentIndex {
+            currentIndex = clamped
+            updateTopHUDForCurrentPage()
+            if pages.indices.contains(currentIndex) {
+                store.recordHistory(pages[currentIndex].card)
+            }
+        }
+    }
+}
+
+// MARK: - Full-Screen Vertical Swipe Cell
+
+@MainActor
+private final class ShortFeedCell: UICollectionViewCell {
+    static let reuseId = "ShortFeedCell"
+
+    var onTogglePause: ((Bool) -> Void)?
+    var onToggleLike: ((Bool?) -> Void)?
+    var onOpenCreator: (() -> Void)?
+    var onToggleFollow: (() -> Void)?
+    var onOpenComments: (() -> Void)?
+    var onToggleCollect: (() -> Void)?
+    var onOpenEpisodes: (() -> Void)?
+    var onTapDramaBarPrimary: (() -> Void)?
+    var onOpenDetail: (() -> Void)?
+    var onShare: ((UIView) -> Void)?
+    var onSeek: ((Int) -> Void)?
+
+    // Stage
+    private let stageArtwork = MediaArtworkView()
+    private let ambientPulseView = UIView()
+    private let topVignette = CAGradientLayer()
+    private let bottomVignette = CAGradientLayer()
+    private let pauseIndicator = UIImageView()
+
+    // Bilingual subtitle overlay (TikTok)
+    private let subtitleContainer = UIView()
+    private let subtitleZhLabel = UILabel()
+    private let subtitleEnLabel = UILabel()
+
+    // Overlay container (faded in Clean-Screen mode)
+    private let overlayContainer = ShortFeedPassThroughView()
+
+    // Right vertical borderless action rail
+    private let rightRail = UIStackView()
+    private let avatarContainer = UIView()
+    private let avatarButton = UIControl()
+    private let avatarView = AvatarBadgeView()
+    private let followDotButton = UIButton(type: .system)
+
+    private let likeItemStack = UIStackView()
+    private let likeButton = UIButton(type: .system)
+    private let likeCountLabel = UILabel()
+
+    private let commentItemStack = UIStackView()
+    private let commentButton = UIButton(type: .system)
+    private let commentCountLabel = UILabel()
+
+    private let collectItemStack = UIStackView()
+    private let collectButton = UIButton(type: .system)
+    private let collectCountLabel = UILabel()
+
+    private let episodesItemStack = UIStackView()
+    private let episodesButton = UIButton(type: .system)
+    private let episodesLabel = UILabel()
+
+    private let shareItemStack = UIStackView()
+    private let shareButton = UIButton(type: .system)
+    private let shareCountLabel = UILabel()
+
+    // Bottom-left metadata
+    private let metaStack = UIStackView()
+    private let authorButton = UIButton(type: .system)
+    private let dramaBadgePill = UIView()
+    private let dramaBadgeDot = UIView()
+    private let dramaBadgeLabel = UILabel()
+    private let dramaTitleLabel = UILabel()
+    private let captionLabel = UILabel()
+    private let audioMetaLabel = UILabel()
+
+    // Bottom sleek translucent drama bar (dramaRecommend & dramaBinge)
+    private let dramaBar = UIView()
+    private let dramaBarPrimaryButton = UIButton(type: .system)
+    private let dramaBarDivider = UIView()
+    private let dramaBarDetailButton = UIButton(type: .system)
+
+    // Bottom hairline scrubber + tabular clock
+    private let scrubberContainer = UIView()
+    private let hairlineScrubber = HairlineScrubberView()
+    private let timeLabel = UILabel()
+
+    // Dynamic layout constraints
+    private var scrubberBottomConstraint: NSLayoutConstraint!
+    private var scrubberLeadingConstraint: NSLayoutConstraint!
+    private var scrubberTrailingConstraint: NSLayoutConstraint!
+    private var dramaBarLeadingConstraint: NSLayoutConstraint!
+    private var dramaBarTrailingConstraint: NSLayoutConstraint!
+    private var metaLeadingConstraint: NSLayoutConstraint!
+    private var railTrailingConstraint: NSLayoutConstraint!
+    private var metaBottomToScrubber: NSLayoutConstraint!
+    private var metaBottomToDramaBar: NSLayoutConstraint!
+    private var railBottomToScrubber: NSLayoutConstraint!
+    private var railBottomToDramaBar: NSLayoutConstraint!
+
+    private var isPaused = false
+    private var isCaptionExpanded = false
+    private var collapsedCaptionLines = 2
+    private var isScrubbing = false
+    private var totalDurationSec: Int = 60
+    private var currentAccent: UIColor = Theme.accent(for: .douyin)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        setup()
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = contentView.bounds.width
+        let h = contentView.bounds.height
+        topVignette.frame = CGRect(x: 0, y: 0, width: w, height: h * 0.22)
+        bottomVignette.frame = CGRect(x: 0, y: h * 0.48, width: w, height: h * 0.52)
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        isCaptionExpanded = false
+        captionLabel.numberOfLines = 2
+        ambientPulseView.layer.removeAllAnimations()
+    }
+
+    // MARK: - Setup
+
+    private func setup() {
+        contentView.backgroundColor = .black
+
+        stageArtwork.applyContinuousCorners(0)
+        stageArtwork.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(stageArtwork)
+
+        ambientPulseView.isUserInteractionEnabled = false
+        ambientPulseView.backgroundColor = UIColor(white: 1.0, alpha: 0.035)
+        ambientPulseView.layer.cornerRadius = 150
+        ambientPulseView.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(ambientPulseView)
+
+        topVignette.colors = [
+            UIColor(white: 0, alpha: 0.44).cgColor,
+            UIColor.clear.cgColor,
+        ]
+        topVignette.locations = [0.0, 1.0]
+        contentView.layer.addSublayer(topVignette)
+
+        bottomVignette.colors = [
+            UIColor.clear.cgColor,
+            UIColor(white: 0, alpha: 0.28).cgColor,
+            UIColor(white: 0, alpha: 0.84).cgColor,
+        ]
+        bottomVignette.locations = [0.0, 0.50, 1.0]
+        contentView.layer.addSublayer(bottomVignette)
+
+        let tapSurface = UIView()
+        tapSurface.backgroundColor = .clear
+        tapSurface.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(tapSurface)
+
+        let singleTap = UITapGestureRecognizer(target: self, action: #selector(handleSingleTap))
+        let doubleTap = UITapGestureRecognizer(target: self, action: #selector(handleDoubleTap(_:)))
+        doubleTap.numberOfTapsRequired = 2
+        singleTap.require(toFail: doubleTap)
+        tapSurface.addGestureRecognizer(singleTap)
+        tapSurface.addGestureRecognizer(doubleTap)
+
+        pauseIndicator.image = UIImage(
+            systemName: "play.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 54, weight: .semibold)
+        )
+        pauseIndicator.tintColor = UIColor(white: 1.0, alpha: 0.86)
+        pauseIndicator.alpha = 0
+        pauseIndicator.isUserInteractionEnabled = false
+        pauseIndicator.layer.shadowColor = UIColor.black.cgColor
+        pauseIndicator.layer.shadowOpacity = 0.42
+        pauseIndicator.layer.shadowRadius = 14
+        pauseIndicator.layer.shadowOffset = .zero
+        pauseIndicator.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(pauseIndicator)
+
+        // Bilingual subtitle overlay (TikTok)
+        subtitleContainer.backgroundColor = UIColor(white: 0.0, alpha: 0.48)
+        subtitleContainer.applyContinuousCorners(9)
+        subtitleContainer.isUserInteractionEnabled = false
+        subtitleContainer.isHidden = true
+        subtitleContainer.translatesAutoresizingMaskIntoConstraints = false
+
+        subtitleZhLabel.font = .systemFont(ofSize: 13.5, weight: .semibold)
+        subtitleZhLabel.textColor = .white
+        subtitleZhLabel.textAlignment = .center
+        subtitleZhLabel.numberOfLines = 1
+
+        subtitleEnLabel.font = .systemFont(ofSize: 11.5, weight: .medium)
+        subtitleEnLabel.textColor = UIColor(white: 1.0, alpha: 0.78)
+        subtitleEnLabel.textAlignment = .center
+        subtitleEnLabel.numberOfLines = 1
+
+        let subStack = UIStackView(arrangedSubviews: [subtitleZhLabel, subtitleEnLabel])
+        subStack.axis = .vertical
+        subStack.spacing = 2
+        subStack.translatesAutoresizingMaskIntoConstraints = false
+        subtitleContainer.addSubview(subStack)
+        contentView.addSubview(subtitleContainer)
+
+        overlayContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(overlayContainer)
+
+        setupScrubber()
+        setupDramaBar()
+        setupRightRail()
+        setupBottomMeta()
+
+        NSLayoutConstraint.activate([
+            stageArtwork.topAnchor.constraint(equalTo: contentView.topAnchor),
+            stageArtwork.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            stageArtwork.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            stageArtwork.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            ambientPulseView.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            ambientPulseView.centerYAnchor.constraint(equalTo: contentView.centerYAnchor, constant: -36),
+            ambientPulseView.widthAnchor.constraint(equalToConstant: 300),
+            ambientPulseView.heightAnchor.constraint(equalToConstant: 300),
+
+            tapSurface.topAnchor.constraint(equalTo: contentView.topAnchor),
+            tapSurface.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            tapSurface.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            tapSurface.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+
+            pauseIndicator.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            pauseIndicator.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+
+            subStack.topAnchor.constraint(equalTo: subtitleContainer.topAnchor, constant: 6),
+            subStack.bottomAnchor.constraint(equalTo: subtitleContainer.bottomAnchor, constant: -6),
+            subStack.leadingAnchor.constraint(equalTo: subtitleContainer.leadingAnchor, constant: 12),
+            subStack.trailingAnchor.constraint(equalTo: subtitleContainer.trailingAnchor, constant: -12),
+
+            subtitleContainer.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            subtitleContainer.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 24),
+            subtitleContainer.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -24),
+            subtitleContainer.bottomAnchor.constraint(equalTo: metaStack.topAnchor, constant: -20),
+
+            overlayContainer.topAnchor.constraint(equalTo: contentView.topAnchor),
+            overlayContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            overlayContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            overlayContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+        ])
+    }
+
+    private func setupScrubber() {
+        scrubberContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(scrubberContainer)
+
+        hairlineScrubber.translatesAutoresizingMaskIntoConstraints = false
+        hairlineScrubber.onBeginScrub = { [weak self] in
+            self?.isScrubbing = true
+        }
+        hairlineScrubber.onValueChanged = { [weak self] fraction in
+            guard let self else { return }
+            let sec = Int(round(CGFloat(self.totalDurationSec) * fraction))
+            self.timeLabel.text = "\(MediaFormat.clock(sec)) / \(MediaFormat.clock(self.totalDurationSec))"
+        }
+        hairlineScrubber.onEndScrub = { [weak self] fraction in
+            guard let self else { return }
+            self.isScrubbing = false
+            let sec = Int(round(CGFloat(self.totalDurationSec) * fraction))
+            self.onSeek?(sec)
+        }
+
+        timeLabel.font = Theme.Font.tabularMeta(size: 11, weight: .medium)
+        timeLabel.textColor = UIColor(white: 1.0, alpha: 0.72)
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        applySoftDropShadow(to: timeLabel)
+        timeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        scrubberContainer.addSubview(hairlineScrubber)
+        scrubberContainer.addSubview(timeLabel)
+
+        scrubberLeadingConstraint = scrubberContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: Theme.Space.lg)
+        scrubberTrailingConstraint = scrubberContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -Theme.Space.lg)
+        scrubberBottomConstraint = scrubberContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8)
+
+        NSLayoutConstraint.activate([
+            scrubberLeadingConstraint,
+            scrubberTrailingConstraint,
+            scrubberBottomConstraint,
+            scrubberContainer.heightAnchor.constraint(equalToConstant: 26),
+
+            hairlineScrubber.leadingAnchor.constraint(equalTo: scrubberContainer.leadingAnchor),
+            hairlineScrubber.topAnchor.constraint(equalTo: scrubberContainer.topAnchor),
+            hairlineScrubber.bottomAnchor.constraint(equalTo: scrubberContainer.bottomAnchor),
+
+            timeLabel.leadingAnchor.constraint(equalTo: hairlineScrubber.trailingAnchor, constant: 10),
+            timeLabel.trailingAnchor.constraint(equalTo: scrubberContainer.trailingAnchor),
+            timeLabel.centerYAnchor.constraint(equalTo: scrubberContainer.centerYAnchor),
+        ])
+    }
+
+    private func setupDramaBar() {
+        dramaBar.backgroundColor = UIColor(white: 1.0, alpha: 0.12)
+        dramaBar.applyContinuousCorners(11)
+        dramaBar.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
+        dramaBar.layer.borderColor = UIColor(white: 1.0, alpha: 0.16).cgColor
+        dramaBar.isHidden = true
+        dramaBar.translatesAutoresizingMaskIntoConstraints = false
+        overlayContainer.addSubview(dramaBar)
+
+        var primaryConfig = UIButton.Configuration.plain()
+        primaryConfig.baseForegroundColor = .white
+        primaryConfig.image = UIImage(
+            systemName: "list.bullet",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        )
+        primaryConfig.imagePadding = 7
+        primaryConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 12, bottom: 0, trailing: 10)
+        dramaBarPrimaryButton.configuration = primaryConfig
+        dramaBarPrimaryButton.contentHorizontalAlignment = .leading
+        dramaBarPrimaryButton.titleLabel?.lineBreakMode = .byTruncatingTail
+        dramaBarPrimaryButton.translatesAutoresizingMaskIntoConstraints = false
+        dramaBarPrimaryButton.addTarget(self, action: #selector(didTapDramaBarPrimary), for: .touchUpInside)
+
+        dramaBarDivider.backgroundColor = UIColor(white: 1.0, alpha: 0.18)
+        dramaBarDivider.translatesAutoresizingMaskIntoConstraints = false
+
+        var detailConfig = UIButton.Configuration.plain()
+        detailConfig.baseForegroundColor = UIColor(white: 1.0, alpha: 0.92)
+        detailConfig.image = UIImage(
+            systemName: "chevron.right",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 10, weight: .semibold)
+        )
+        detailConfig.imagePlacement = .trailing
+        detailConfig.imagePadding = 3
+        detailConfig.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 10, bottom: 0, trailing: 12)
+        detailConfig.attributedTitle = AttributedString(
+            "详情",
+            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 12.5, weight: .semibold)])
+        )
+        dramaBarDetailButton.configuration = detailConfig
+        dramaBarDetailButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        dramaBarDetailButton.setContentHuggingPriority(.required, for: .horizontal)
+        dramaBarDetailButton.translatesAutoresizingMaskIntoConstraints = false
+        dramaBarDetailButton.addTarget(self, action: #selector(didTapDramaBarDetail), for: .touchUpInside)
+
+        dramaBar.addSubview(dramaBarPrimaryButton)
+        dramaBar.addSubview(dramaBarDivider)
+        dramaBar.addSubview(dramaBarDetailButton)
+
+        dramaBarLeadingConstraint = dramaBar.leadingAnchor.constraint(equalTo: overlayContainer.leadingAnchor, constant: Theme.Space.lg)
+        dramaBarTrailingConstraint = dramaBar.trailingAnchor.constraint(equalTo: overlayContainer.trailingAnchor, constant: -Theme.Space.lg)
+
+        NSLayoutConstraint.activate([
+            dramaBarLeadingConstraint,
+            dramaBarTrailingConstraint,
+            dramaBar.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -8),
+            dramaBar.heightAnchor.constraint(equalToConstant: 40),
+
+            dramaBarPrimaryButton.leadingAnchor.constraint(equalTo: dramaBar.leadingAnchor),
+            dramaBarPrimaryButton.topAnchor.constraint(equalTo: dramaBar.topAnchor),
+            dramaBarPrimaryButton.bottomAnchor.constraint(equalTo: dramaBar.bottomAnchor),
+            dramaBarPrimaryButton.trailingAnchor.constraint(equalTo: dramaBarDivider.leadingAnchor),
+
+            dramaBarDivider.widthAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 1)),
+            dramaBarDivider.heightAnchor.constraint(equalToConstant: 16),
+            dramaBarDivider.centerYAnchor.constraint(equalTo: dramaBar.centerYAnchor),
+            dramaBarDivider.trailingAnchor.constraint(equalTo: dramaBarDetailButton.leadingAnchor),
+
+            dramaBarDetailButton.trailingAnchor.constraint(equalTo: dramaBar.trailingAnchor),
+            dramaBarDetailButton.topAnchor.constraint(equalTo: dramaBar.topAnchor),
+            dramaBarDetailButton.bottomAnchor.constraint(equalTo: dramaBar.bottomAnchor),
+        ])
+    }
+
+    private func setupRightRail() {
+        rightRail.axis = .vertical
+        rightRail.alignment = .center
+        rightRail.spacing = 16
+        rightRail.translatesAutoresizingMaskIntoConstraints = false
+        overlayContainer.addSubview(rightRail)
+
+        // Avatar 46x46 + red follow dot (shortVideo only)
+        avatarContainer.translatesAutoresizingMaskIntoConstraints = false
+        avatarButton.translatesAutoresizingMaskIntoConstraints = false
+        avatarButton.addTarget(self, action: #selector(didTapAvatar), for: .touchUpInside)
+
+        avatarView.isUserInteractionEnabled = false
+        avatarView.layer.borderWidth = 1.5
+        avatarView.layer.borderColor = UIColor.white.cgColor
+        avatarView.translatesAutoresizingMaskIntoConstraints = false
+        avatarButton.addSubview(avatarView)
+        applySoftDropShadow(to: avatarButton)
+
+        followDotButton.translatesAutoresizingMaskIntoConstraints = false
+        followDotButton.layer.cornerRadius = 10
+        followDotButton.clipsToBounds = true
+        followDotButton.tintColor = .white
+        followDotButton.addTarget(self, action: #selector(didTapFollowDot), for: .touchUpInside)
+
+        avatarContainer.addSubview(avatarButton)
+        avatarContainer.addSubview(followDotButton)
+
+        NSLayoutConstraint.activate([
+            avatarContainer.widthAnchor.constraint(equalToConstant: 50),
+            avatarContainer.heightAnchor.constraint(equalToConstant: 56),
+
+            avatarButton.topAnchor.constraint(equalTo: avatarContainer.topAnchor),
+            avatarButton.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
+            avatarButton.widthAnchor.constraint(equalToConstant: 46),
+            avatarButton.heightAnchor.constraint(equalToConstant: 46),
+
+            avatarView.topAnchor.constraint(equalTo: avatarButton.topAnchor),
+            avatarView.leadingAnchor.constraint(equalTo: avatarButton.leadingAnchor),
+            avatarView.trailingAnchor.constraint(equalTo: avatarButton.trailingAnchor),
+            avatarView.bottomAnchor.constraint(equalTo: avatarButton.bottomAnchor),
+
+            followDotButton.centerXAnchor.constraint(equalTo: avatarContainer.centerXAnchor),
+            followDotButton.bottomAnchor.constraint(equalTo: avatarContainer.bottomAnchor),
+            followDotButton.widthAnchor.constraint(equalToConstant: 20),
+            followDotButton.heightAnchor.constraint(equalToConstant: 20),
+        ])
+
+        configureBorderlessRailItem(stack: likeItemStack, button: likeButton, symbol: "heart.fill", pointSize: 29, countLabel: likeCountLabel, action: #selector(didTapLike))
+        configureBorderlessRailItem(stack: commentItemStack, button: commentButton, symbol: "ellipsis.bubble.fill", pointSize: 27, countLabel: commentCountLabel, action: #selector(didTapComment))
+        configureBorderlessRailItem(stack: collectItemStack, button: collectButton, symbol: "star.fill", pointSize: 28, countLabel: collectCountLabel, action: #selector(didTapCollect))
+        configureBorderlessRailItem(stack: episodesItemStack, button: episodesButton, symbol: "list.bullet.rectangle", pointSize: 26, countLabel: episodesLabel, action: #selector(didTapEpisodes))
+        configureBorderlessRailItem(stack: shareItemStack, button: shareButton, symbol: "arrowshape.turn.up.right.fill", pointSize: 26, countLabel: shareCountLabel, action: #selector(didTapShare))
+
+        rightRail.addArrangedSubview(avatarContainer)
+        rightRail.addArrangedSubview(likeItemStack)
+        rightRail.addArrangedSubview(commentItemStack)
+        rightRail.addArrangedSubview(collectItemStack)
+        rightRail.addArrangedSubview(episodesItemStack)
+        rightRail.addArrangedSubview(shareItemStack)
+
+        railTrailingConstraint = rightRail.trailingAnchor.constraint(equalTo: overlayContainer.trailingAnchor, constant: -10)
+        railBottomToScrubber = rightRail.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -14)
+        railBottomToDramaBar = rightRail.bottomAnchor.constraint(equalTo: dramaBar.topAnchor, constant: -14)
+
+        NSLayoutConstraint.activate([
+            railTrailingConstraint,
+            railBottomToScrubber,
+        ])
+    }
+
+    private func configureBorderlessRailItem(
+        stack: UIStackView,
+        button: UIButton,
+        symbol: String,
+        pointSize: CGFloat,
+        countLabel: UILabel,
+        action: Selector
+    ) {
+        var config = UIButton.Configuration.plain()
+        config.baseForegroundColor = .white
+        config.contentInsets = .zero
+        config.image = UIImage(
+            systemName: symbol,
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: pointSize, weight: .semibold)
+        )
+        button.configuration = config
+        button.translatesAutoresizingMaskIntoConstraints = false
+        button.addTarget(self, action: action, for: .touchUpInside)
+        applySoftDropShadow(to: button)
+
+        NSLayoutConstraint.activate([
+            button.widthAnchor.constraint(equalToConstant: 44),
+            button.heightAnchor.constraint(equalToConstant: 40),
+        ])
+
+        countLabel.font = Theme.Font.tabularMeta(size: 12, weight: .semibold)
+        countLabel.textColor = UIColor(white: 1.0, alpha: 0.94)
+        countLabel.textAlignment = .center
+        applySoftDropShadow(to: countLabel)
+
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 2
+        stack.addArrangedSubview(button)
+        stack.addArrangedSubview(countLabel)
+    }
+
+    private func setupBottomMeta() {
+        metaStack.axis = .vertical
+        metaStack.alignment = .leading
+        metaStack.spacing = 6
+        metaStack.translatesAutoresizingMaskIntoConstraints = false
+        overlayContainer.addSubview(metaStack)
+
+        // Short-video author button
+        authorButton.contentHorizontalAlignment = .leading
+        authorButton.addTarget(self, action: #selector(didTapAvatar), for: .touchUpInside)
+        applySoftDropShadow(to: authorButton)
+
+        // Drama subtle category pill
+        dramaBadgePill.backgroundColor = UIColor(white: 1.0, alpha: 0.14)
+        dramaBadgePill.applyContinuousCorners(10)
+        dramaBadgePill.translatesAutoresizingMaskIntoConstraints = false
+
+        dramaBadgeDot.layer.cornerRadius = 3
+        dramaBadgeDot.translatesAutoresizingMaskIntoConstraints = false
+
+        dramaBadgeLabel.font = Theme.Font.tabularMeta(size: 11.5, weight: .semibold)
+        dramaBadgeLabel.textColor = UIColor(white: 1.0, alpha: 0.95)
+        dramaBadgeLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        dramaBadgePill.addSubview(dramaBadgeDot)
+        dramaBadgePill.addSubview(dramaBadgeLabel)
+        NSLayoutConstraint.activate([
+            dramaBadgeDot.leadingAnchor.constraint(equalTo: dramaBadgePill.leadingAnchor, constant: 8),
+            dramaBadgeDot.centerYAnchor.constraint(equalTo: dramaBadgePill.centerYAnchor),
+            dramaBadgeDot.widthAnchor.constraint(equalToConstant: 6),
+            dramaBadgeDot.heightAnchor.constraint(equalToConstant: 6),
+
+            dramaBadgeLabel.leadingAnchor.constraint(equalTo: dramaBadgeDot.trailingAnchor, constant: 6),
+            dramaBadgeLabel.trailingAnchor.constraint(equalTo: dramaBadgePill.trailingAnchor, constant: -9),
+            dramaBadgeLabel.topAnchor.constraint(equalTo: dramaBadgePill.topAnchor, constant: 4),
+            dramaBadgeLabel.bottomAnchor.constraint(equalTo: dramaBadgePill.bottomAnchor, constant: -4),
+        ])
+
+        // Drama bold title
+        dramaTitleLabel.font = .systemFont(ofSize: 18, weight: .bold)
+        dramaTitleLabel.textColor = .white
+        dramaTitleLabel.numberOfLines = 2
+        applySoftDropShadow(to: dramaTitleLabel)
+
+        // Caption / synopsis hook
+        captionLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        captionLabel.textColor = UIColor(white: 1.0, alpha: 0.90)
+        captionLabel.numberOfLines = 2
+        captionLabel.isUserInteractionEnabled = true
+        captionLabel.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapCaption)))
+        applySoftDropShadow(to: captionLabel)
+
+        // Quiet 1-line audio/subtitle meta (borderless)
+        audioMetaLabel.font = Theme.Font.tabularMeta(size: 12, weight: .medium)
+        audioMetaLabel.textColor = UIColor(white: 1.0, alpha: 0.76)
+        audioMetaLabel.numberOfLines = 1
+        applySoftDropShadow(to: audioMetaLabel)
+
+        metaStack.addArrangedSubview(authorButton)
+        metaStack.addArrangedSubview(dramaBadgePill)
+        metaStack.addArrangedSubview(dramaTitleLabel)
+        metaStack.addArrangedSubview(captionLabel)
+        metaStack.addArrangedSubview(audioMetaLabel)
+
+        metaLeadingConstraint = metaStack.leadingAnchor.constraint(equalTo: overlayContainer.leadingAnchor, constant: Theme.Space.lg)
+        metaBottomToScrubber = metaStack.bottomAnchor.constraint(equalTo: scrubberContainer.topAnchor, constant: -10)
+        metaBottomToDramaBar = metaStack.bottomAnchor.constraint(equalTo: dramaBar.topAnchor, constant: -12)
+
+        NSLayoutConstraint.activate([
+            metaLeadingConstraint,
+            metaStack.trailingAnchor.constraint(equalTo: rightRail.leadingAnchor, constant: -14),
+            metaBottomToScrubber,
+        ])
+    }
+
+    // MARK: - Dynamic Insets
+
+    func updateOverlayInsets(bottom: CGFloat, leading: CGFloat, trailing: CGFloat) {
+        scrubberBottomConstraint.constant = -(bottom + 4)
+        scrubberLeadingConstraint.constant = leading + Theme.Space.lg
+        scrubberTrailingConstraint.constant = -(trailing + Theme.Space.lg)
+        dramaBarLeadingConstraint.constant = leading + Theme.Space.lg
+        dramaBarTrailingConstraint.constant = -(trailing + Theme.Space.lg)
+        metaLeadingConstraint.constant = leading + Theme.Space.lg
+        railTrailingConstraint.constant = -(trailing + 10)
+    }
+
+    // MARK: - Mode Configurations
+
+    func configureShortVideo(
+        card: MediaCard,
+        liked: Bool,
+        likeDelta: Int,
+        collected: Bool,
+        followed: Bool,
+        isPaused: Bool,
+        elapsedSec: Int,
+        isCleanScreen: Bool,
+        showBilingualCaption: Bool
+    ) {
+        self.isPaused = isPaused
+        self.totalDurationSec = max(card.durationSec, 60)
+        self.currentAccent = Theme.accent(for: card.source)
+        self.collapsedCaptionLines = 2
+        self.isCaptionExpanded = false
+
+        stageArtwork.configure(mood: card.artworkMood, monogram: card.artworkMonogram, showBottomScrim: false)
+
+        // Rail visibility
+        avatarContainer.isHidden = false
+        collectItemStack.isHidden = false
+        episodesItemStack.isHidden = true
+        dramaBar.isHidden = true
+        setBottomAnchors(usesDramaBar: false)
+
+        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 18)
+        updateFollowed(followed)
+        updateLike(liked: liked, baseText: card.likeCountText, delta: likeDelta)
+        commentCountLabel.text = card.commentCountText.isEmpty ? "评论" : card.commentCountText
+        updateCollected(collected)
+        shareCountLabel.text = "分享"
+
+        // Meta visibility
+        authorButton.isHidden = false
+        dramaBadgePill.isHidden = true
+        dramaTitleLabel.isHidden = true
+        captionLabel.isHidden = false
+        audioMetaLabel.isHidden = false
+
+        let authorAttr = NSMutableAttributedString(
+            string: "@\(card.author)",
+            attributes: [
+                .font: UIFont.systemFont(ofSize: 15, weight: .semibold),
+                .foregroundColor: UIColor.white,
+            ]
+        )
+        if !card.publishedText.isEmpty {
+            authorAttr.append(NSAttributedString(
+                string: " · \(card.publishedText)",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 13, weight: .regular),
+                    .foregroundColor: UIColor(white: 1.0, alpha: 0.70),
+                ]
+            ))
+        }
+        authorButton.setAttributedTitle(authorAttr, for: .normal)
+
+        captionLabel.font = .systemFont(ofSize: 14, weight: .regular)
+        captionLabel.textColor = UIColor(white: 1.0, alpha: 0.92)
+        captionLabel.numberOfLines = 2
+        captionLabel.text = card.subtitle.isEmpty ? card.title : "\(card.title)  \(card.subtitle)"
+
+        if card.source == .tiktok {
+            audioMetaLabel.text = showBilingualCaption
+                ? "CC 双语字幕 · ♪ 原声 · \(card.author)"
+                : "♪ 原声 · \(card.author)"
+        } else if card.totalEpisodes > 1 {
+            audioMetaLabel.text = "♪ 原声 · \(card.author) · 合集 \(card.totalEpisodes) 集"
+        } else {
+            audioMetaLabel.text = "♪ 原声 · \(card.author)"
+        }
+
+        subtitleContainer.isHidden = !showBilingualCaption
+        if showBilingualCaption {
+            subtitleZhLabel.text = "清晨五点的京都雨巷，原生 4K 硬解"
+            subtitleEnLabel.text = "Silent Kyoto alleyways at 5 AM in crisp 4K 60fps"
+        }
+
+        updatePlaybackTime(elapsed: elapsedSec, duration: totalDurationSec)
+        updatePauseVisual(animated: false)
+        setCleanScreen(isCleanScreen, animated: false)
+        startAmbientMotionIfPlaying()
+    }
+
+    func configureDramaRecommend(
+        card: MediaCard,
+        tracked: Bool,
+        isPaused: Bool,
+        elapsedSec: Int,
+        isCleanScreen: Bool
+    ) {
+        self.isPaused = isPaused
+        self.totalDurationSec = max(card.durationSec, 60)
+        self.currentAccent = Theme.accent(for: .hongguo)
+        self.collapsedCaptionLines = 1
+        self.isCaptionExpanded = false
+
+        stageArtwork.configure(mood: card.artworkMood, monogram: card.artworkMonogram, showBottomScrim: false)
+
+        // Rail visibility (Heart 追剧, Comment, Episodes, Share)
+        avatarContainer.isHidden = true
+        collectItemStack.isHidden = true
+        episodesItemStack.isHidden = false
+        dramaBar.isHidden = false
+        setBottomAnchors(usesDramaBar: true)
+
+        updateDramaTracked(tracked)
+        commentCountLabel.text = card.commentCountText.isEmpty ? "评论" : card.commentCountText
+        episodesLabel.text = "选集"
+        shareCountLabel.text = "分享"
+
+        // Meta visibility
+        authorButton.isHidden = true
+        dramaBadgePill.isHidden = false
+        dramaTitleLabel.isHidden = false
+        captionLabel.isHidden = card.subtitle.isEmpty
+        audioMetaLabel.isHidden = true
+        subtitleContainer.isHidden = true
+
+        let total = max(card.totalEpisodes, 1)
+        let tag = card.categoryTag.isEmpty ? "短剧" : card.categoryTag
+        dramaBadgeDot.backgroundColor = currentAccent
+        dramaBadgeLabel.text = "\(tag) · 第 1 集 / 全 \(total) 集"
+
+        dramaTitleLabel.font = .systemFont(ofSize: 18, weight: .bold)
+        dramaTitleLabel.text = card.title
+
+        captionLabel.font = .systemFont(ofSize: 13, weight: .regular)
+        captionLabel.textColor = UIColor(white: 1.0, alpha: 0.82)
+        captionLabel.numberOfLines = 1
+        captionLabel.text = card.subtitle
+
+        configureDramaBarPrimaryTitle(
+            primary: "选集 · 全 \(total) 集 · 点击连刷全集",
+            secondary: nil
+        )
+
+        updatePlaybackTime(elapsed: elapsedSec, duration: totalDurationSec)
+        updatePauseVisual(animated: false)
+        setCleanScreen(isCleanScreen, animated: false)
+        startAmbientMotionIfPlaying()
+    }
+
+    func configureDramaBinge(
+        card: MediaCard,
+        episode: EpisodeItem,
+        totalEpisodes: Int,
+        routeQuality: String,
+        tracked: Bool,
+        isPaused: Bool,
+        elapsedSec: Int,
+        isCleanScreen: Bool
+    ) {
+        self.isPaused = isPaused
+        self.totalDurationSec = max(episode.durationSec, 60)
+        self.currentAccent = Theme.accent(for: card.source)
+        self.collapsedCaptionLines = 1
+        self.isCaptionExpanded = false
+
+        let epNum = episode.index + 1
+        stageArtwork.configure(mood: card.artworkMood, monogram: "第\(epNum)集", showBottomScrim: false)
+
+        // Rail visibility
+        avatarContainer.isHidden = true
+        collectItemStack.isHidden = true
+        episodesItemStack.isHidden = false
+        dramaBar.isHidden = false
+        setBottomAnchors(usesDramaBar: true)
+
+        updateDramaTracked(tracked)
+        commentCountLabel.text = card.commentCountText.isEmpty ? "评论" : card.commentCountText
+        episodesLabel.text = "选集"
+        shareCountLabel.text = "分享"
+
+        // Meta visibility
+        authorButton.isHidden = true
+        dramaBadgePill.isHidden = false
+        dramaTitleLabel.isHidden = false
+        captionLabel.isHidden = false
+        audioMetaLabel.isHidden = true
+        subtitleContainer.isHidden = true
+
+        let tag = card.categoryTag.isEmpty ? "连刷" : card.categoryTag
+        dramaBadgeDot.backgroundColor = currentAccent
+        dramaBadgeLabel.text = "\(tag) · 第 \(epNum) 集 / 全 \(totalEpisodes) 集"
+
+        dramaTitleLabel.font = .systemFont(ofSize: 16, weight: .bold)
+        dramaTitleLabel.text = "\(card.title) · \(episode.title)"
+
+        captionLabel.font = .systemFont(ofSize: 12.5, weight: .regular)
+        captionLabel.textColor = UIColor(white: 1.0, alpha: 0.76)
+        captionLabel.numberOfLines = 1
+        captionLabel.text = card.subtitle.isEmpty ? "\(routeQuality) · 上滑连刷下一集" : "\(routeQuality) · \(card.subtitle)"
+
+        configureDramaBarPrimaryTitle(
+            primary: "选集 · 全 \(totalEpisodes) 集",
+            secondary: "上滑切下集"
+        )
+
+        updatePlaybackTime(elapsed: elapsedSec, duration: totalDurationSec)
+        updatePauseVisual(animated: false)
+        setCleanScreen(isCleanScreen, animated: false)
+        startAmbientMotionIfPlaying()
+    }
+
+    private func setBottomAnchors(usesDramaBar: Bool) {
+        if usesDramaBar {
+            metaBottomToScrubber.isActive = false
+            railBottomToScrubber.isActive = false
+            metaBottomToDramaBar.isActive = true
+            railBottomToDramaBar.isActive = true
+        } else {
+            metaBottomToDramaBar.isActive = false
+            railBottomToDramaBar.isActive = false
+            metaBottomToScrubber.isActive = true
+            railBottomToScrubber.isActive = true
+        }
+    }
+
+    private func configureDramaBarPrimaryTitle(primary: String, secondary: String?) {
+        var config = dramaBarPrimaryButton.configuration
+        let attributed = NSMutableAttributedString(
+            string: primary,
+            attributes: [
+                .font: Theme.Font.tabularMeta(size: 13, weight: .semibold),
+                .foregroundColor: UIColor.white,
+            ]
+        )
+        if let secondary, !secondary.isEmpty {
+            attributed.append(NSAttributedString(
+                string: " · \(secondary)",
+                attributes: [
+                    .font: UIFont.systemFont(ofSize: 12, weight: .regular),
+                    .foregroundColor: UIColor(white: 1.0, alpha: 0.68),
+                ]
+            ))
+        }
+        config?.attributedTitle = AttributedString(attributed)
+        dramaBarPrimaryButton.configuration = config
+    }
+
+    // MARK: - Live State Updates
+
+    func updatePlaybackTime(elapsed: Int, duration: Int) {
+        guard !isScrubbing else { return }
+        totalDurationSec = max(duration, 1)
+        let fraction = CGFloat(min(max(0, elapsed), totalDurationSec)) / CGFloat(totalDurationSec)
+        hairlineScrubber.setProgress(fraction)
+        timeLabel.text = "\(MediaFormat.clock(elapsed)) / \(MediaFormat.clock(totalDurationSec))"
+    }
+
+    func updateLike(liked: Bool, baseText: String, delta: Int) {
+        var config = likeButton.configuration
+        config?.baseForegroundColor = liked ? UIColor(hex: 0xFE2C55) : .white
+        likeButton.configuration = config
+
+        if delta == 0 {
+            likeCountLabel.text = baseText.isEmpty ? "赞" : baseText
+        } else if let numeric = Int(baseText) {
+            likeCountLabel.text = MediaFormat.compactCount(max(0, numeric + delta))
+        } else {
+            likeCountLabel.text = liked ? "\(baseText)+" : baseText
+        }
+    }
+
+    func updateDramaTracked(_ tracked: Bool) {
+        var config = likeButton.configuration
+        config?.baseForegroundColor = tracked ? Theme.accent(for: .hongguo) : .white
+        likeButton.configuration = config
+        likeCountLabel.text = tracked ? "已追" : "追剧"
+    }
+
+    func updateCollected(_ collected: Bool) {
+        var config = collectButton.configuration
+        config?.baseForegroundColor = collected ? UIColor(hex: 0xFFB020) : .white
+        collectButton.configuration = config
+        collectCountLabel.text = collected ? "已藏" : "收藏"
+    }
+
+    func updateFollowed(_ followed: Bool) {
+        followDotButton.backgroundColor = followed ? Theme.positive : currentAccent
+        let symbol = followed ? "checkmark" : "plus"
+        followDotButton.setImage(
+            UIImage(systemName: symbol, withConfiguration: UIImage.SymbolConfiguration(pointSize: 9.5, weight: .bold)),
+            for: .normal
+        )
+    }
+
+    func setCleanScreen(_ clean: Bool, animated: Bool) {
+        let updates = {
+            self.overlayContainer.alpha = clean ? 0 : 1
+            self.subtitleContainer.alpha = clean ? 0 : 1
+            self.scrubberContainer.alpha = clean ? 0.28 : 1
+        }
+        if animated {
+            UIView.animate(withDuration: 0.22, animations: updates)
+        } else {
+            updates()
+        }
+    }
+
+    private func updatePauseVisual(animated: Bool) {
+        let apply = {
+            self.pauseIndicator.alpha = self.isPaused ? 1 : 0
+            self.pauseIndicator.transform = self.isPaused ? .identity : CGAffineTransform(scaleX: 1.22, y: 1.22)
+        }
+        if animated {
+            UIView.animate(withDuration: 0.2, animations: apply)
+        } else {
+            apply()
+        }
+        if isPaused {
+            ambientPulseView.layer.removeAllAnimations()
+        } else {
+            startAmbientMotionIfPlaying()
+        }
+    }
+
+    private func startAmbientMotionIfPlaying() {
+        guard !isPaused else { return }
+        ambientPulseView.layer.removeAllAnimations()
+        let anim = CABasicAnimation(keyPath: "transform.scale")
+        anim.fromValue = 0.92
+        anim.toValue = 1.20
+        anim.duration = 4.4
+        anim.autoreverses = true
+        anim.repeatCount = .infinity
+        anim.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        ambientPulseView.layer.add(anim, forKey: "ambientPulse")
+    }
+
+    private func spawnHeartBurst(at point: CGPoint) {
+        let heart = UIImageView(
+            image: UIImage(
+                systemName: "heart.fill",
+                withConfiguration: UIImage.SymbolConfiguration(pointSize: 78, weight: .bold)
+            )
+        )
+        heart.tintColor = UIColor(hex: 0xFE2C55)
+        heart.center = point
+        heart.transform = CGAffineTransform(scaleX: 0.35, y: 0.35).rotated(by: CGFloat.random(in: -0.26...0.26))
+        heart.alpha = 0
+        contentView.addSubview(heart)
+
+        UIView.animate(withDuration: 0.22, delay: 0, usingSpringWithDamping: 0.55, initialSpringVelocity: 0.8) {
+            heart.alpha = 1
+            heart.transform = CGAffineTransform(scaleX: 1.08, y: 1.08).rotated(by: CGFloat.random(in: -0.16...0.16))
+        } completion: { _ in
+            UIView.animate(withDuration: 0.34, delay: 0.14, options: [.curveEaseIn]) {
+                heart.alpha = 0
+                heart.transform = heart.transform.translatedBy(x: 0, y: -44).scaledBy(x: 1.32, y: 1.32)
+            } completion: { _ in
+                heart.removeFromSuperview()
+            }
+        }
+    }
+
+    // MARK: - Actions
+
+    @objc private func handleSingleTap() {
+        isPaused.toggle()
+        updatePauseVisual(animated: true)
+        onTogglePause?(isPaused)
+    }
+
+    @objc private func handleDoubleTap(_ gesture: UITapGestureRecognizer) {
+        let pt = gesture.location(in: contentView)
+        spawnHeartBurst(at: pt)
+        onToggleLike?(true)
+    }
+
+    @objc private func didTapAvatar() {
+        onOpenCreator?()
+    }
+
+    @objc private func didTapFollowDot() {
+        onToggleFollow?()
+    }
+
+    @objc private func didTapLike() {
+        UIView.animate(withDuration: 0.13, animations: {
+            self.likeButton.transform = CGAffineTransform(scaleX: 1.24, y: 1.24)
+        }, completion: { _ in
+            UIView.animate(withDuration: 0.18) {
+                self.likeButton.transform = .identity
+            }
+        })
+        onToggleLike?(nil)
+    }
+
+    @objc private func didTapComment() {
+        onOpenComments?()
+    }
+
+    @objc private func didTapCollect() {
+        onToggleCollect?()
+    }
+
+    @objc private func didTapEpisodes() {
+        onOpenEpisodes?()
+    }
+
+    @objc private func didTapDramaBarPrimary() {
+        onTapDramaBarPrimary?()
+    }
+
+    @objc private func didTapDramaBarDetail() {
+        onOpenDetail?()
+    }
+
+    @objc private func didTapShare() {
+        onShare?(shareButton)
+    }
+
+    @objc private func didTapCaption() {
+        isCaptionExpanded.toggle()
+        captionLabel.numberOfLines = isCaptionExpanded ? 6 : collapsedCaptionLines
+        UIView.animate(withDuration: 0.2) {
+            self.overlayContainer.layoutIfNeeded()
+        }
+    }
+}
+
+// MARK: - Ultra-Thin 2pt Hairline Scrubber
+
+@MainActor
+private final class HairlineScrubberView: UIControl {
+    var onBeginScrub: (() -> Void)?
+    var onValueChanged: ((CGFloat) -> Void)?
+    var onEndScrub: ((CGFloat) -> Void)?
+
+    private let trackBackground = UIView()
+    private let trackFill = UIView()
+    private let thumbDot = UIView()
+
+    private var progress: CGFloat = 0
+    private var isDragging = false
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+
+        trackBackground.backgroundColor = UIColor(white: 1.0, alpha: 0.22)
+        trackBackground.isUserInteractionEnabled = false
+        addSubview(trackBackground)
+
+        trackFill.backgroundColor = UIColor(white: 1.0, alpha: 0.92)
+        trackFill.isUserInteractionEnabled = false
+        addSubview(trackFill)
+
+        thumbDot.backgroundColor = .white
+        thumbDot.isUserInteractionEnabled = false
+        addSubview(thumbDot)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: -6, dy: -8).contains(point)
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        layoutTrack()
+    }
+
+    func setProgress(_ value: CGFloat) {
+        progress = min(max(value, 0), 1)
+        layoutTrack()
+    }
+
+    private func layoutTrack() {
+        let w = bounds.width
+        let midY = bounds.midY
+        guard w > 0 else { return }
+
+        let trackH: CGFloat = isDragging ? 4 : 2
+        let fillW = w * progress
+        let dotSize: CGFloat = isDragging ? 11 : 5
+
+        trackBackground.frame = CGRect(x: 0, y: midY - trackH / 2, width: w, height: trackH)
+        trackBackground.layer.cornerRadius = trackH / 2
+
+        trackFill.frame = CGRect(x: 0, y: midY - trackH / 2, width: fillW, height: trackH)
+        trackFill.layer.cornerRadius = trackH / 2
+
+        let clampedX = min(max(fillW, dotSize / 2), w - dotSize / 2)
+        thumbDot.frame = CGRect(x: clampedX - dotSize / 2, y: midY - dotSize / 2, width: dotSize, height: dotSize)
+        thumbDot.layer.cornerRadius = dotSize / 2
+    }
+
+    override func beginTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        isDragging = true
+        onBeginScrub?()
+        updateProgress(for: touch)
+        UIView.animate(withDuration: 0.14) {
+            self.layoutTrack()
+        }
+        return true
+    }
+
+    override func continueTracking(_ touch: UITouch, with event: UIEvent?) -> Bool {
+        updateProgress(for: touch)
+        return true
+    }
+
+    override func endTracking(_ touch: UITouch?, with event: UIEvent?) {
+        if let touch {
+            updateProgress(for: touch)
+        }
+        finishDragging()
+    }
+
+    override func cancelTracking(with event: UIEvent?) {
+        finishDragging()
+    }
+
+    private func updateProgress(for touch: UITouch) {
+        let w = max(bounds.width, 1)
+        let x = touch.location(in: self).x
+        progress = min(max(x / w, 0), 1)
+        layoutTrack()
+        onValueChanged?(progress)
+    }
+
+    private func finishDragging() {
+        isDragging = false
+        UIView.animate(withDuration: 0.16) {
+            self.layoutTrack()
+        }
+        onEndScrub?(progress)
+    }
+}
+
+// MARK: - Native Hongguo Episode Picker Half-Sheet
+
+@MainActor
+final class DramaEpisodeSheetController: UIViewController {
+
+    private struct EpisodeRange {
+        let title: String
+        let episodes: [EpisodeItem]
+    }
+
+    private let card: MediaCard
+    private let allEpisodes: [EpisodeItem]
+    private let currentEpisodeIndex: Int
+    private let accent: UIColor
+    private let onSelectEpisode: (Int) -> Void
+
+    private var isReversed = false
+    private var ranges: [EpisodeRange] = []
+    private var selectedRangeIndex = 0
+
+    private let titleLabel = UILabel()
+    private let countLabel = UILabel()
+    private let sortButton = UIButton(type: .system)
+    private var rangeCollectionView: UICollectionView!
+    private let dividerView = UIView()
+    private var gridCollectionView: UICollectionView!
+
+    private let chunkSize = 30
+
+    init(
+        card: MediaCard,
+        detail: MediaDetailData,
+        currentEpisodeIndex: Int,
+        accent: UIColor,
+        onSelectEpisode: @escaping (Int) -> Void
+    ) {
+        self.card = card
+        let raw = detail.routes.first?.episodes ?? []
+        if raw.isEmpty {
+            let count = max(card.totalEpisodes, 1)
+            self.allEpisodes = (0..<count).map {
+                EpisodeItem(index: $0, id: "ep-\($0)", title: "第\($0 + 1)集", durationSec: max(card.durationSec, 120), isCurrent: $0 == currentEpisodeIndex, badge: "")
+            }
+        } else {
+            self.allEpisodes = raw
+        }
+        self.currentEpisodeIndex = min(max(0, currentEpisodeIndex), max(0, self.allEpisodes.count - 1))
+        self.accent = accent
+        self.onSelectEpisode = onSelectEpisode
+        super.init(nibName: nil, bundle: nil)
+        rebuildRanges(focusActiveEpisode: true)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Theme.surface
+
+        setupHeader()
+        setupRangeTabs()
+        setupEpisodeGrid()
+        updateSortButtonTitle()
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: DramaEpisodeSheetController, _) in
+            self.dividerView.backgroundColor = Theme.hairline
+        }
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        if ranges.indices.contains(selectedRangeIndex) {
+            rangeCollectionView.scrollToItem(
+                at: IndexPath(item: selectedRangeIndex, section: 0),
+                at: .centeredHorizontally,
+                animated: false
+            )
+        }
+    }
+
+    private func rebuildRanges(focusActiveEpisode: Bool) {
+        let ordered = isReversed ? Array(allEpisodes.reversed()) : allEpisodes
+        var built: [EpisodeRange] = []
+        var offset = 0
+        while offset < ordered.count {
+            let end = min(offset + chunkSize, ordered.count)
+            let slice = Array(ordered[offset..<end])
+            if let first = slice.first, let last = slice.last {
+                let title = first.index == last.index
+                    ? "\(first.index + 1)"
+                    : "\(first.index + 1)-\(last.index + 1)"
+                built.append(EpisodeRange(title: title, episodes: slice))
+            }
+            offset = end
+        }
+        ranges = built
+
+        if focusActiveEpisode, let activeRange = built.firstIndex(where: { range in
+            range.episodes.contains { $0.index == currentEpisodeIndex }
+        }) {
+            selectedRangeIndex = activeRange
+        } else {
+            selectedRangeIndex = 0
+        }
+    }
+
+    private func setupHeader() {
+        titleLabel.text = card.title
+        titleLabel.font = .systemFont(ofSize: 17, weight: .semibold)
+        titleLabel.textColor = Theme.textPrimary
+        titleLabel.lineBreakMode = .byTruncatingTail
+        titleLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        countLabel.text = "· 共 \(allEpisodes.count) 集"
+        countLabel.font = Theme.Font.tabularMeta(size: 13, weight: .medium)
+        countLabel.textColor = Theme.textSecondary
+        countLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        countLabel.setContentHuggingPriority(.required, for: .horizontal)
+        countLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        var sortConfig = UIButton.Configuration.plain()
+        sortConfig.baseForegroundColor = Theme.textSecondary
+        sortConfig.image = UIImage(
+            systemName: "arrow.up.arrow.down",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 11.5, weight: .semibold)
+        )
+        sortConfig.imagePadding = 4
+        sortConfig.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 8, bottom: 6, trailing: 4)
+        sortButton.configuration = sortConfig
+        sortButton.setContentCompressionResistancePriority(.required, for: .horizontal)
+        sortButton.setContentHuggingPriority(.required, for: .horizontal)
+        sortButton.translatesAutoresizingMaskIntoConstraints = false
+        sortButton.addTarget(self, action: #selector(didTapSort), for: .touchUpInside)
+
+        view.addSubview(titleLabel)
+        view.addSubview(countLabel)
+        view.addSubview(sortButton)
+
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
+            titleLabel.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: Theme.Space.lg),
+
+            countLabel.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 6),
+            countLabel.firstBaselineAnchor.constraint(equalTo: titleLabel.firstBaselineAnchor),
+            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: sortButton.leadingAnchor, constant: -10),
+
+            sortButton.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -Theme.Space.md),
+            sortButton.centerYAnchor.constraint(equalTo: titleLabel.centerYAnchor),
+        ])
+    }
+
+    private func setupRangeTabs() {
+        let layout = UICollectionViewFlowLayout()
+        layout.scrollDirection = .horizontal
+        layout.estimatedItemSize = UICollectionViewFlowLayout.automaticSize
+        layout.minimumInteritemSpacing = 18
+        layout.minimumLineSpacing = 18
+        layout.sectionInset = UIEdgeInsets(top: 0, left: Theme.Space.lg, bottom: 0, right: Theme.Space.lg)
+
+        rangeCollectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        rangeCollectionView.backgroundColor = .clear
+        rangeCollectionView.showsHorizontalScrollIndicator = false
+        rangeCollectionView.translatesAutoresizingMaskIntoConstraints = false
+        rangeCollectionView.dataSource = self
+        rangeCollectionView.delegate = self
+        rangeCollectionView.register(EpisodeRangeTabCell.self, forCellWithReuseIdentifier: EpisodeRangeTabCell.reuseId)
+        view.addSubview(rangeCollectionView)
+
+        dividerView.backgroundColor = Theme.hairline
+        dividerView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(dividerView)
+
+        NSLayoutConstraint.activate([
+            rangeCollectionView.topAnchor.constraint(equalTo: titleLabel.bottomAnchor, constant: 12),
+            rangeCollectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            rangeCollectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            rangeCollectionView.heightAnchor.constraint(equalToConstant: 36),
+
+            dividerView.topAnchor.constraint(equalTo: rangeCollectionView.bottomAnchor),
+            dividerView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            dividerView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            dividerView.heightAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 1)),
+        ])
+    }
+
+    private func setupEpisodeGrid() {
+        let itemSize = NSCollectionLayoutSize(
+            widthDimension: .fractionalWidth(0.2),
+            heightDimension: .absolute(44)
+        )
+        let item = NSCollectionLayoutItem(layoutSize: itemSize)
+        let groupSize = NSCollectionLayoutSize(
+            widthDimension: .fractionalWidth(1.0),
+            heightDimension: .absolute(44)
+        )
+        let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: 5)
+        group.interItemSpacing = .fixed(8)
+
+        let section = NSCollectionLayoutSection(group: group)
+        section.interGroupSpacing = 8
+        section.contentInsets = NSDirectionalEdgeInsets(
+            top: 14,
+            leading: Theme.Space.lg,
+            bottom: 24,
+            trailing: Theme.Space.lg
+        )
+
+        let layout = UICollectionViewCompositionalLayout(section: section)
+        gridCollectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        gridCollectionView.backgroundColor = .clear
+        gridCollectionView.alwaysBounceVertical = true
+        gridCollectionView.translatesAutoresizingMaskIntoConstraints = false
+        gridCollectionView.dataSource = self
+        gridCollectionView.delegate = self
+        gridCollectionView.register(DramaEpisodeGridCell.self, forCellWithReuseIdentifier: DramaEpisodeGridCell.reuseId)
+        view.addSubview(gridCollectionView)
+
+        NSLayoutConstraint.activate([
+            gridCollectionView.topAnchor.constraint(equalTo: dividerView.bottomAnchor),
+            gridCollectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            gridCollectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            gridCollectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func updateSortButtonTitle() {
+        var config = sortButton.configuration
+        config?.attributedTitle = AttributedString(
+            isReversed ? "倒序" : "正序",
+            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 13, weight: .medium)])
+        )
+        sortButton.configuration = config
+    }
+
+    @objc private func didTapSort() {
+        isReversed.toggle()
+        updateSortButtonTitle()
+        rebuildRanges(focusActiveEpisode: false)
+        rangeCollectionView.reloadData()
+        gridCollectionView.reloadData()
+        if !ranges.isEmpty {
+            rangeCollectionView.scrollToItem(at: IndexPath(item: 0, section: 0), at: .left, animated: true)
+        }
+        gridCollectionView.setContentOffset(.zero, animated: false)
+    }
+
+    private var displayedEpisodes: [EpisodeItem] {
+        guard ranges.indices.contains(selectedRangeIndex) else { return [] }
+        return ranges[selectedRangeIndex].episodes
+    }
+}
+
+extension DramaEpisodeSheetController: UICollectionViewDataSource, UICollectionViewDelegate {
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        if collectionView === rangeCollectionView {
+            return ranges.count
+        }
+        return displayedEpisodes.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        if collectionView === rangeCollectionView {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: EpisodeRangeTabCell.reuseId,
+                for: indexPath
+            ) as! EpisodeRangeTabCell
+            let range = ranges[indexPath.item]
+            cell.configure(title: range.title, selected: indexPath.item == selectedRangeIndex, accent: accent)
+            return cell
+        } else {
+            let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: DramaEpisodeGridCell.reuseId,
+                for: indexPath
+            ) as! DramaEpisodeGridCell
+            let ep = displayedEpisodes[indexPath.item]
+            cell.configure(
+                number: ep.index + 1,
+                badge: ep.badge,
+                isActive: ep.index == currentEpisodeIndex,
+                accent: accent,
+                onAccentInk: Theme.accentOnFillInk(for: card.source)
+            )
+            return cell
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        if collectionView === rangeCollectionView {
+            guard selectedRangeIndex != indexPath.item else { return }
+            selectedRangeIndex = indexPath.item
+            rangeCollectionView.reloadData()
+            rangeCollectionView.scrollToItem(at: indexPath, at: .centeredHorizontally, animated: true)
+            gridCollectionView.reloadData()
+            gridCollectionView.setContentOffset(.zero, animated: false)
+        } else {
+            guard displayedEpisodes.indices.contains(indexPath.item) else { return }
+            let episode = displayedEpisodes[indexPath.item]
+            let feedback = UISelectionFeedbackGenerator()
+            feedback.selectionChanged()
+            let callback = onSelectEpisode
+            dismiss(animated: true) {
+                callback(episode.index)
+            }
+        }
+    }
+}
+
+// MARK: - Episode Sheet Cells
+
+@MainActor
+private final class EpisodeRangeTabCell: UICollectionViewCell {
+    static let reuseId = "EpisodeRangeTabCell"
+
+    private let titleLabel = UILabel()
+    private let indicator = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        titleLabel.font = Theme.Font.tabularMeta(size: 13.5, weight: .medium)
+        titleLabel.textAlignment = .center
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        indicator.layer.cornerRadius = 1.25
+        indicator.translatesAutoresizingMaskIntoConstraints = false
+
+        contentView.addSubview(titleLabel)
+        contentView.addSubview(indicator)
+
+        NSLayoutConstraint.activate([
+            titleLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 6),
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            titleLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            titleLabel.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -8),
+
+            indicator.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            indicator.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -1),
+            indicator.widthAnchor.constraint(equalToConstant: 20),
+            indicator.heightAnchor.constraint(equalToConstant: 2.5),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(title: String, selected: Bool, accent: UIColor) {
+        titleLabel.text = title
+        titleLabel.textColor = selected ? Theme.textPrimary : Theme.textSecondary
+        titleLabel.font = Theme.Font.tabularMeta(size: 13.5, weight: selected ? .semibold : .medium)
+        indicator.backgroundColor = accent
+        indicator.isHidden = !selected
+    }
+}
+
+@MainActor
+private final class DramaEpisodeGridCell: UICollectionViewCell {
+    static let reuseId = "DramaEpisodeGridCell"
+
+    private let stack = UIStackView()
+    private let playingIcon = UIImageView()
+    private let numberLabel = UILabel()
+    private let badgeLabel = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.applyContinuousCorners(10)
+
+        playingIcon.image = UIImage(
+            systemName: "play.fill",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 9, weight: .bold)
+        )
+        playingIcon.isHidden = true
+
+        numberLabel.font = Theme.Font.tabularMeta(size: 15, weight: .medium)
+        numberLabel.textAlignment = .center
+
+        stack.axis = .horizontal
+        stack.alignment = .center
+        stack.spacing = 3
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(playingIcon)
+        stack.addArrangedSubview(numberLabel)
+        contentView.addSubview(stack)
+
+        badgeLabel.font = .systemFont(ofSize: 9, weight: .bold)
+        badgeLabel.textAlignment = .center
+        badgeLabel.isHidden = true
+        badgeLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(badgeLabel)
+
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+
+            badgeLabel.topAnchor.constraint(equalTo: contentView.topAnchor, constant: 3),
+            badgeLabel.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -5),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(number: Int, badge: String, isActive: Bool, accent: UIColor, onAccentInk: UIColor) {
+        numberLabel.text = "\(number)"
+        if isActive {
+            contentView.backgroundColor = accent
+            numberLabel.textColor = onAccentInk
+            numberLabel.font = Theme.Font.tabularMeta(size: 15, weight: .bold)
+            playingIcon.tintColor = onAccentInk
+            playingIcon.isHidden = false
+            badgeLabel.textColor = onAccentInk.withAlphaComponent(0.9)
+        } else {
+            contentView.backgroundColor = Theme.surfaceElevated
+            numberLabel.textColor = Theme.textPrimary
+            numberLabel.font = Theme.Font.tabularMeta(size: 15, weight: .medium)
+            playingIcon.isHidden = true
+            badgeLabel.textColor = accent
+        }
+
+        if badge.isEmpty {
+            badgeLabel.isHidden = true
+        } else {
+            badgeLabel.isHidden = false
+            badgeLabel.text = badge
+        }
+    }
+}
+
+// MARK: - Helpers
+
+@MainActor
+private func applySoftDropShadow(to view: UIView) {
+    view.layer.shadowColor = UIColor.black.cgColor
+    view.layer.shadowOpacity = 0.55
+    view.layer.shadowRadius = 4
+    view.layer.shadowOffset = CGSize(width: 0, height: 1.5)
+}
+
+@MainActor
+private final class ShortFeedPassThroughView: UIView {
+    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
+        let hit = super.hitTest(point, with: event)
+        return hit === self ? nil : hit
+    }
+}

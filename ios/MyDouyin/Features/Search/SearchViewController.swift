@@ -1,0 +1,953 @@
+import UIKit
+
+/// Cross-platform & single-mode search screen with porcelain pill bar, removable recent chips,
+/// ranked hot trends, and categorized platform results.
+@MainActor
+final class SearchViewController: UIViewController {
+
+    private struct HotTrendItem {
+        let rank: Int
+        let keyword: String
+        let platformLabel: String
+        let mode: ModeID
+    }
+
+    private enum SearchSection {
+        case recent([String])
+        case hotTrends([HotTrendItem])
+        case results(SearchSectionData, isSingleScope: Bool)
+
+        var itemCount: Int {
+            switch self {
+            case .recent(let words): return words.count
+            case .hotTrends(let trends): return trends.count
+            case .results(let data, _): return data.items.count
+            }
+        }
+    }
+
+    private let store: AppStore
+    private let router: AppRouting
+
+    private var currentQuery: String = ""
+    private var isCurrentModeOnly: Bool = false
+    private var dismissedRecentWords: Set<String> = []
+    private var sections: [SearchSection] = []
+
+    private let headerContainer = UIView()
+    private let searchPillView = UIView()
+    private let searchIconView = UIImageView()
+    private let searchTextField = UITextField()
+    private let clearButton = UIButton(type: .system)
+    private let scopeControl = UISegmentedControl(items: ["全平台聚合", "仅当前平台"])
+    private let headerHairline = UIView()
+    private var collectionView: UICollectionView!
+
+    init(store: AppStore, router: AppRouting) {
+        self.store = store
+        self.router = router
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = Theme.canvas
+        navigationItem.title = "搜索"
+        navigationItem.largeTitleDisplayMode = .never
+
+        setupSearchHeader()
+        setupCollectionView()
+        updateScopeTitles()
+        rebuildSections()
+
+        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SearchViewController, _) in
+            self.updateSearchPillChrome(focused: self.searchTextField.isFirstResponder)
+        }
+
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleModeDidChange),
+            name: .myDouyinModeDidChange,
+            object: store
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleAudioDidChange),
+            name: .myDouyinAudioDidChange,
+            object: store
+        )
+    }
+
+    // MARK: - Search Header
+
+    private func setupSearchHeader() {
+        headerContainer.backgroundColor = Theme.canvas
+        headerContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(headerContainer)
+
+        searchPillView.backgroundColor = Theme.surface
+        searchPillView.applyContinuousCorners(22)
+        searchPillView.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(searchPillView)
+
+        let iconCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        searchIconView.image = UIImage(systemName: "magnifyingglass", withConfiguration: iconCfg)
+        searchIconView.tintColor = Theme.textSecondary
+        searchIconView.translatesAutoresizingMaskIntoConstraints = false
+        searchPillView.addSubview(searchIconView)
+
+        searchTextField.font = Theme.Font.body()
+        searchTextField.textColor = Theme.textPrimary
+        searchTextField.attributedPlaceholder = NSAttributedString(
+            string: "搜索视频、短剧、影视、直播、小说与播客",
+            attributes: [.foregroundColor: Theme.textTertiary]
+        )
+        searchTextField.returnKeyType = .search
+        searchTextField.autocorrectionType = .no
+        searchTextField.delegate = self
+        searchTextField.addTarget(self, action: #selector(handleTextChanged), for: .editingChanged)
+        searchTextField.translatesAutoresizingMaskIntoConstraints = false
+        searchPillView.addSubview(searchTextField)
+
+        let clearCfg = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
+        clearButton.setImage(UIImage(systemName: "xmark.circle.fill", withConfiguration: clearCfg), for: .normal)
+        clearButton.tintColor = Theme.textTertiary
+        clearButton.isHidden = true
+        clearButton.accessibilityLabel = "清空搜索词"
+        clearButton.addTarget(self, action: #selector(didTapClear), for: .touchUpInside)
+        clearButton.translatesAutoresizingMaskIntoConstraints = false
+        searchPillView.addSubview(clearButton)
+
+        scopeControl.selectedSegmentIndex = 0
+        scopeControl.addTarget(self, action: #selector(handleScopeChanged), for: .valueChanged)
+        scopeControl.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(scopeControl)
+
+        headerHairline.backgroundColor = Theme.hairline
+        headerHairline.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(headerHairline)
+
+        let scale = max(traitCollection.displayScale, 2.0)
+
+        NSLayoutConstraint.activate([
+            headerContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor),
+            headerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            headerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+
+            searchPillView.topAnchor.constraint(equalTo: headerContainer.topAnchor, constant: Theme.Space.md),
+            searchPillView.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
+            searchPillView.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
+            searchPillView.heightAnchor.constraint(equalToConstant: 44),
+
+            searchIconView.leadingAnchor.constraint(equalTo: searchPillView.leadingAnchor, constant: 14),
+            searchIconView.centerYAnchor.constraint(equalTo: searchPillView.centerYAnchor),
+            searchIconView.widthAnchor.constraint(equalToConstant: 18),
+            searchIconView.heightAnchor.constraint(equalToConstant: 18),
+
+            searchTextField.leadingAnchor.constraint(equalTo: searchIconView.trailingAnchor, constant: 8),
+            searchTextField.trailingAnchor.constraint(equalTo: clearButton.leadingAnchor, constant: -2),
+            searchTextField.topAnchor.constraint(equalTo: searchPillView.topAnchor),
+            searchTextField.bottomAnchor.constraint(equalTo: searchPillView.bottomAnchor),
+
+            clearButton.trailingAnchor.constraint(equalTo: searchPillView.trailingAnchor, constant: -2),
+            clearButton.centerYAnchor.constraint(equalTo: searchPillView.centerYAnchor),
+            clearButton.widthAnchor.constraint(equalToConstant: 44),
+            clearButton.heightAnchor.constraint(equalToConstant: 44),
+
+            scopeControl.topAnchor.constraint(equalTo: searchPillView.bottomAnchor, constant: Theme.Space.md),
+            scopeControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
+            scopeControl.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
+            scopeControl.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -Theme.Space.md),
+
+            headerHairline.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
+            headerHairline.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+            headerHairline.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+            headerHairline.heightAnchor.constraint(equalToConstant: 1.0 / scale),
+        ])
+
+        updateSearchPillChrome(focused: false)
+    }
+
+    private func updateSearchPillChrome(focused: Bool) {
+        let scale = max(traitCollection.displayScale, 2.0)
+        searchPillView.layer.borderWidth = focused ? 1.5 : (1.0 / scale)
+        if focused {
+            let accent = Theme.accent(for: store.activeMode).resolvedColor(with: traitCollection)
+            searchPillView.layer.borderColor = accent.withAlphaComponent(0.65).cgColor
+        } else {
+            searchPillView.layer.borderColor = Theme.hairlineStrong.resolvedColor(with: traitCollection).cgColor
+        }
+    }
+
+    private func updateScopeTitles() {
+        scopeControl.setTitle("全平台聚合", forSegmentAt: 0)
+        scopeControl.setTitle("仅 \(store.activeMode.label)", forSegmentAt: 1)
+    }
+
+    // MARK: - Collection View
+
+    private func setupCollectionView() {
+        let layout = UICollectionViewCompositionalLayout { [weak self] sectionIndex, environment in
+            guard let self, self.sections.indices.contains(sectionIndex) else {
+                return Self.fallbackLayout()
+            }
+            return self.makeLayout(for: self.sections[sectionIndex], environment: environment)
+        }
+
+        collectionView = UICollectionView(frame: .zero, collectionViewLayout: layout)
+        collectionView.backgroundColor = Theme.canvas
+        collectionView.keyboardDismissMode = .onDrag
+        collectionView.alwaysBounceVertical = true
+        collectionView.dataSource = self
+        collectionView.delegate = self
+
+        collectionView.register(RecentSearchChipCell.self, forCellWithReuseIdentifier: RecentSearchChipCell.reuseId)
+        collectionView.register(HotTrendRowCell.self, forCellWithReuseIdentifier: HotTrendRowCell.reuseId)
+        collectionView.register(ShortVideoCardCell.self, forCellWithReuseIdentifier: ShortVideoCardCell.reuseId)
+        collectionView.register(DramaPosterCardCell.self, forCellWithReuseIdentifier: DramaPosterCardCell.reuseId)
+        collectionView.register(LandscapeVideoCardCell.self, forCellWithReuseIdentifier: LandscapeVideoCardCell.reuseId)
+        collectionView.register(LiveRoomCardCell.self, forCellWithReuseIdentifier: LiveRoomCardCell.reuseId)
+        collectionView.register(BookListRowCell.self, forCellWithReuseIdentifier: BookListRowCell.reuseId)
+        collectionView.register(AudioRowCell.self, forCellWithReuseIdentifier: AudioRowCell.reuseId)
+
+        collectionView.register(
+            ShelfSectionHeaderView.self,
+            forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
+            withReuseIdentifier: ShelfSectionHeaderView.reuseId
+        )
+        collectionView.register(
+            SearchPlatformHeaderView.self,
+            forSupplementaryViewOfKind: UICollectionView.elementKindSectionHeader,
+            withReuseIdentifier: SearchPlatformHeaderView.reuseId
+        )
+
+        collectionView.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(collectionView)
+
+        NSLayoutConstraint.activate([
+            collectionView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
+            collectionView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            collectionView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            collectionView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+        ])
+    }
+
+    private func makeLayout(
+        for section: SearchSection,
+        environment: any NSCollectionLayoutEnvironment
+    ) -> NSCollectionLayoutSection {
+        let width = environment.container.effectiveContentSize.width
+        let inset = Theme.Space.lg
+
+        switch section {
+        case .recent:
+            let itemSize = NSCollectionLayoutSize(widthDimension: .estimated(110), heightDimension: .absolute(34))
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let groupSize = NSCollectionLayoutSize(widthDimension: .estimated(110), heightDimension: .absolute(34))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, subitems: [item])
+
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.orthogonalScrollingBehavior = .continuous
+            layoutSection.interGroupSpacing = Theme.Space.sm
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.lg, trailing: inset)
+            layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 34)]
+            return layoutSection
+
+        case .hotTrends:
+            let itemSize = NSCollectionLayoutSize(
+                widthDimension: .fractionalWidth(1.0),
+                heightDimension: .estimated(50)
+            )
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.interGroupSpacing = 0
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(
+                top: Theme.Space.sm,
+                leading: inset,
+                bottom: Theme.Space.xxl,
+                trailing: inset
+            )
+            layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 34)]
+            return layoutSection
+
+        case .results(let data, let isSingleScope):
+            if data.source == .fanqie {
+                let columns = width >= 760 ? 2 : 1
+                let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(122))
+                let item = NSCollectionLayoutItem(layoutSize: itemSize)
+                let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(122))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+                group.interItemSpacing = .fixed(Theme.Space.md)
+
+                let layoutSection = NSCollectionLayoutSection(group: group)
+                layoutSection.interGroupSpacing = 10
+                layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.xl, trailing: inset)
+                layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 40)]
+                return layoutSection
+            }
+
+            if data.source == .ximalaya {
+                let columns = width >= 760 ? 2 : 1
+                let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(90))
+                let item = NSCollectionLayoutItem(layoutSize: itemSize)
+                let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(90))
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+                group.interItemSpacing = .fixed(Theme.Space.md)
+
+                let layoutSection = NSCollectionLayoutSection(group: group)
+                layoutSection.interGroupSpacing = 10
+                layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.xl, trailing: inset)
+                layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 40)]
+                return layoutSection
+            }
+
+            if !isSingleScope {
+                let itemWidth: CGFloat
+                let estHeight: CGFloat
+                switch data.source {
+                case .bili, .youtube, .live:
+                    itemWidth = width >= 600 ? 276 : 244
+                    estHeight = 204
+                case .douyin, .tiktok:
+                    itemWidth = width >= 600 ? 168 : 150
+                    estHeight = 258
+                default:
+                    itemWidth = width >= 600 ? 146 : 128
+                    estHeight = 236
+                }
+
+                let itemSize = NSCollectionLayoutSize(widthDimension: .absolute(itemWidth), heightDimension: .estimated(estHeight))
+                let item = NSCollectionLayoutItem(layoutSize: itemSize)
+                let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+
+                let layoutSection = NSCollectionLayoutSection(group: group)
+                layoutSection.orthogonalScrollingBehavior = .continuousGroupLeadingBoundary
+                layoutSection.interGroupSpacing = Theme.Space.md
+                layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.xl, trailing: inset)
+                layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 40)]
+                return layoutSection
+            }
+
+            // Single-platform grid layout
+            let columns: Int
+            let estHeight: CGFloat
+            switch data.source {
+            case .hongguo, .renren, .tvbox, .dongpian:
+                columns = width >= 900 ? 4 : (width >= 600 ? 3 : 2)
+                estHeight = 250
+            case .bili, .youtube, .live:
+                columns = width >= 900 ? 3 : 2
+                estHeight = 180
+            default:
+                columns = width >= 900 ? 4 : (width >= 600 ? 3 : 2)
+                estHeight = 280
+            }
+
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0 / CGFloat(columns)), heightDimension: .estimated(estHeight))
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let groupSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(estHeight))
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: groupSize, repeatingSubitem: item, count: columns)
+            group.interItemSpacing = .fixed(Theme.Space.md)
+
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.interGroupSpacing = Theme.Space.lg
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.xxl, trailing: inset)
+            layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 40)]
+            return layoutSection
+        }
+    }
+
+    private func makeHeaderItem(height: CGFloat) -> NSCollectionLayoutBoundarySupplementaryItem {
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(height))
+        return NSCollectionLayoutBoundarySupplementaryItem(
+            layoutSize: size,
+            elementKind: UICollectionView.elementKindSectionHeader,
+            alignment: .top
+        )
+    }
+
+    private static func fallbackLayout() -> NSCollectionLayoutSection {
+        let size = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .absolute(60))
+        let item = NSCollectionLayoutItem(layoutSize: size)
+        let group = NSCollectionLayoutGroup.horizontal(layoutSize: size, subitems: [item])
+        return NSCollectionLayoutSection(group: group)
+    }
+
+    // MARK: - Section Data Builder
+
+    private var visibleRecentSearches: [String] {
+        store.recentSearches.filter { !dismissedRecentWords.contains($0) }
+    }
+
+    private func rebuildSections() {
+        let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        var built: [SearchSection] = []
+
+        if trimmed.isEmpty {
+            let recents = visibleRecentSearches
+            if !recents.isEmpty {
+                built.append(.recent(recents))
+            }
+            built.append(.hotTrends(buildHotTrends()))
+        } else {
+            let targetMode: ModeID? = isCurrentModeOnly ? store.activeMode : nil
+            let matched = store.repository.search(query: trimmed, mode: targetMode)
+            for item in matched {
+                built.append(.results(item, isSingleScope: isCurrentModeOnly))
+            }
+        }
+
+        sections = built
+        collectionView.reloadData()
+    }
+
+    private func buildHotTrends() -> [HotTrendItem] {
+        let active = store.activeMode
+        if isCurrentModeOnly {
+            let keywords = store.repository.hotKeywords(for: active)
+            return keywords.enumerated().map { idx, keyword in
+                HotTrendItem(rank: idx + 1, keyword: keyword, platformLabel: active.label, mode: active)
+            }
+        }
+        let curatedCross: [(String, ModeID)] = [
+            ("乐山跷脚牛肉", .douyin),
+            ("我只是个开乐坊的", .hongguo),
+            ("4K 航拍纪录片", .bili),
+            ("人生切割术 第二季", .renren),
+            ("十日终焉", .fanqie),
+            ("长安十二时辰 精讲", .ximalaya),
+        ]
+        return curatedCross.enumerated().map { idx, pair in
+            HotTrendItem(
+                rank: idx + 1,
+                keyword: pair.0,
+                platformLabel: pair.1.label,
+                mode: pair.1
+            )
+        }
+    }
+
+    private func applyQuery(_ keyword: String, commitRecent: Bool) {
+        currentQuery = keyword
+        searchTextField.text = keyword
+        clearButton.isHidden = keyword.isEmpty
+        if commitRecent {
+            dismissedRecentWords.remove(keyword)
+            store.addRecentSearch(keyword)
+            searchTextField.resignFirstResponder()
+        }
+        rebuildSections()
+    }
+
+    // MARK: - Actions & Observers
+
+    @objc private func handleTextChanged() {
+        currentQuery = searchTextField.text ?? ""
+        clearButton.isHidden = currentQuery.isEmpty
+        rebuildSections()
+    }
+
+    @objc private func didTapClear() {
+        applyQuery("", commitRecent: false)
+    }
+
+    @objc private func handleScopeChanged() {
+        isCurrentModeOnly = scopeControl.selectedSegmentIndex == 1
+        rebuildSections()
+    }
+
+    @objc private func handleModeDidChange() {
+        updateScopeTitles()
+        updateSearchPillChrome(focused: searchTextField.isFirstResponder)
+        rebuildSections()
+    }
+
+    @objc private func handleAudioDidChange() {
+        if !currentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            collectionView.reloadData()
+        }
+    }
+}
+
+// MARK: - UITextFieldDelegate
+
+extension SearchViewController: UITextFieldDelegate {
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        updateSearchPillChrome(focused: true)
+    }
+
+    func textFieldDidEndEditing(_ textField: UITextField) {
+        updateSearchPillChrome(focused: false)
+    }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        let trimmed = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        applyQuery(trimmed, commitRecent: !trimmed.isEmpty)
+        return true
+    }
+}
+
+// MARK: - UICollectionViewDataSource & Delegate
+
+extension SearchViewController: UICollectionViewDataSource, UICollectionViewDelegate {
+    func numberOfSections(in collectionView: UICollectionView) -> Int {
+        sections.count
+    }
+
+    func collectionView(_ collectionView: UICollectionView, numberOfItemsInSection section: Int) -> Int {
+        sections[section].itemCount
+    }
+
+    func collectionView(_ collectionView: UICollectionView, cellForItemAt indexPath: IndexPath) -> UICollectionViewCell {
+        let section = sections[indexPath.section]
+
+        switch section {
+        case .recent(let words):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: RecentSearchChipCell.reuseId,
+                for: indexPath
+            ) as? RecentSearchChipCell else { return UICollectionViewCell() }
+            let word = words[indexPath.item]
+            cell.configure(word: word) { [weak self] in
+                guard let self else { return }
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                self.dismissedRecentWords.insert(word)
+                self.rebuildSections()
+            }
+            return cell
+
+        case .hotTrends(let trends):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: HotTrendRowCell.reuseId,
+                for: indexPath
+            ) as? HotTrendRowCell else { return UICollectionViewCell() }
+            let item = trends[indexPath.item]
+            cell.configure(
+                rank: item.rank,
+                keyword: item.keyword,
+                platformLabel: item.platformLabel,
+                accent: Theme.accent(for: store.activeMode),
+                isFirst: indexPath.item == 0,
+                isLast: indexPath.item == trends.count - 1
+            )
+            return cell
+
+        case .results(let data, _):
+            let card = data.items[indexPath.item]
+            switch data.source {
+            case .douyin, .tiktok:
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: ShortVideoCardCell.reuseId,
+                    for: indexPath
+                ) as? ShortVideoCardCell else { return UICollectionViewCell() }
+                cell.configure(with: card)
+                return cell
+
+            case .hongguo, .renren, .tvbox, .dongpian:
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: DramaPosterCardCell.reuseId,
+                    for: indexPath
+                ) as? DramaPosterCardCell else { return UICollectionViewCell() }
+                cell.configure(with: card, aspectOverride: data.source == .hongguo ? .portrait : .poster)
+                return cell
+
+            case .bili, .youtube:
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: LandscapeVideoCardCell.reuseId,
+                    for: indexPath
+                ) as? LandscapeVideoCardCell else { return UICollectionViewCell() }
+                cell.configure(with: card)
+                return cell
+
+            case .live:
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: LiveRoomCardCell.reuseId,
+                    for: indexPath
+                ) as? LiveRoomCardCell else { return UICollectionViewCell() }
+                cell.configure(with: card)
+                return cell
+
+            case .fanqie:
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: BookListRowCell.reuseId,
+                    for: indexPath
+                ) as? BookListRowCell else { return UICollectionViewCell() }
+                cell.configure(with: card)
+                return cell
+
+            case .ximalaya:
+                guard let cell = collectionView.dequeueReusableCell(
+                    withReuseIdentifier: AudioRowCell.reuseId,
+                    for: indexPath
+                ) as? AudioRowCell else { return UICollectionViewCell() }
+                let isPlaying = store.activeAudio?.card.id == card.id && store.activeAudio?.isPlaying == true
+                cell.configure(with: card, isPlaying: isPlaying) { [weak self] in
+                    guard let self else { return }
+                    if self.store.activeAudio?.card.id == card.id {
+                        self.store.toggleAudioPlayPause()
+                    } else {
+                        self.store.startAudio(from: card)
+                    }
+                }
+                return cell
+            }
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        viewForSupplementaryElementOfKind kind: String,
+        at indexPath: IndexPath
+    ) -> UICollectionReusableView {
+        guard kind == UICollectionView.elementKindSectionHeader,
+              sections.indices.contains(indexPath.section) else {
+            return UICollectionReusableView()
+        }
+
+        switch sections[indexPath.section] {
+        case .recent:
+            guard let header = collectionView.dequeueReusableSupplementaryView(
+                ofKind: kind,
+                withReuseIdentifier: ShelfSectionHeaderView.reuseId,
+                for: indexPath
+            ) as? ShelfSectionHeaderView else { return UICollectionReusableView() }
+            header.configure(
+                title: "最近搜索",
+                actionTitle: "清空",
+                accent: Theme.textSecondary
+            ) { [weak self] in
+                guard let self else { return }
+                self.store.clearRecentSearches()
+                self.dismissedRecentWords.removeAll()
+                self.rebuildSections()
+            }
+            return header
+
+        case .hotTrends:
+            guard let header = collectionView.dequeueReusableSupplementaryView(
+                ofKind: kind,
+                withReuseIdentifier: ShelfSectionHeaderView.reuseId,
+                for: indexPath
+            ) as? ShelfSectionHeaderView else { return UICollectionReusableView() }
+            let subtitle = isCurrentModeOnly ? store.activeMode.label : "全平台实时热搜"
+            header.configure(title: "热搜趋势", subtitle: subtitle)
+            return header
+
+        case .results(let data, _):
+            guard let header = collectionView.dequeueReusableSupplementaryView(
+                ofKind: kind,
+                withReuseIdentifier: SearchPlatformHeaderView.reuseId,
+                for: indexPath
+            ) as? SearchPlatformHeaderView else { return UICollectionReusableView() }
+            header.configure(source: data.source, title: data.title, count: data.items.count)
+            return header
+        }
+    }
+
+    func collectionView(_ collectionView: UICollectionView, didSelectItemAt indexPath: IndexPath) {
+        guard sections.indices.contains(indexPath.section) else { return }
+        switch sections[indexPath.section] {
+        case .recent(let words):
+            guard words.indices.contains(indexPath.item) else { return }
+            applyQuery(words[indexPath.item], commitRecent: true)
+
+        case .hotTrends(let trends):
+            guard trends.indices.contains(indexPath.item) else { return }
+            applyQuery(trends[indexPath.item].keyword, commitRecent: true)
+
+        case .results(let data, _):
+            guard data.items.indices.contains(indexPath.item) else { return }
+            let card = data.items[indexPath.item]
+            let trimmed = currentQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                dismissedRecentWords.remove(trimmed)
+                store.addRecentSearch(trimmed)
+            }
+            searchTextField.resignFirstResponder()
+            router.openCard(card, playlist: data.items, from: self)
+        }
+    }
+
+    func collectionView(
+        _ collectionView: UICollectionView,
+        contextMenuConfigurationForItemAt indexPath: IndexPath,
+        point: CGPoint
+    ) -> UIContextMenuConfiguration? {
+        guard sections.indices.contains(indexPath.section),
+              case .results(let data, _) = sections[indexPath.section],
+              data.items.indices.contains(indexPath.item) else {
+            return nil
+        }
+
+        let card = data.items[indexPath.item]
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
+            guard let self else { return nil }
+            let collected = self.store.isCollected(card)
+            let detail = UIAction(title: "查看详情", image: UIImage(systemName: "info.circle")) { [weak self] _ in
+                guard let self else { return }
+                self.router.openDetail(for: card, from: self)
+            }
+            let collect = UIAction(
+                title: collected ? "移出收藏" : "加入收藏",
+                image: UIImage(systemName: collected ? "bookmark.slash" : "bookmark")
+            ) { [weak self] _ in
+                guard let self else { return }
+                let nowCollected = self.store.toggleCollection(card)
+                ToastPresenter.show(nowCollected ? "已加入收藏「\(card.title)」" : "已移出收藏", in: self)
+            }
+            let creator = UIAction(
+                title: "查看创作者 · \(card.author)",
+                image: UIImage(systemName: "person.crop.circle")
+            ) { [weak self] _ in
+                guard let self else { return }
+                self.router.openCreator(authorId: card.authorId, name: card.author, source: card.source, from: self)
+            }
+            return UIMenu(title: card.title, children: [detail, collect, creator])
+        }
+    }
+}
+
+// MARK: - Search Custom Cells & Platform Header
+
+@MainActor
+private final class RecentSearchChipCell: UICollectionViewCell {
+    static let reuseId = "RecentSearchChipCell"
+
+    private var onRemove: (() -> Void)?
+    private let titleLabel = UILabel()
+    private let removeButton = UIButton(type: .system)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        contentView.backgroundColor = Theme.surfaceElevated
+        contentView.applyContinuousCorners(17)
+        contentView.layer.borderWidth = 0
+
+        titleLabel.font = .systemFont(ofSize: 13.5, weight: .medium)
+        titleLabel.textColor = Theme.textPrimary
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(titleLabel)
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 10, weight: .bold)
+        removeButton.setImage(UIImage(systemName: "xmark", withConfiguration: cfg), for: .normal)
+        removeButton.tintColor = Theme.textTertiary
+        removeButton.accessibilityLabel = "移除搜索记录"
+        removeButton.addTarget(self, action: #selector(didTapRemove), for: .touchUpInside)
+        removeButton.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(removeButton)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: 13),
+            titleLabel.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+
+            removeButton.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 2),
+            removeButton.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -4),
+            removeButton.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            removeButton.widthAnchor.constraint(equalToConstant: 28),
+            removeButton.heightAnchor.constraint(equalToConstant: 34),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.12) {
+                self.contentView.alpha = self.isHighlighted ? 0.72 : 1.0
+            }
+        }
+    }
+
+    func configure(word: String, onRemove: @escaping () -> Void) {
+        self.onRemove = onRemove
+        titleLabel.text = word
+    }
+
+    @objc private func didTapRemove() {
+        onRemove?()
+    }
+}
+
+@MainActor
+private final class HotTrendRowCell: UICollectionViewCell {
+    static let reuseId = "HotTrendRowCell"
+
+    private let cardContainer = UIView()
+    private let rankLabel = UILabel()
+    private let keywordLabel = UILabel()
+    private let platformBadge = PillBadgeView()
+    private let arrowView = UIImageView()
+    private let separatorView = UIView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        backgroundColor = .clear
+        contentView.backgroundColor = .clear
+
+        cardContainer.backgroundColor = Theme.surface
+        cardContainer.layer.cornerCurve = .continuous
+        cardContainer.clipsToBounds = true
+        cardContainer.translatesAutoresizingMaskIntoConstraints = false
+        contentView.addSubview(cardContainer)
+
+        rankLabel.font = Theme.Font.tabularMeta(size: 15, weight: .bold)
+        rankLabel.textAlignment = .center
+        rankLabel.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(rankLabel)
+
+        keywordLabel.font = .systemFont(ofSize: 15, weight: .medium)
+        keywordLabel.textColor = Theme.textPrimary
+        keywordLabel.numberOfLines = 1
+        keywordLabel.lineBreakMode = .byTruncatingTail
+        keywordLabel.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(keywordLabel)
+
+        platformBadge.setContentHuggingPriority(.required, for: .horizontal)
+        platformBadge.setContentCompressionResistancePriority(.required, for: .horizontal)
+        platformBadge.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(platformBadge)
+
+        let cfg = UIImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        arrowView.image = UIImage(systemName: "arrow.up.right", withConfiguration: cfg)
+        arrowView.tintColor = Theme.textTertiary
+        arrowView.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(arrowView)
+
+        separatorView.backgroundColor = Theme.hairline
+        separatorView.translatesAutoresizingMaskIntoConstraints = false
+        cardContainer.addSubview(separatorView)
+
+        let scale = max(traitCollection.displayScale, 2.0)
+
+        NSLayoutConstraint.activate([
+            cardContainer.topAnchor.constraint(equalTo: contentView.topAnchor),
+            cardContainer.leadingAnchor.constraint(equalTo: contentView.leadingAnchor),
+            cardContainer.trailingAnchor.constraint(equalTo: contentView.trailingAnchor),
+            cardContainer.bottomAnchor.constraint(equalTo: contentView.bottomAnchor),
+            cardContainer.heightAnchor.constraint(greaterThanOrEqualToConstant: 50),
+
+            rankLabel.leadingAnchor.constraint(equalTo: cardContainer.leadingAnchor, constant: 14),
+            rankLabel.centerYAnchor.constraint(equalTo: cardContainer.centerYAnchor),
+            rankLabel.widthAnchor.constraint(equalToConstant: 24),
+
+            keywordLabel.leadingAnchor.constraint(equalTo: rankLabel.trailingAnchor, constant: 10),
+            keywordLabel.centerYAnchor.constraint(equalTo: cardContainer.centerYAnchor),
+            keywordLabel.trailingAnchor.constraint(lessThanOrEqualTo: platformBadge.leadingAnchor, constant: -10),
+
+            platformBadge.trailingAnchor.constraint(equalTo: arrowView.leadingAnchor, constant: -8),
+            platformBadge.centerYAnchor.constraint(equalTo: cardContainer.centerYAnchor),
+
+            arrowView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -14),
+            arrowView.centerYAnchor.constraint(equalTo: cardContainer.centerYAnchor),
+
+            separatorView.leadingAnchor.constraint(equalTo: keywordLabel.leadingAnchor),
+            separatorView.trailingAnchor.constraint(equalTo: cardContainer.trailingAnchor, constant: -14),
+            separatorView.bottomAnchor.constraint(equalTo: cardContainer.bottomAnchor),
+            separatorView.heightAnchor.constraint(equalToConstant: 1.0 / scale),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var isHighlighted: Bool {
+        didSet {
+            UIView.animate(withDuration: 0.12) {
+                self.cardContainer.backgroundColor = self.isHighlighted ? Theme.surfaceElevated : Theme.surface
+            }
+        }
+    }
+
+    func configure(rank: Int, keyword: String, platformLabel: String, accent: UIColor, isFirst: Bool, isLast: Bool) {
+        rankLabel.text = "\(rank)"
+        if rank <= 3 {
+            rankLabel.textColor = accent
+            rankLabel.font = Theme.Font.tabularMeta(size: 16, weight: .bold)
+        } else {
+            rankLabel.textColor = Theme.textTertiary
+            rankLabel.font = Theme.Font.tabularMeta(size: 14, weight: .semibold)
+        }
+
+        keywordLabel.text = keyword
+        platformBadge.configure(
+            text: platformLabel,
+            fill: Theme.surfaceElevated,
+            ink: Theme.textSecondary
+        )
+
+        var maskedCorners: CACornerMask = []
+        if isFirst {
+            maskedCorners.formUnion([.layerMinXMinYCorner, .layerMaxXMinYCorner])
+        }
+        if isLast {
+            maskedCorners.formUnion([.layerMinXMaxYCorner, .layerMaxXMaxYCorner])
+        }
+        cardContainer.layer.cornerRadius = maskedCorners.isEmpty ? 0 : Theme.Radius.card
+        cardContainer.layer.maskedCorners = maskedCorners
+        separatorView.isHidden = isLast
+    }
+}
+
+@MainActor
+private final class SearchPlatformHeaderView: UICollectionReusableView {
+    static let reuseId = "SearchPlatformHeaderView"
+
+    private let iconView = UIImageView()
+    private let titleLabel = UILabel()
+    private let countBadge = PillBadgeView()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+
+        iconView.contentMode = .scaleAspectFit
+        iconView.applyContinuousCorners(6)
+        iconView.clipsToBounds = true
+        iconView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(iconView)
+
+        titleLabel.font = Theme.Font.sectionTitle()
+        titleLabel.textColor = Theme.textPrimary
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(titleLabel)
+
+        countBadge.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(countBadge)
+
+        NSLayoutConstraint.activate([
+            iconView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            iconView.centerYAnchor.constraint(equalTo: centerYAnchor, constant: 2),
+            iconView.widthAnchor.constraint(equalToConstant: 22),
+            iconView.heightAnchor.constraint(equalToConstant: 22),
+
+            titleLabel.leadingAnchor.constraint(equalTo: iconView.trailingAnchor, constant: 8),
+            titleLabel.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
+
+            countBadge.leadingAnchor.constraint(equalTo: titleLabel.trailingAnchor, constant: 8),
+            countBadge.centerYAnchor.constraint(equalTo: iconView.centerYAnchor),
+            countBadge.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+        ])
+    }
+
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    func configure(source: ModeID, title: String, count: Int) {
+        iconView.image = UIImage(named: source.iconAssetName)
+        titleLabel.text = title
+        countBadge.configure(
+            text: "\(count) 条",
+            fill: Theme.surfaceElevated,
+            ink: Theme.textSecondary
+        )
+    }
+}
