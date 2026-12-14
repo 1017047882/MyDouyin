@@ -780,7 +780,7 @@ func (a *app) view(c *ui.Context) {
 						case p.user != nil:
 							a.profileHeader(c, *p.user, false)
 							if p.authorID != "" && !a.isTikTok() {
-								a.authorWorksHeader(c, p)
+								a.creatorTabs(c, p)
 							}
 						case len(p.users) > 0 || len(p.searchLive) > 0:
 							a.usersRow(c.Key("users"), p.users, a.searchLiveRooms(p))
@@ -804,6 +804,8 @@ func (a *app) view(c *ui.Context) {
 							a.stage(c, p)
 						case p == a.lv.page:
 							a.localGrid(c, p)
+						case p.replays:
+							a.replayList(c, p)
 						default:
 							a.grid(c, p)
 						}
@@ -2248,7 +2250,9 @@ func (a *app) stage(c *ui.Context, p *page) {
 				if s.seeking {
 					dmAt = s.seekTarget
 				}
-				a.loadDanmaku(s, dmAt)
+				if !s.v.IsReplay() {
+					a.loadDanmaku(s, dmAt)
+				}
 			}
 		}
 		if !a.listen && !a.pipOn {
@@ -2322,7 +2326,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			if a.caption(c, p, s, bounds.H, alpha, wantControls) {
 				overlayHovered = true
 			}
-			if a.rail(c, p, s, bounds.H, alpha, wantControls) {
+			if !s.v.IsReplay() && a.rail(c, p, s, bounds.H, alpha, wantControls) {
 				overlayHovered = true
 			}
 			if s.v.Live != nil && a.liveChat != nil {

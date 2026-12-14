@@ -124,8 +124,9 @@ type Video struct {
 	AuthorHandle     string // uniqueId / @handle (TikTok profile fallback)
 	AuthorFollow     int    // 0: not following, 1: following, 2: mutual
 	Size             int64
-	PlayURL          string   // carries audio; the bit_rate gears named adapt_* are video-only
+	PlayURL          string   // carries audio unless ReplayAudioURLs supplies a separate track
 	PlayBackupURLs   []string // backup HTTP(S) CDN addresses for PlayURL, tried on preflight failure
+	ReplayAudioURLs  []string // audio track and backups for a fragmented live replay
 	W, H             int
 	Duration         time.Duration
 	Likes, Comments  int
@@ -190,8 +191,11 @@ func (v Video) HasLivePhoto() bool {
 }
 
 // PageURL is v's page on Douyin: live.douyin.com for a live room,
-// www.douyin.com/note/ for a 图文 post, /video/ else.
+// /vsdetail/ for a replay, /note/ for a 图文 post, /video/ otherwise.
 func (v Video) PageURL() string {
+	if id, ok := strings.CutPrefix(v.ID, replayPrefix); ok {
+		return "https://www.douyin.com/vsdetail/" + id
+	}
 	if v.Live != nil {
 		if v.Live.WebRID == "" {
 			return ""
@@ -2993,6 +2997,17 @@ func (*VideoForbiddenError) Error() string { return "抖音拒绝了视频详情
 
 // Video reads one video as it is now, the user's like and save of it included.
 func (c *Client) Video(id string) (Video, error) {
+	if episodeID, ok := strings.CutPrefix(id, replayPrefix); ok {
+		e, err := c.replayEpisode(episodeID)
+		if err != nil {
+			return Video{}, err
+		}
+		v, playable := e.video(User{})
+		if !playable {
+			return Video{}, errors.New("dy: no playable replay")
+		}
+		return v, nil
+	}
 	var r struct {
 		status
 		Aweme *aweme `json:"aweme_detail"`

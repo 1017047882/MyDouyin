@@ -225,6 +225,7 @@ type page struct {
 	order        worksSort
 	paused       bool       // playback state while another page is open
 	authorID     string     // an author's works, where is_top is meaningful
+	replays      bool       // this creator's 直播回放 grid
 	worksFeed    *sheetFeed // TA的作品 feed backing this page, for bidirectional newer-works paging (#567)
 	covers       coverShape // the shape of the covers Douyin serves this list, which its cards take
 
@@ -1472,7 +1473,7 @@ func (a *app) adjustProfileFollowers(secUID string, delta int) {
 // back what the screen shows goes next, so Douyin keeps the last press.
 // A write Douyin did not take puts the screen back as Douyin has it.
 func (a *app) write(s *slot, busy, on *bool, n *int, send func(string, bool) error, what string) {
-	if send == nil || s.v.Live != nil {
+	if send == nil || s.v.Live != nil || s.v.IsReplay() {
 		return
 	}
 	turn(on, n, !*on)
@@ -2529,6 +2530,9 @@ var sheetTabOrder = []sheetTab{sheetTabAuthor, sheetTabComments, sheetTabMix, sh
 
 // tabShows reports whether tab t has a place beside v.
 func (a *app) tabShows(t sheetTab, v dy.Video) bool {
+	if v.IsReplay() {
+		return false
+	}
 	switch t {
 	case sheetTabMix:
 		return !a.isTikTok() && v.Mix.ID != ""
@@ -3817,6 +3821,11 @@ func (a *app) more(p *page) {
 				a.keepShownInFeed(shown)
 			}
 			if added > 0 {
+				if p.replays {
+					playing := p.list[p.idx]
+					slices.SortStableFunc(p.list, func(a, b *slot) int { return b.v.Created.Compare(a.v.Created) })
+					p.idx = slices.Index(p.list, playing)
+				}
 				p.emptyBatches = 0
 				if prevLen == 0 {
 					a.prewarmListHead(p, 0, prewarmListCount)
@@ -4691,6 +4700,16 @@ func (a *app) build(ctx context.Context, v dy.Video, quality string, resume time
 	vq := videoQuality(v, quality)
 	url, opts := vq.URL, a.vodOptions(v)
 	opts.FallbackSources = vq.BackupURLs
+	if len(v.ReplayAudioURLs) > 0 {
+		// A regular MP4 preload holds only the video track. Let the DASH
+		// bridge fetch both indexes and serve seekable HLS from the start.
+		preload = nil
+		opts.DASH = &media.DASHSource{
+			Video:    media.DASHTrack{URLs: append([]string{url}, vq.BackupURLs...)},
+			Audio:    &media.DASHTrack{URLs: v.ReplayAudioURLs},
+			Duration: v.Duration,
+		}
+	}
 	// A native player shows AVPlayerLayer, TikTok's too: a stream opened
 	// with pixels for it would keep a BGRA pool it never reads.
 	var stream *media.Live
@@ -5431,10 +5450,11 @@ func (a *app) watch(s *slot, at time.Duration) bool {
 		return false
 	}
 	local := isLocalVideo(s.v) // counted here, nothing of it told Douyin
-	if at >= time.Second && !local {
+	aweme := !local && !s.v.IsReplay()
+	if at >= time.Second && aweme {
 		a.prefetchComments(s)
 	}
-	if !s.reported && at >= watchedAfter && !local {
+	if !s.reported && at >= watchedAfter && aweme {
 		s.reported = true
 		a.markWatched(s.v)
 	}
