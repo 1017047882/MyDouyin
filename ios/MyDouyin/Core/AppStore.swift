@@ -607,7 +607,7 @@ final class AppStore {
         do {
             _ = try await client().interact(CoreInteraction(
                 source: CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue),
-                id: card.id, authorId: card.authorId, action: "collect", on: collected
+                id: card.id, authorId: card.authorId, action: .collect, on: collected
             ))
         } catch {
             setCollected(!collected, card: card)
@@ -619,7 +619,7 @@ final class AppStore {
     func setFollowing(_ on: Bool, source: ModeID, id: String, authorId: String) async throws -> Bool {
         guard !usesMockData else { return on }
         let actions = try await client().interact(CoreInteraction(
-            source: CoreModeID(source), id: id, authorId: authorId, action: "follow", on: on
+            source: CoreModeID(source), id: id, authorId: authorId, action: .follow, on: on
         ))
         return actions.followed
     }

@@ -1301,6 +1301,15 @@ final class LongPlayerViewController: UIViewController {
             action: #selector(didTapCollectAction)
         ))
 
+        if let actions, PlayAction.coin.isOffered(by: actions, source: card.source) {
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: "yensign.circle", caption: "投币", active: false, action: #selector(didTapCoinAction)
+            ))
+            actionsRow.addArrangedSubview(makeBorderlessActionItem(
+                icon: "sparkles", caption: "三连", active: false, action: #selector(didTapTripleAction)
+            ))
+        }
+
         actionsRow.addArrangedSubview(makeBorderlessActionItem(
             icon: "bubble.right",
             caption: commentCountDisplay,
@@ -2251,31 +2260,24 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapFollowAuthor() {
-        perform("follow", allowed: actions?.canFollow, fallback: { isFollowed.toggle() }) { [weak self] state in
-            guard let self else { return }
-            ToastPresenter.show(state ? "已关注 \(self.card.author)" : "已取消关注", in: self)
-        }
+        perform(.follow, fallback: { [unowned self] in isFollowed.toggle(); return isFollowed })
     }
 
-    /// Sends like / collect / follow to the core. Without a core `fallback` flips the local state;
-    /// with one, an action the site does not offer says so instead of pretending.
-    private func perform(_ action: String, allowed: Bool?, fallback: () -> Void, done: @escaping (Bool) -> Void) {
+    /// Sends `action` to the core and toasts the result. Without a core `fallback` flips the local
+    /// state and returns it; with one, an action the site does not offer says so instead of pretending.
+    private func perform(_ action: PlayAction, fallback: (() -> Bool)? = nil) {
         guard let client = store.coreClient else {
-            fallback()
+            guard let fallback else { return }
+            let on = fallback()
             rebuildPortraitTabContent()
-            done(action == "like" ? isLiked : action == "follow" ? isFollowed : isCollectedNow)
+            ToastPresenter.show(action.toast(on: on), in: self)
             return
         }
-        guard let actions, allowed == true else {
+        guard let actions, action.isOffered(by: actions, source: card.source) else {
             ToastPresenter.show(actions == nil ? "视频还在加载，稍后再试" : "这个内容暂不支持该操作", in: self)
             return
         }
-        let on: Bool
-        switch action {
-        case "like": on = !actions.liked
-        case "collect": on = !actions.collected
-        default: on = !actions.followed
-        }
+        let on = action.on(from: actions)
         let target = card
         Task { [weak self] in
             do {
@@ -2283,7 +2285,7 @@ final class LongPlayerViewController: UIViewController {
                 guard let self, self.card == target else { return }
                 self.actions = updated
                 self.rebuildPortraitTabContent()
-                done(on)
+                ToastPresenter.show(action.toast(on: on), in: self)
             } catch {
                 guard let self else { return }
                 ToastPresenter.show(PlaybackEngine.interactionFailure(error, source: target.source), in: self)
@@ -2297,9 +2299,15 @@ final class LongPlayerViewController: UIViewController {
     }
 
     @objc private func didTapLikeAction() {
-        perform("like", allowed: actions?.canLike, fallback: { isLiked.toggle() }) { [weak self] liked in
-            ToastPresenter.show(liked ? "已点赞" : "已取消点赞", in: self)
-        }
+        perform(.like, fallback: { [unowned self] in isLiked.toggle(); return isLiked })
+    }
+
+    @objc private func didTapCoinAction() {
+        perform(.coin)
+    }
+
+    @objc private func didTapTripleAction() {
+        perform(.triple)
     }
 
     @objc private func didTapCollectAction() {
@@ -2310,9 +2318,7 @@ final class LongPlayerViewController: UIViewController {
             ToastPresenter.show(now ? "已加入收藏" : "已移出收藏", in: self)
             return
         }
-        perform("collect", allowed: true, fallback: {}) { [weak self] collected in
-            ToastPresenter.show(collected ? "已加入收藏" : "已移出收藏", in: self)
-        }
+        perform(.collect)
     }
 
     @objc private func didTapOpenCommentsSheet() {

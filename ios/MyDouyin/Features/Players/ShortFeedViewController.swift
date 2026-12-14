@@ -729,17 +729,12 @@ final class ShortFeedViewController: UIViewController {
     // MARK: - Interactions
 
     /// Sends `action` to the core; without a session for this card the local fallback runs instead.
-    private func interact(_ action: String, card: MediaCard, fallback: () -> Void, apply: @escaping (PlayActionState) -> Void) {
+    private func interact(_ action: PlayAction, card: MediaCard, fallback: () -> Void, apply: @escaping (PlayActionState) -> Void) {
         guard let client = store.coreClient, let actions = actionsById[card.id] else {
             fallback()
             return
         }
-        let on: Bool
-        switch action {
-        case "like": on = !actions.liked
-        case "collect": on = !actions.collected
-        default: on = !actions.followed
-        }
+        let on = action.on(from: actions)
         Task { [weak self] in
             do {
                 let updated = try await PlaybackEngine.interact(action, on: on, card: card, client: client)
@@ -928,7 +923,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
                 guard let self else { return }
                 if let actions = self.actionsById[card.id], forcedLike == true, actions.liked { return }
-                self.interact("like", card: card, fallback: {
+                self.interact(.like, card: card, fallback: {
                     let current = self.likedStateById[card.id] ?? false
                     let next = forcedLike ?? !current
                     if next != current {
@@ -961,7 +956,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                     localFollow()
                     return
                 }
-                self.interact("follow", card: card, fallback: localFollow) { [weak self] state in
+                self.interact(.follow, card: card, fallback: localFollow) { [weak self] state in
                     cell?.updateFollowed(state.followed)
                     ToastPresenter.show(state.followed ? "已关注 \(card.author)" : "已取消关注 \(card.author)", in: self)
                 }
@@ -1099,7 +1094,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             local()
             return
         }
-        interact("collect", card: card, fallback: local) { [weak self] state in
+        interact(.collect, card: card, fallback: local) { [weak self] state in
             update(state.collected)
             ToastPresenter.show(state.collected ? onText : offText, in: self)
         }

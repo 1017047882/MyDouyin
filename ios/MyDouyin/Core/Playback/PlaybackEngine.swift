@@ -483,8 +483,8 @@ final class PlaybackEngine {
 
     // MARK: - Interactions
 
-    /// Sends like / collect / follow for `card` to the core and returns the new action state.
-    static func interact(_ action: String, on: Bool, card: MediaCard, client: CoreClient) async throws -> PlayActionState {
+    /// Sends `action` for `card` to the core and returns the new action state.
+    static func interact(_ action: PlayAction, on: Bool, card: MediaCard, client: CoreClient) async throws -> PlayActionState {
         let wire = try await client.interact(CoreInteraction(
             source: CoreModeID(rawValue: card.rawSourceID ?? card.source.rawValue),
             id: card.id, authorId: card.authorId, action: action, on: on
