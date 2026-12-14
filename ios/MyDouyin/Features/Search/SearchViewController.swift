@@ -19,9 +19,11 @@ final class SearchViewController: UIViewController {
         case suggestions([String])
         case results(SearchSectionData, isSingleScope: Bool)
         case message(SearchMessage)
+        case aiAnswer(String, mode: ModeID)
 
         var itemCount: Int {
             switch self {
+            case .aiAnswer: return 1
             case .recent(let words): return words.count
             case .hotTrends(let trends): return trends.count
             case .suggestions(let words): return words.count
@@ -42,8 +44,16 @@ final class SearchViewController: UIViewController {
     private let store: AppStore
     private let router: AppRouting
 
+    private enum SearchScope: Equatable {
+        case allModes
+        case activeMode
+        /// The active plugin mode's POST /api/v1/modes/{mode}/ai_search.
+        case aiSearch
+    }
+
     private var currentQuery: String = ""
-    private var isCurrentModeOnly: Bool = false
+    private var scope: SearchScope = .allModes
+    private var aiAnswer = ""
     private var sections: [SearchSection] = []
     private var hotKeywords: [String] = []
     private var suggestions: [String] = []
@@ -102,6 +112,12 @@ final class SearchViewController: UIViewController {
             self,
             selector: #selector(handleAudioDidChange),
             name: .myDouyinAudioDidChange,
+            object: store
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSettingsDidChange),
+            name: .myDouyinSettingsDidChange,
             object: store
         )
     }
@@ -207,9 +223,31 @@ final class SearchViewController: UIViewController {
         }
     }
 
+    private var availableScopes: [SearchScope] {
+        store.pluginCapabilities(of: store.activeMode).contains(.aiSearch)
+            ? [.allModes, .activeMode, .aiSearch]
+            : [.allModes, .activeMode]
+    }
+
     private func updateScopeTitles() {
-        scopeControl.setTitle("全平台聚合", forSegmentAt: 0)
-        scopeControl.setTitle("仅 \(store.activeMode.label)", forSegmentAt: 1)
+        let scopes = availableScopes
+        if !scopes.contains(scope) {
+            scope = .activeMode
+        }
+        scopeControl.removeAllSegments()
+        for (index, option) in scopes.enumerated() {
+            let title = switch option {
+            case .allModes: "全平台聚合"
+            case .activeMode: "仅 \(store.activeMode.label)"
+            case .aiSearch: "AI 找片"
+            }
+            scopeControl.insertSegment(withTitle: title, at: index, animated: false)
+        }
+        scopeControl.selectedSegmentIndex = scopes.firstIndex(of: scope) ?? 0
+        searchTextField.attributedPlaceholder = NSAttributedString(
+            string: scope == .aiSearch ? "用一句话描述想看的剧情或感觉" : "搜索视频、短剧、影视、直播、小说与播客",
+            attributes: [.foregroundColor: Theme.textTertiary]
+        )
     }
 
     // MARK: - Collection View
@@ -232,6 +270,7 @@ final class SearchViewController: UIViewController {
         collectionView.register(RecentSearchChipCell.self, forCellWithReuseIdentifier: RecentSearchChipCell.reuseId)
         collectionView.register(HotTrendRowCell.self, forCellWithReuseIdentifier: HotTrendRowCell.reuseId)
         collectionView.register(SearchMessageCell.self, forCellWithReuseIdentifier: SearchMessageCell.reuseId)
+        collectionView.register(SearchAIAnswerCell.self, forCellWithReuseIdentifier: SearchAIAnswerCell.reuseId)
         collectionView.register(ShortVideoCardCell.self, forCellWithReuseIdentifier: ShortVideoCardCell.reuseId)
         collectionView.register(DramaPosterCardCell.self, forCellWithReuseIdentifier: DramaPosterCardCell.reuseId)
         collectionView.register(LandscapeVideoCardCell.self, forCellWithReuseIdentifier: LandscapeVideoCardCell.reuseId)
@@ -280,6 +319,14 @@ final class SearchViewController: UIViewController {
             layoutSection.interGroupSpacing = Theme.Space.sm
             layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.lg, trailing: inset)
             layoutSection.boundarySupplementaryItems = [makeHeaderItem(height: 34)]
+            return layoutSection
+
+        case .aiAnswer:
+            let itemSize = NSCollectionLayoutSize(widthDimension: .fractionalWidth(1.0), heightDimension: .estimated(96))
+            let item = NSCollectionLayoutItem(layoutSize: itemSize)
+            let group = NSCollectionLayoutGroup.horizontal(layoutSize: itemSize, subitems: [item])
+            let layoutSection = NSCollectionLayoutSection(group: group)
+            layoutSection.contentInsets = NSDirectionalEdgeInsets(top: Theme.Space.sm, leading: inset, bottom: Theme.Space.lg, trailing: inset)
             return layoutSection
 
         case .message(let message):
@@ -435,16 +482,19 @@ final class SearchViewController: UIViewController {
                 built.append(.message(.loading))
             } else if let searchError {
                 built.append(.message(Self.failure(searchError, source: nil)))
-            } else if results.isEmpty {
+            } else if results.isEmpty, aiAnswer.isEmpty {
                 built.append(.message(.empty("没有找到「\(trimmed)」相关内容")))
             }
+            if !isSearching, !aiAnswer.isEmpty {
+                built.append(.aiAnswer(aiAnswer, mode: store.activeMode))
+            }
             for data in results {
-                built.append(.results(data, isSingleScope: isCurrentModeOnly))
+                built.append(.results(data, isSingleScope: scope != .allModes))
                 if data.items.isEmpty, !data.errorMessage.isEmpty {
                     built.append(.message(.failed(
                         text: data.errorMessage, action: Self.action(forCode: data.errorCode), source: data.source
                     )))
-                } else if isCurrentModeOnly, !data.nextCursor.isEmpty {
+                } else if scope == .activeMode, !data.nextCursor.isEmpty {
                     built.append(.message(loadingMoreId == data.id ? .loading : .loadMore(sectionId: data.id)))
                 }
             }
@@ -520,6 +570,7 @@ final class SearchViewController: UIViewController {
         suggestTask?.cancel()
         submittedQuery = query
         results = []
+        aiAnswer = ""
         searchError = nil
         loadingMoreId = nil
         guard !query.isEmpty else {
@@ -528,14 +579,27 @@ final class SearchViewController: UIViewController {
             return
         }
         isSearching = true
-        store.addRecentSearch(query)
-        let mode: ModeID? = isCurrentModeOnly ? store.activeMode : nil
+        let scope = scope
+        let active = store.activeMode
+        if scope != .aiSearch {
+            store.addRecentSearch(query)
+        }
         searchTask = Task { [weak self] in
             guard let self else { return }
             do {
-                let sections = try await self.store.media().search(query: query, mode: mode, cursor: "")
-                guard !Task.isCancelled else { return }
-                self.results = sections
+                switch scope {
+                case .aiSearch:
+                    let found = try await self.store.aiSearch(prompt: query, in: active)
+                    guard !Task.isCancelled else { return }
+                    self.aiAnswer = found.answer
+                    self.results = found.section.items.isEmpty ? [] : [found.section]
+                case .allModes, .activeMode:
+                    let sections = try await self.store.media().search(
+                        query: query, mode: scope == .activeMode ? active : nil, cursor: ""
+                    )
+                    guard !Task.isCancelled else { return }
+                    self.results = sections
+                }
             } catch {
                 guard !Task.isCancelled else { return }
                 self.searchError = error
@@ -623,7 +687,9 @@ final class SearchViewController: UIViewController {
     }
 
     @objc private func handleScopeChanged() {
-        isCurrentModeOnly = scopeControl.selectedSegmentIndex == 1
+        let scopes = availableScopes
+        scope = scopes.indices.contains(scopeControl.selectedSegmentIndex) ? scopes[scopeControl.selectedSegmentIndex] : .allModes
+        updateScopeTitles()
         if !submittedQuery.isEmpty {
             submitSearch(submittedQuery)
         } else {
@@ -635,11 +701,17 @@ final class SearchViewController: UIViewController {
         updateScopeTitles()
         updateSearchPillChrome(focused: searchTextField.isFirstResponder)
         loadHotAndRecent()
-        if isCurrentModeOnly, !submittedQuery.isEmpty {
+        if scope != .allModes, !submittedQuery.isEmpty {
             submitSearch(submittedQuery)
         } else {
             rebuildSections()
         }
+    }
+
+    /// Installing or uninstalling a plugin reloads the modes, which may add or drop AI 找片.
+    @objc private func handleSettingsDidChange() {
+        guard availableScopes.count != scopeControl.numberOfSegments else { return }
+        updateScopeTitles()
     }
 
     @objc private func handleAudioDidChange() {
@@ -709,6 +781,14 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
                 isFirst: indexPath.item == 0,
                 isLast: indexPath.item == words.count - 1
             )
+            return cell
+
+        case .aiAnswer(let answer, let mode):
+            guard let cell = collectionView.dequeueReusableCell(
+                withReuseIdentifier: SearchAIAnswerCell.reuseId,
+                for: indexPath
+            ) as? SearchAIAnswerCell else { return UICollectionViewCell() }
+            cell.configure(answer: answer, mode: mode)
             return cell
 
         case .message(let message):
@@ -833,7 +913,7 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
                 withReuseIdentifier: ShelfSectionHeaderView.reuseId,
                 for: indexPath
             ) as? ShelfSectionHeaderView else { return UICollectionReusableView() }
-            let subtitle = isCurrentModeOnly ? store.activeMode.label : "全平台实时热搜"
+            let subtitle = scope == .allModes ? "全平台实时热搜" : store.activeMode.label
             header.configure(title: "热搜趋势", subtitle: subtitle)
             return header
 
@@ -846,7 +926,7 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             header.configure(source: data.source, title: data.title, count: data.items.count)
             return header
 
-        case .suggestions, .message:
+        case .suggestions, .message, .aiAnswer:
             return UICollectionReusableView()
         }
     }
@@ -871,7 +951,7 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             searchTextField.resignFirstResponder()
             router.openCard(data.items[indexPath.item], playlist: data.items, from: self)
 
-        case .message:
+        case .message, .aiAnswer:
             break
         }
     }

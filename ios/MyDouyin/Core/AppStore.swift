@@ -104,6 +104,8 @@ final class AppStore {
     }
 
     private(set) var modeStatuses: [ModeID: ModeStatusInfo] = [:]
+    /// Installed plugin modes and what each declares, from GET /api/v1/modes; nil until it loads.
+    private(set) var installedPlugins: [String: Set<PluginCapability>]?
     /// Each mode's login state and the ways it can sign in, from GET /api/v1/auth/status.
     private(set) var authStates: [ModeID: CoreAuthState] = [:]
     private(set) var watchHistory: [MediaCard] = []
@@ -289,11 +291,25 @@ final class AppStore {
         let loginChanged = statuses.mapValues(\.signedIn) != modeStatuses.mapValues(\.signedIn)
         modeStatuses = statuses
         authStates = states
+        installedPlugins = Dictionary(
+            modes.filter(\.isPlugin).map { ($0.id.rawValue, PluginCapability.parse($0.capabilities)) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        if !isInstalled(activeMode), let group = visibleGroups.first {
+            selectMode(primaryMode(for: group))
+        }
         if loginChanged {
             channelsByMode.removeAll()
             NotificationCenter.default.post(name: .myDouyinAuthDidChange, object: self)
         }
         NotificationCenter.default.post(name: .myDouyinSettingsDidChange, object: self)
+    }
+
+    /// After a plugin install or uninstall: the modes it changed, and the hidden-mode list the core reconciled.
+    func reloadPlugins() async {
+        async let statuses: Void = refreshModeStatuses()
+        async let settings: Void = refreshSettings()
+        _ = await (statuses, settings)
     }
 
     func refreshHistory() async {
@@ -465,7 +481,7 @@ final class AppStore {
     }
 
     func visibleModes(in group: ModeGroup) -> [ModeID] {
-        group.modes.filter { !settings.hiddenModes.contains($0) }
+        group.modes.filter { isInstalled($0) && !settings.hiddenModes.contains($0) }
     }
 
     func primaryMode(for group: ModeGroup) -> ModeID {
