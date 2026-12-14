@@ -19,6 +19,7 @@
 		436840611A5FBA2F5269793C /* CoreMediaRepository.swift in Sources */ = {isa = PBXBuildFile; fileRef = 40CC06D683B1DCE5C14F7A0A /* CoreMediaRepository.swift */; };
 		45B47D0217922854FE884397 /* AppRouter.swift in Sources */ = {isa = PBXBuildFile; fileRef = BC6B17CE2AE22A9D911BA3E6 /* AppRouter.swift */; };
 		5371C8F78F77D2228CEF71CB /* AppPlatformChrome.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3093BCD141465863B7F2812F /* AppPlatformChrome.swift */; };
+		5417D7834C06078F41233CFF /* MyDouyinCore.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = AA6AF1ACBD4D34EFEF234940 /* MyDouyinCore.xcframework */; };
 		603C5149E08C7987F374B1A3 /* MiniAudioBarView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7278BB5839C2D6D1D4452DE8 /* MiniAudioBarView.swift */; };
 		664988320755747159CB9D3A /* AudioPlayerViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 55B37C5153590502C776B1B5 /* AudioPlayerViewController.swift */; };
 		6E21C7D71AE58FDB45CDC9D7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 746424753E8BE47B71860B3A /* Assets.xcassets */; };
@@ -83,6 +84,7 @@
 		988204B46600FDD004D832B7 /* CoreClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreClient.swift; sourceTree = "<group>"; };
 		98C8920D97CB0103C2D56BE0 /* Theme.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Theme.swift; sourceTree = "<group>"; };
 		9AB47796B0E12CFECD26C8B8 /* ImagePipeline.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ImagePipeline.swift; sourceTree = "<group>"; };
+		AA6AF1ACBD4D34EFEF234940 /* MyDouyinCore.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = MyDouyinCore.xcframework; path = Frameworks/MyDouyinCore.xcframework; sourceTree = "<group>"; };
 		B6808237D962560F6AB97295 /* SharedViews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SharedViews.swift; sourceTree = "<group>"; };
 		B84DD6F7C8EE0560E87597C8 /* CreatorProfileViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CreatorProfileViewController.swift; sourceTree = "<group>"; };
 		BC6B17CE2AE22A9D911BA3E6 /* AppRouter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AppRouter.swift; sourceTree = "<group>"; };
@@ -98,6 +100,17 @@
 		F926A2D8F14110FEDA12B52E /* contract_fixtures.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = contract_fixtures.json; sourceTree = "<group>"; };
 		F9D745D8A9919115B6D0887C /* CoreWireModels.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CoreWireModels.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		E2B611FCC013691EA661DD6B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				5417D7834C06078F41233CFF /* MyDouyinCore.xcframework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
 		0CD1F712520D43B055DFECA2 /* DesignSystem */ = {
@@ -223,6 +236,14 @@
 			path = Reader;
 			sourceTree = "<group>";
 		};
+		96C4BB834908E1AD3333AD24 /* Frameworks */ = {
+			isa = PBXGroup;
+			children = (
+				AA6AF1ACBD4D34EFEF234940 /* MyDouyinCore.xcframework */,
+			);
+			name = Frameworks;
+			sourceTree = "<group>";
+		};
 		990BCA580640AF095B263E14 /* Library */ = {
 			isa = PBXGroup;
 			children = (
@@ -262,6 +283,7 @@
 				3D89A19E6C06D20AB7348609 /* MyDouyin */,
 				EA9058CE010202E0E5D6C39E /* MyDouyinTests */,
 				F67A7586ED4413575C14DF3C /* testdata */,
+				96C4BB834908E1AD3333AD24 /* Frameworks */,
 				A1232D54E3B0855739ACAA51 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -319,6 +341,7 @@
 			buildPhases = (
 				F9DF18844EAA317A9FBCD08C /* Sources */,
 				E8FE97128DE9B9788BE483D9 /* Resources */,
+				E2B611FCC013691EA661DD6B /* Frameworks */,
 			);
 			buildRules = (
 			);
@@ -520,6 +543,10 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = "";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Frameworks\"",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MyDouyin/Resources/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;
@@ -659,6 +686,10 @@
 				CODE_SIGNING_REQUIRED = NO;
 				CODE_SIGN_IDENTITY = "iPhone Developer";
 				DEVELOPMENT_TEAM = "";
+				FRAMEWORK_SEARCH_PATHS = (
+					"$(inherited)",
+					"\"Frameworks\"",
+				);
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_FILE = MyDouyin/Resources/Info.plist;
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = NO;

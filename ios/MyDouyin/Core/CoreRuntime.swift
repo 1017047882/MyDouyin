@@ -50,11 +50,7 @@ actor CoreRuntime {
             let raw = paths.data.withCString { data in
                 paths.cache.withCString { cache in
                     configJSON.withCString { json in
-                        MyDouyinCoreStart(
-                            UnsafeMutablePointer(mutating: data),
-                            UnsafeMutablePointer(mutating: cache),
-                            UnsafeMutablePointer(mutating: json)
-                        )
+                        MyDouyinCoreStart(data, cache, json)
                     }
                 }
             }

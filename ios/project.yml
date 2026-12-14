@@ -30,6 +30,10 @@ targets:
       - path: MyDouyin
         excludes:
           - "**/.DS_Store"
+    dependencies:
+      - framework: Frameworks/MyDouyinCore.xcframework
+        embed: false
+        implicit: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.margbug.mydouyin.ios

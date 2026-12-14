@@ -388,9 +388,22 @@ final class CoreContractTests: XCTestCase {
     // MARK: - Runtime and bridge
 
     func testRuntimeWithoutCoreReportsUnavailableAndTakesExternalEndpoint() async throws {
-        let standalone = await CoreRuntime().start()
+        let runtime = CoreRuntime()
+        let standalone = await runtime.start()
         #if canImport(MyDouyinCore)
-        XCTAssertNotEqual(standalone, .unavailable)
+        guard case .running(let liveEndpoint) = standalone else {
+            XCTFail("Expected embedded Go core to start, got: \(standalone)")
+            return
+        }
+        let liveClient = try CoreClient(endpoint: liveEndpoint)
+        let health = try await liveClient.health()
+        XCTAssertTrue(health.ok)
+        let modes = try await liveClient.modes()
+        XCTAssertGreaterThanOrEqual(modes.count, 10)
+        await runtime.trim(level: 15)
+        await runtime.stop()
+        let afterStop = await runtime.state
+        XCTAssertEqual(afterStop, .stopped)
         #else
         XCTAssertEqual(standalone, .unavailable)
         #endif

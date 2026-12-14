@@ -6,6 +6,18 @@ extension Notification.Name {
     static let myDouyinAudioDidChange = Notification.Name("MyDouyin.AudioDidChange")
     static let myDouyinLibraryDidChange = Notification.Name("MyDouyin.LibraryDidChange")
     static let myDouyinCompanionDidChange = Notification.Name("MyDouyin.CompanionDidChange")
+    static let myDouyinCoreStateDidChange = Notification.Name("MyDouyin.CoreStateDidChange")
+}
+
+/// Bridge from AppStore / MiniAudioBar / AppRouter into the native audio player engine.
+@MainActor
+protocol AudioPlaybackControlling: AnyObject {
+    func start(card: MediaCard, episodeIndex: Int)
+    func togglePlayPause()
+    func seek(seconds: Int)
+    func selectEpisode(index: Int)
+    func setSpeed(_ speed: Float)
+    func stop()
 }
 
 /// Central single-source-of-truth state container on `@MainActor`.
@@ -14,6 +26,27 @@ final class AppStore {
     static let shared = AppStore(repository: MockMediaRepository.shared)
 
     let repository: MediaRepository
+
+    /// Live Go core transport, attached once `CoreRuntime.shared.start()` succeeds.
+    private(set) var coreClient: CoreClient?
+    private(set) var coreRepository: CoreMediaRepository?
+    private(set) var coreState: CoreRuntimeState = .stopped
+    var isCoreReady: Bool { coreClient != nil }
+
+    /// Native audio playback controller (implemented by `AudioPlaybackManager` in Wave 2B).
+    var audioPlaybackDelegate: (any AudioPlaybackControlling)?
+
+    func attachCore(state: CoreRuntimeState, client: CoreClient?, repository: CoreMediaRepository?) {
+        self.coreState = state
+        self.coreClient = client
+        self.coreRepository = repository
+        NotificationCenter.default.post(name: .myDouyinCoreStateDidChange, object: self)
+    }
+
+    func updateActiveAudio(_ state: AudioTrackState?) {
+        activeAudio = state
+        NotificationCenter.default.post(name: .myDouyinAudioDidChange, object: self)
+    }
 
     private(set) var activeMode: ModeID = .douyin
     private(set) var rememberedModes: [ModeGroup: ModeID] = [
@@ -183,13 +216,21 @@ final class AppStore {
 
     // MARK: - Audio Bar State (Ximalaya)
 
-    func startAudio(from card: MediaCard) {
-        activeAudio = repository.audioTrack(for: card)
+    func startAudio(from card: MediaCard, episodeIndex: Int = 0) {
         recordHistory(card)
+        if let delegate = audioPlaybackDelegate {
+            delegate.start(card: card, episodeIndex: episodeIndex)
+            return
+        }
+        activeAudio = repository.audioTrack(for: card)
         NotificationCenter.default.post(name: .myDouyinAudioDidChange, object: self)
     }
 
     func toggleAudioPlayPause() {
+        if let delegate = audioPlaybackDelegate {
+            delegate.togglePlayPause()
+            return
+        }
         guard var track = activeAudio else { return }
         track.isPlaying.toggle()
         activeAudio = track
@@ -197,6 +238,10 @@ final class AppStore {
     }
 
     func updateAudioProgress(seconds: Int) {
+        if let delegate = audioPlaybackDelegate {
+            delegate.seek(seconds: seconds)
+            return
+        }
         guard var track = activeAudio else { return }
         track.currentSec = min(max(0, seconds), track.durationSec)
         activeAudio = track
@@ -204,6 +249,10 @@ final class AppStore {
     }
 
     func selectAudioEpisode(index: Int) {
+        if let delegate = audioPlaybackDelegate {
+            delegate.selectEpisode(index: index)
+            return
+        }
         guard var track = activeAudio, index >= 0, index < track.playlist.count else { return }
         track.currentIndex = index
         track.currentSec = 0
@@ -225,6 +274,10 @@ final class AppStore {
     }
 
     func updateAudioSpeed(_ speed: Float) {
+        if let delegate = audioPlaybackDelegate {
+            delegate.setSpeed(speed)
+            return
+        }
         guard var track = activeAudio else { return }
         track.speed = speed
         activeAudio = track
@@ -232,6 +285,10 @@ final class AppStore {
     }
 
     func dismissAudio() {
+        if let delegate = audioPlaybackDelegate {
+            delegate.stop()
+            return
+        }
         activeAudio = nil
         NotificationCenter.default.post(name: .myDouyinAudioDidChange, object: self)
     }

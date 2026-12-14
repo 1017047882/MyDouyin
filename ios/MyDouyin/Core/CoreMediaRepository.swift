@@ -13,7 +13,7 @@ protocol AsyncMediaRepository: Sendable {
     func search(query: String, mode: ModeID?, cursor: String) async throws -> [SearchSectionData]
     func hotKeywords(for mode: ModeID) async throws -> [String]
     func history(limit: Int) async throws -> [MediaCard]
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, quality: String) async throws -> PlaySessionData
+    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, episodeId: String, quality: String, audioQuality: String, keepLive: Bool) async throws -> PlaySessionData
     func tvboxSources() async throws -> [TvboxSourceItem]
     func liveGroups() async throws -> [LiveGroupItem]
     func diskList(sourceId: String, path: String) async throws -> [DiskEntryItem]
@@ -74,11 +74,20 @@ final class CoreMediaRepository: AsyncMediaRepository {
         try await client.history(limit: limit).map(card)
     }
 
-    func play(_ card: MediaCard, routeId: String, episodeIndex: Int, quality: String) async throws -> PlaySessionData {
+    func play(
+        _ card: MediaCard,
+        routeId: String = "",
+        episodeIndex: Int = 0,
+        episodeId: String = "",
+        quality: String = "",
+        audioQuality: String = "",
+        keepLive: Bool = false
+    ) async throws -> PlaySessionData {
         let wire = wireCard(card)
         let request = CorePlayRequest(
             source: wire.source, id: card.id, routeId: routeId, episodeIndex: episodeIndex,
-            quality: quality, extra: card.extra
+            episodeId: episodeId, quality: quality, audioQuality: audioQuality, extra: card.extra,
+            keepLive: keepLive ? true : nil
         )
         return playSession(try await client.play(request: request))
     }
