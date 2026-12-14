@@ -6053,6 +6053,15 @@ func (a *app) shutdownBeforeDestroy() {
 	a.shutdownDone = true
 }
 
+// StateKey restores native fullscreen even though the new player starts out
+// of theater mode. On Windows that also removes the caption buttons (#721).
+// Leave fullscreen before the first frame, keeping normal bounds and maximize.
+func (a *app) restoreLaunchWindow(goos string) {
+	if goos == "windows" && a.fullScreen() {
+		a.setFullScreen(false)
+	}
+}
+
 // Run opens the window and blocks until it closes.
 func Run() error {
 	initRuntimePaths()
@@ -6185,6 +6194,7 @@ func Run() error {
 				}
 			}),
 		})
+		a.restoreLaunchWindow(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image
 		// cache initializes with releasePixels enabled.
 		a.restoreLocalAccounts()
