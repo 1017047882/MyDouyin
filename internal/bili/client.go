@@ -555,7 +555,7 @@ func (c *Client) Popular(ctx context.Context, page int) ([]Video, bool, error) {
 	return out, !payload.NoMore && len(out) > 0, nil
 }
 
-// Ranking fetches Bilibili's partition ranking list (/x/web-interface/ranking/v2).
+// Ranking sends the web channel's tid (RankCategories.ID) as rid, or 0 for 全站.
 func (c *Client) Ranking(ctx context.Context, rid int) ([]Video, error) {
 	params := map[string]string{
 		"rid":  itoa(rid),

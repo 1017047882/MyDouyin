@@ -940,7 +940,7 @@ func TestBiliOriginalHomepagePartitionsRefreshPopularRankSearch(t *testing.T) {
 			}, false, nil
 		},
 		rankingFn: func(_ context.Context, rid int) ([]bili.Video, error) {
-			if rid == 36 {
+			if rid == 1010 {
 				return []bili.Video{{AID: 41, BVID: "BV1rk0000002", CID: 402, Title: "知识区榜首", Owner: bili.Author{Name: "教授"}}}, nil
 			}
 			return []bili.Video{{AID: 40, BVID: "BV1rk0000001", CID: 401, Title: "全站排行榜冠军", Owner: bili.Author{Name: "冠军UP"}}}, nil
@@ -1003,7 +1003,7 @@ func TestBiliOriginalHomepagePartitionsRefreshPopularRankSearch(t *testing.T) {
 	if err := tt.Click("知识"); err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, a, tt, "knowledge rank loaded", func() bool { return a.bili.rankRID == 36 && a.bili.rankList(36).loaded })
+	waitUntil(t, a, tt, "knowledge rank loaded", func() bool { return a.bili.rankRID == 1010 && a.bili.rankList(1010).loaded })
 	if !tt.HasText("知识区榜首") {
 		t.Fatalf("knowledge rank missing: %q", tt.Texts())
 	}
