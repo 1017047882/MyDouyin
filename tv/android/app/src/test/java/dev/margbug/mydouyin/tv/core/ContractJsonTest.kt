@@ -306,6 +306,8 @@ class ContractJsonTest {
         assertFalse(s.tvboxUseProxy)
         assertFalse(s.tvboxLocalT3)
         assertFalse(CoreJson.decodeFromString(TvSettings.serializer(), "{}").tvboxLocalT3)
+        // Settings saved before #748 keep filling the danmaku area.
+        assertEquals(0, CoreJson.decodeFromString(TvSettings.serializer(), "{}").danmakuLines)
         assertTrue(s.hideDouyinPicks)
         assertEquals("1080P", s.preferredQuality)
         assertEquals("flac", s.biliAudioQuality)

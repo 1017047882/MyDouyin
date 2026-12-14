@@ -31,6 +31,9 @@ func validShortVideoScale(v string) bool {
 // Keep in sync with PlaybackController.SPEEDS on Android.
 var playbackSpeeds = []float64{0.5, 0.75, 1, 1.25, 1.5, 2}
 
+// maxDanmakuLines bounds Settings.DanmakuLines; the TV offers 2 to 6 (#748).
+const maxDanmakuLines = 12
+
 // Settings are the TV's own (GET/PUT /api/v1/settings).
 type Settings struct {
 	Theme             string   `json:"theme"` // dark oled
@@ -44,7 +47,8 @@ type Settings struct {
 	DanmakuDensity    float64  `json:"danmakuDensity"` // 0..1 share of comments shown
 	DanmakuSize       float64  `json:"danmakuSize"`    // scale, 1 standard
 	DanmakuOpacity    float64  `json:"danmakuOpacity"`
-	DanmakuArea       float64  `json:"danmakuArea"` // share of the screen's height from the top
+	DanmakuArea       float64  `json:"danmakuArea"`  // share of the screen's height from the top
+	DanmakuLines      int      `json:"danmakuLines"` // most rows within the area; 0 fills it
 	DanmakuBlock      []string `json:"danmakuBlock"`
 	Subtitles         bool     `json:"subtitles"`
 	SubtitleBilingual bool     `json:"subtitleBilingual"`
@@ -215,6 +219,9 @@ func (st *settingsStore) Patch(patch []byte) (old, cur Settings, err error) {
 	case 0, 360, 480, 540, 720, 1080:
 	default:
 		return old, old, errBadRequest("未知红果分辨率")
+	}
+	if next.DanmakuLines < 0 || next.DanmakuLines > maxDanmakuLines {
+		return old, old, errBadRequest("弹幕行数超出范围")
 	}
 	if !bili.ValidAudioTier(next.BiliAudioQuality) {
 		return old, old, errBadRequest("未知 B 站音质：" + next.BiliAudioQuality)

@@ -690,6 +690,8 @@ data class TvSettings(
     @SerialName("danmakuSize") val danmakuFontScale: Float = 1.0f,
     val danmakuOpacity: Float = 0.85f,
     val danmakuArea: Float = 0.35f,
+    /** Most rows danmaku use inside [danmakuArea]; 0 fills the area (#748). */
+    val danmakuLines: Int = 0,
     val danmakuBlock: List<String> = emptyList(),
     @SerialName("subtitles") val subtitlesEnabled: Boolean = true,
     @SerialName("subtitleBilingual") val subtitlesBilingual: Boolean = true,
