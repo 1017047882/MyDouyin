@@ -514,7 +514,7 @@ func TestCompanionSettingsUIModeSelectorAndClientRows(t *testing.T) {
 	}
 
 	// Clicking "去配对" on an unsaved LAN peer fills addrDraft.
-	if err := tt.Click("去配对"); err != nil {
+	if err := clickScrolled(tt, "去配对"); err != nil {
 		t.Fatalf("click 去配对: %v", err)
 	}
 	tt.Frame()
