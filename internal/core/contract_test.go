@@ -202,7 +202,7 @@ func contractFixtures() map[string]any {
 			SkipOutroSec:      0,
 			Qualities:         []Quality{{ID: "80", Label: "1080P 高清", Active: true}},
 			AudioQualities:    []Quality{{ID: "30251", Label: "Hi-Res 无损"}, {ID: "30280", Label: "高音质 192K", Active: true}},
-			Routes:            []RouteRef{{ID: "route-0", Name: "主线路", Active: true}},
+			Routes:            []RouteRef{{ID: "route-0", Name: "主线路", Active: true}, {ID: "season", Name: "合集", Episodes: []Episode{{Index: 0, ID: "BV1", Title: "合集第一个"}}}},
 			Episodes:          []Episode{},
 			Chapters:          []Chapter{{Title: "正文", StartSec: 15, EndSec: 90, Cover: "https://example.com/chapter.jpg"}},
 			Subtitles: []Subtitle{

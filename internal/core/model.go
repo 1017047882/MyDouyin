@@ -278,6 +278,9 @@ type RouteRef struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Active bool   `json:"active"`
+	// Episodes lists an inactive route a client shows on its own, as Bili's
+	// 合集 beside 选集; the active route's are PlaySession.Episodes.
+	Episodes []Episode `json:"episodes,omitempty"`
 }
 
 type Subtitle struct {

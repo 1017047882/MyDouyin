@@ -1365,6 +1365,12 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 			b.rememberRef(ep.Ref, d.AID, pg.CID)
 		}
 	} else {
+		// The phone lists 选集 and 合集 side by side, so the inactive one comes along (#699).
+		if hasSeason && inSeason {
+			routes[0].Episodes = biliPartEpisodes(d)
+		} else if hasSeason {
+			routes[1].Episodes = biliSeasonEpisodes(d.Season)
+		}
 		s.Episodes, s.CurrentEpisodeIndex, s.Routes = episodes, cur, routes
 	}
 	s.Danmaku = DanmakuInfo{Supported: true, Mode: "vod", Endpoint: biliDanmakuEndpoint(d.BVID, part)}

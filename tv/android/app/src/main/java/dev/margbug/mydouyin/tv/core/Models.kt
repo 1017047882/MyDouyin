@@ -311,7 +311,13 @@ enum class StreamType { HLS, DASH, PROGRESSIVE }
 data class QualityOption(val id: String, val label: String = id, val active: Boolean = false)
 
 @Serializable
-data class RouteOption(val id: String, val name: String = id, val active: Boolean = false)
+data class RouteOption(
+    val id: String,
+    val name: String = id,
+    val active: Boolean = false,
+    /** An inactive route's list when the core sends it along, as Bili's 合集 beside 选集 (#699). */
+    val episodes: List<Episode> = emptyList(),
+)
 
 @Serializable
 enum class SubtitleFormat { @SerialName("vtt") VTT, @SerialName("srt") SRT }

@@ -99,6 +99,7 @@ class ContractJsonTest {
         assertTrue(session.authorAvatar.contains("source=bili"))
         assertEquals(StreamType.HLS, session.streamKind)
         assertEquals(DanmakuMode.VOD, session.danmaku.mode)
+        assertEquals(listOf("BV1"), session.routes.single { it.id == "season" }.episodes.map { it.id })
         assertEquals(Chapter("正文", 15, 90, "https://example.com/chapter.jpg"), session.chapters.single())
         assertTrue(session.subtitles.single().bilingual)
         assertEquals(SubtitleFormat.VTT, session.subtitles.single().format)

@@ -1875,10 +1875,11 @@ class AppViewModel internal constructor(
     fun selectRoute(routeId: String) { detail = detail?.copy(routeId = routeId, group = 0) }
     fun selectEpisodeGroup(group: Int) { detail = detail?.copy(group = group) }
 
-    fun playFromDetail(episodeIndex: Int, resume: Boolean) {
+    /** [routeId] picks a list shown outside the 线路 chips, as Bili's 合集 section (#699). */
+    fun playFromDetail(episodeIndex: Int, resume: Boolean, routeId: String = detail?.routeId.orEmpty()) {
         val d = detail ?: return
         val det = d.load.valueOrNull ?: return
-        val route = det.routes.firstOrNull { it.id == d.routeId } ?: det.routes.firstOrNull()
+        val route = det.routes.firstOrNull { it.id == routeId } ?: det.routes.firstOrNull()
         val ep = route?.episodes?.firstOrNull { it.index == episodeIndex }
         val card = det.card ?: d.card
         if (card.source == Mode.FANQIE) return openReader(card, if (resume) "" else ep?.id.orEmpty())
@@ -2029,6 +2030,18 @@ class AppViewModel internal constructor(
             else -> r.copy(routeId = id)
         }
         resolve(request, resumeSec)
+    }
+
+    /**
+     * Plays [ep] from the route that is not playing, as the 合集 or 分P list beside the other (#699). Leaving
+     * 合集 for 分P stays on the video now playing, whose BVID the 合集 list holds.
+     */
+    fun playRouteEpisode(routeId: String, ep: Episode) {
+        val r = playback.request ?: return
+        val s = playback.session ?: return
+        val current = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex }
+        val id = if (r.routeId == "season" && current != null) current.id else r.id
+        resolve(r.copy(id = id, routeId = routeId, episodeIndex = ep.index, episodeId = ep.id), startAtSec = 0)
     }
 
     fun playEpisode(index: Int) {

@@ -965,6 +965,7 @@ private fun TouchLongControls(vm: AppViewModel, s: PlaySession, seekPreview: Mut
                 val tabLabel = tab.labelFor(s.source)
                 val text = when (tab) {
                     DrawerTab.ROUTES -> s.routes.firstOrNull { it.active }?.let { "$tabLabel ${it.name}" } ?: tabLabel
+                    DrawerTab.COLLECTION -> drawerEpisodes(s, tab).let { if (it.current >= 0) "$tabLabel ${it.current + 1}/${it.episodes.size}" else tabLabel }
                     DrawerTab.QUALITY -> s.qualities.firstOrNull { it.active }?.let { "$tabLabel ${it.label}" } ?: tabLabel
                     DrawerTab.AUDIO_QUALITY -> s.audioQualities.firstOrNull { it.active }?.let { "$tabLabel ${it.label}" } ?: tabLabel
                     DrawerTab.SPEED -> "倍速 ${speedText(pb.speed)}"
@@ -1064,7 +1065,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
 }
 
 internal enum class DrawerTab(val label: String) {
-    EPISODES("选集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
+    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
 
     fun labelFor(source: Mode): String = when {
         source == Mode.XIMALAYA && this == ROUTES -> "选集区间"
@@ -1099,9 +1100,37 @@ internal fun canOpenPlayerDetail(session: PlaySession?, card: MediaCard?): Boole
         source == Mode.DONGPIAN
 }
 
+private const val BILI_SEASON_ROUTE = "season"
+
+/** A Bili video in a 合集 the core listed: 合集 gets a tab of its own rather than a place behind 线路 (#699). */
+internal fun hasBiliCollectionTab(s: PlaySession): Boolean =
+    s.source == Mode.BILI && s.routes.size == 2 &&
+        s.routes.any { it.id == BILI_SEASON_ROUTE && (it.active || it.episodes.isNotEmpty()) }
+
+/** The list behind 选集 or 合集: [current] is the playing position (-1 for none), [routeId] set when it is not the playing route. */
+internal data class DrawerEpisodes(val episodes: List<Episode>, val current: Int, val routeId: String? = null)
+
+/** With a Bili 合集, 选集 always lists the 分P and 合集 the collection, whichever of the two plays. */
+internal fun drawerEpisodes(s: PlaySession, tab: DrawerTab): DrawerEpisodes {
+    val playing = DrawerEpisodes(s.episodes, currentEpisodeListIndex(s.episodes, s.currentEpisodeIndex))
+    if (!hasBiliCollectionTab(s)) return playing
+    val collection = tab == DrawerTab.COLLECTION
+    val route = s.routes.first { (it.id == BILI_SEASON_ROUTE) == collection }
+    if (route.active) return playing
+    val now = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex }
+    // The 合集 knows the playing video by BVID, the 分P list the playing part by CID.
+    val current = route.episodes.indexOfFirst { if (collection) it.id == s.id else it.ref != 0L && it.ref == now?.ref }
+    return DrawerEpisodes(route.episodes, current, route.id)
+}
+
 internal fun drawerTabs(s: PlaySession) = buildList {
-    if (s.episodes.size > 1) add(DrawerTab.EPISODES)
-    if (s.routes.size > 1) add(DrawerTab.ROUTES)
+    if (hasBiliCollectionTab(s)) {
+        if (drawerEpisodes(s, DrawerTab.EPISODES).episodes.size > 1) add(DrawerTab.EPISODES)
+        add(DrawerTab.COLLECTION)
+    } else {
+        if (s.episodes.size > 1) add(DrawerTab.EPISODES)
+        if (s.routes.size > 1) add(DrawerTab.ROUTES)
+    }
     if (!s.isLive && s.chapters.isNotEmpty()) add(DrawerTab.CHAPTERS)
     if (s.qualities.isNotEmpty()) add(DrawerTab.QUALITY)
     if (s.audioQualities.isNotEmpty()) add(DrawerTab.AUDIO_QUALITY)
@@ -1225,7 +1254,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                     text,
                     {
                         tab = t
-                        if (t == DrawerTab.EPISODES) episodeFocusTick++
+                        if (t == DrawerTab.EPISODES || t == DrawerTab.COLLECTION) episodeFocusTick++
                         focusChapter = isTv && t == DrawerTab.CHAPTERS
                         if (t == DrawerTab.COMMENTS) commentsFocusTick++
                     },
@@ -1243,11 +1272,12 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                 PillButton("切换平台", vm::openModePickerFromContextMenu)
             }
         }
-        if (activeTab == DrawerTab.EPISODES) {
-            val currentEpPos = currentEpisodeListIndex(s.episodes, s.currentEpisodeIndex)
+        if (activeTab == DrawerTab.EPISODES || activeTab == DrawerTab.COLLECTION) {
+            val list = drawerEpisodes(s, activeTab)
+            val currentEpPos = list.current.coerceAtLeast(0)
             val episodeListState = rememberLazyListState(initialFirstVisibleItemIndex = currentEpPos)
-            LaunchedEffect(s.sessionId, currentEpPos, episodeFocusTick) {
-                if (s.episodes.isEmpty()) return@LaunchedEffect
+            LaunchedEffect(s.sessionId, activeTab, currentEpPos, episodeFocusTick) {
+                if (list.episodes.isEmpty()) return@LaunchedEffect
                 episodeListState.scrollToItem(currentEpPos)
                 if (isTv) {
                     repeat(3) {
@@ -1264,12 +1294,16 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                 contentPadding = PaddingValues(4.dp),
                 modifier = if (isTv) Modifier.focusRestorer(currentEpisodeFocus) else Modifier,
             ) {
-                itemsIndexed(s.episodes, key = { i, ep -> "${ep.index}:$i" }) { pos, ep ->
+                itemsIndexed(list.episodes, key = { i, ep -> "${activeTab.name}:${ep.index}:$i" }) { pos, ep ->
                     PillButton(
                         ep.title.ifEmpty { "第${ep.index + 1}集" },
-                        { vm.playEpisode(ep.index); picked() },
+                        {
+                            val route = list.routeId
+                            if (route == null) vm.playEpisode(ep.index) else vm.playRouteEpisode(route, ep)
+                            picked()
+                        },
                         modifier = if (isTv && pos == currentEpPos) Modifier.focusRequester(currentEpisodeFocus) else Modifier,
-                        selected = ep.index == s.currentEpisodeIndex,
+                        selected = pos == list.current,
                     )
                 }
             }
@@ -1313,7 +1347,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
                 when (activeTab) {
-                    DrawerTab.EPISODES, DrawerTab.CHAPTERS, DrawerTab.COMMENTS -> Unit
+                    DrawerTab.EPISODES, DrawerTab.COLLECTION, DrawerTab.CHAPTERS, DrawerTab.COMMENTS -> Unit
                     DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
                     DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
                     DrawerTab.AUDIO_QUALITY -> itemsIndexed(s.audioQualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, selected = q.active) }
@@ -1390,7 +1424,7 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
         }
     }
     if (isTv) LaunchedEffect(Unit) {
-        if (activeTab != DrawerTab.EPISODES || s.episodes.isEmpty()) {
+        if ((activeTab != DrawerTab.EPISODES && activeTab != DrawerTab.COLLECTION) || drawerEpisodes(s, activeTab).episodes.isEmpty()) {
             withFrameNanos { }
             runCatching { first.requestFocus() }
         }

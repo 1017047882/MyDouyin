@@ -615,6 +615,22 @@
         "id": "route-0",
         "name": "主线路",
         "active": true
+      },
+      {
+        "id": "season",
+        "name": "合集",
+        "active": false,
+        "episodes": [
+          {
+            "index": 0,
+            "id": "BV1",
+            "title": "合集第一个",
+            "ref": 0,
+            "durationSec": 0,
+            "url": "",
+            "extra": null
+          }
+        ]
       }
     ],
     "episodes": [],
