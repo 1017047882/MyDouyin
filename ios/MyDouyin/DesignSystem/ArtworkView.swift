@@ -1,5 +1,45 @@
 import UIKit
 
+/// Loads one remote image at a time for a view: a new URL cancels the old load,
+/// and a load that finishes after the view moved on is dropped.
+@MainActor
+final class RemoteImageLoader {
+    private(set) var url: URL?
+    private var task: Task<Void, Never>?
+    private var loaded = false
+
+    /// Shows `url` through `apply`: nil first (the fallback art), then the image,
+    /// `animated` when it had to be fetched. The same URL again is a no-op.
+    func load(_ url: URL?, apply: @escaping @MainActor (UIImage?, _ animated: Bool) -> Void) {
+        if url == self.url, url != nil, task != nil || loaded { return }
+        task?.cancel()
+        task = nil
+        loaded = false
+        self.url = url
+        guard let url else {
+            apply(nil, false)
+            return
+        }
+        if let cached = ImagePipeline.shared.cachedImage(for: url) {
+            loaded = true
+            apply(cached, false)
+            return
+        }
+        apply(nil, false)
+        task = Task { [weak self] in
+            let image = try? await ImagePipeline.shared.image(for: url)
+            guard let self, !Task.isCancelled, self.url == url else { return }
+            self.task = nil
+            self.loaded = image != nil
+            if let image { apply(image, true) }
+        }
+    }
+
+    func cancel() {
+        load(nil) { _, _ in }
+    }
+}
+
 /// Editorial cover artwork view with seeded atmospheric compositions for offline mock previews
 /// and seamless async URL image display once the Go core image proxy is attached.
 @MainActor
@@ -10,6 +50,8 @@ final class MediaArtworkView: UIView {
     private let decorativeRingLayer = CAShapeLayer()
     private let bookSpineView = UIView()
     private let imageView = UIImageView()
+    private let remoteImageView = UIImageView()
+    private let remoteLoader = RemoteImageLoader()
     private let bottomScrimLayer = CAGradientLayer()
 
     private let monogramLabel = UILabel()
@@ -22,6 +64,9 @@ final class MediaArtworkView: UIView {
 
     private var currentMood: ArtworkMood = .slateCobalt
     private var isBookStyle: Bool = false
+    /// What the seeded artwork shows when no remote image covers it.
+    private var fallbackShowsMonogram = false
+    private var fallbackShowsOrnaments = false
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -54,6 +99,12 @@ final class MediaArtworkView: UIView {
         imageView.isHidden = true
         imageView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(imageView)
+
+        remoteImageView.contentMode = .scaleAspectFill
+        remoteImageView.clipsToBounds = true
+        remoteImageView.isHidden = true
+        remoteImageView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(remoteImageView)
 
         bookSpineView.backgroundColor = UIColor(white: 1.0, alpha: 0.14)
         bookSpineView.isHidden = true
@@ -99,6 +150,11 @@ final class MediaArtworkView: UIView {
             imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
             imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
             imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
+
+            remoteImageView.topAnchor.constraint(equalTo: topAnchor),
+            remoteImageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            remoteImageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            remoteImageView.bottomAnchor.constraint(equalTo: bottomAnchor),
 
             bookSpineView.topAnchor.constraint(equalTo: topAnchor),
             bookSpineView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 8),
@@ -165,7 +221,8 @@ final class MediaArtworkView: UIView {
         progress: CGFloat = 0,
         progressAccent: UIColor? = nil,
         bookStyle: Bool = false,
-        showBottomScrim: Bool = true
+        showBottomScrim: Bool = true,
+        coverURL: URL? = nil
     ) {
         currentMood = mood
         isBookStyle = bookStyle
@@ -180,15 +237,13 @@ final class MediaArtworkView: UIView {
         if let artworkImage = UIImage(named: mood.assetName) {
             imageView.image = artworkImage
             imageView.isHidden = false
-            sheenLayer.isHidden = true
-            decorativeRingLayer.isHidden = true
-            monogramLabel.isHidden = true
+            fallbackShowsOrnaments = false
+            fallbackShowsMonogram = false
         } else {
             imageView.image = nil
             imageView.isHidden = true
-            sheenLayer.isHidden = false
-            decorativeRingLayer.isHidden = false
-            monogramLabel.isHidden = monogram.isEmpty
+            fallbackShowsOrnaments = true
+            fallbackShowsMonogram = !monogram.isEmpty
         }
 
         monogramLabel.text = monogram
@@ -223,6 +278,44 @@ final class MediaArtworkView: UIView {
         } else {
             progressTrack.isHidden = true
         }
+
+        setImageURL(coverURL)
+    }
+
+    /// Shows the image at `url` over the seeded artwork, fading it in once loaded.
+    /// nil, or a failed load, keeps the artwork. A new call cancels the previous load,
+    /// so a reused cell never shows the cover of the card it held before.
+    func setImageURL(_ url: URL?) {
+        remoteLoader.load(url) { [weak self] image, animated in
+            self?.showRemoteImage(image, animated: animated)
+        }
+        applyArtworkVisibility()
+    }
+
+    func prepareForReuse() {
+        setImageURL(nil)
+    }
+
+    private func showRemoteImage(_ image: UIImage?, animated: Bool) {
+        remoteImageView.image = image
+        remoteImageView.isHidden = image == nil
+        applyArtworkVisibility()
+        guard image != nil, animated else {
+            remoteImageView.alpha = 1
+            return
+        }
+        remoteImageView.alpha = 0
+        UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut, .allowUserInteraction]) {
+            self.remoteImageView.alpha = 1
+        }
+    }
+
+    /// The monogram, sheen and ring belong to the seeded art: a real cover hides them.
+    private func applyArtworkVisibility() {
+        let covered = remoteImageView.image != nil
+        sheenLayer.isHidden = covered || !fallbackShowsOrnaments
+        decorativeRingLayer.isHidden = covered || !fallbackShowsOrnaments
+        monogramLabel.isHidden = covered || !fallbackShowsMonogram
     }
 
     private func configureBadge(_ badge: PillBadgeView, text: String?, tint: UIColor?) {
@@ -292,11 +385,13 @@ final class PillBadgeView: UIView {
     }
 }
 
-/// Circular editorial monogram avatar (or remote avatar later).
+/// Circular editorial monogram avatar, or the remote avatar once it loads.
 @MainActor
 final class AvatarBadgeView: UIView {
     private let gradient = CAGradientLayer()
     private let initialLabel = UILabel()
+    private let imageView = UIImageView()
+    private let remoteLoader = RemoteImageLoader()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -311,9 +406,20 @@ final class AvatarBadgeView: UIView {
         initialLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(initialLabel)
 
+        imageView.contentMode = .scaleAspectFill
+        imageView.clipsToBounds = true
+        imageView.isHidden = true
+        imageView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(imageView)
+
         NSLayoutConstraint.activate([
             initialLabel.centerXAnchor.constraint(equalTo: centerXAnchor),
             initialLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+
+            imageView.topAnchor.constraint(equalTo: topAnchor),
+            imageView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            imageView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            imageView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
     }
 
@@ -327,11 +433,32 @@ final class AvatarBadgeView: UIView {
         gradient.frame = bounds
     }
 
-    func configure(name: String, mood: ArtworkMood, fontSize: CGFloat = 14) {
+    func configure(name: String, mood: ArtworkMood, fontSize: CGFloat = 14, avatarURL: URL? = nil) {
         let p = MediaArtworkView.palette(for: mood)
         gradient.colors = [p.1.cgColor, p.3.cgColor]
         initialLabel.font = .systemFont(ofSize: fontSize, weight: .semibold)
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         initialLabel.text = trimmed.first.map(String.init) ?? "M"
+        setImageURL(avatarURL)
+    }
+
+    /// Shows the avatar at `url` over the monogram; nil or a failed load keeps the monogram.
+    func setImageURL(_ url: URL?) {
+        remoteLoader.load(url) { [weak self] image, animated in
+            guard let self else { return }
+            self.imageView.image = image
+            self.imageView.isHidden = image == nil
+            self.initialLabel.isHidden = image != nil
+            guard image != nil, animated else {
+                self.imageView.alpha = 1
+                return
+            }
+            self.imageView.alpha = 0
+            UIView.animate(withDuration: 0.2) { self.imageView.alpha = 1 }
+        }
+    }
+
+    func prepareForReuse() {
+        setImageURL(nil)
     }
 }

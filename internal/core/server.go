@@ -472,7 +472,7 @@ func (c *Core) play(r *http.Request) (any, error) {
 	if s.Headers == nil {
 		s.Headers = map[string]string{}
 	}
-	c.addSession(scope)
+	c.addSession(scope, req.KeepLive)
 	return s, nil
 }
 
