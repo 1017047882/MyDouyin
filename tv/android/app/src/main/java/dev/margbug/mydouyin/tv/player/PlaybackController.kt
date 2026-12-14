@@ -25,6 +25,7 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.hls.HlsMediaSource
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -43,6 +44,7 @@ import dev.margbug.mydouyin.tv.core.StreamType
 import dev.margbug.mydouyin.tv.core.SubtitleTrack
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
+import dev.margbug.mydouyin.tv.core.legacyAmlogic
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -51,6 +53,22 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import okhttp3.WebSocket
 import okhttp3.WebSocketListener
+
+internal val PlaySession?.needsAmlogicHevcWorkaround: Boolean
+    get() = this != null && source == Mode.HONGGUO && legacyAmlogic &&
+        when (videoCodec.trim().lowercase().replace("h.265", "h265").substringBefore('.')) {
+            "bytevc1", "hevc", "h265", "hvc1", "hev1" -> true
+            else -> false
+        }
+
+// This decoder can start successfully and still output corrupt frames (#734).
+// Keep it as a last resort for firmware without a second HEVC decoder.
+@OptIn(UnstableApi::class)
+internal fun amlogicCodecSelector(delegate: MediaCodecSelector) = MediaCodecSelector { mime, secure, tunneling ->
+    val codecs = delegate.getDecoderInfos(mime, secure, tunneling)
+    if (mime != MimeTypes.VIDEO_H265 || secure || tunneling) codecs
+    else codecs.sortedBy { it.name.equals("OMX.amlogic.hevc.decoder.awesome", ignoreCase = true) }
+}
 
 /**
  * Owns the single ExoPlayer. TV SoCs allow one or two hardware decoders, so [suspend] (Activity
@@ -254,6 +272,12 @@ class PlaybackController(
     /** Starts [session]. [startAtSec] overrides the session's resume point (handoff, route/quality switch). */
     fun open(session: PlaySession, request: PlayRequest, startAtSec: Int? = null, origin: MediaCard? = null) {
         if (!switching && !endedFired) reportProgress(flush = true)
+        // Media3 fixes the codec selector when the player is built.
+        if (this.session.needsAmlogicHevcWorkaround != session.needsAmlogicHevcWorkaround) {
+            player?.removeListener(listener)
+            player?.release()
+            player = null
+        }
         applyOpenedState(session, request, startAtSec, origin)
         val p = player ?: build()
         prepare(p, session)
@@ -704,6 +728,9 @@ class PlaybackController(
 
     private fun build(): ExoPlayer {
         val renderers = buildRenderersFactory()
+        if (session.needsAmlogicHevcWorkaround) {
+            renderers.setMediaCodecSelector(amlogicCodecSelector(MediaCodecSelector.DEFAULT))
+        }
         val am = context.getSystemService(Context.ACTIVITY_SERVICE) as? ActivityManager
         val load = DefaultLoadControl.Builder()
             // Interleaved audio can fill the byte target before the video track can resume.
