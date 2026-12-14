@@ -147,7 +147,7 @@ func (a *app) biliArticleBlock(c *ui.Context, b *biliApp, body bili.PostBody, in
 	block := body.Blocks[index]
 	if block.Kind == "image" {
 		i := block.ImageIndex
-		bmp := b.img.getSized(body.Images[i], 1280)
+		bmp := b.img.getReadable(body.Images[i])
 		ratio := block.Ratio
 		if ratio <= 0 && bmp != nil {
 			w, h := bmp.Size()
@@ -240,7 +240,14 @@ func (a *app) biliViewPostImage(b *biliApp, urls []string, i int) {
 	a.picViewer.label = "查看原图"
 	a.picViewer.saveTitle = "保存图片"
 	a.picViewer.saveBase = "photo"
-	a.picViewer.fullEdge = photoEdge
+	a.picViewer.readable = true
+}
+
+// biliPostThumbEdge is how many pixels a side of a post's square picture
+// asks the CDN for in a row of cols: the cell's width in a post about 1000
+// points wide, on a 2x display.
+func biliPostThumbEdge(cols int) int {
+	return onOff(cols <= 2, 1000, 720)
 }
 
 func (a *app) biliPostPictures(c *ui.Context, b *biliApp, urls []string) {
@@ -263,7 +270,7 @@ func (a *app) biliPostPictures(c *ui.Context, b *biliApp, urls []string) {
 					ratio := float32(1)
 					var bmp *ui.Bitmap
 					if cols == 1 {
-						bmp = b.img.getKeyed("@full:"+u, u, photoEdge)
+						bmp = b.img.getReadable(u)
 						if bmp != nil {
 							w, h := bmp.Size()
 							if w > 0 && h > 0 {
@@ -271,7 +278,8 @@ func (a *app) biliPostPictures(c *ui.Context, b *biliApp, urls []string) {
 							}
 						}
 					} else {
-						bmp = b.img.getSized(bili.ResizeImageURL(u, 600, 600), 600)
+						edge := biliPostThumbEdge(cols)
+						bmp = b.img.getSized(bili.ResizeImageURL(u, edge, edge), edge)
 					}
 					btn := ui.ButtonBase(c.Key(i)).Grow(1).Basis(0).MinWidth(0).AspectRatio(ratio).Radius(7).Clip().Background(pal.well).FocusRing(false).Label(fmt.Sprintf("%s %d", tl("查看原图"), i+1))
 					btn.Children(func() {

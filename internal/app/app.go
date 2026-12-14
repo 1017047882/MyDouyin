@@ -2752,6 +2752,13 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 	} else if f := sh.feed(t); len(f.items) == 0 && f.page == nil {
 		a.moreFeed(sh, t)
 	}
+	// TA的作品 shown beside the video finds it there at once, as 正在播放
+	// would, so the player's up and down go through the author's videos
+	// rather than the feed, as on Douyin's own apps (#738). A list the user
+	// sorted by 最热 keeps its order.
+	if f := sh.author; t == sheetTabAuthor && !f.located && !f.seeking && !f.order.hot() {
+		f.seeking, f.seekPages = true, 0
+	}
 }
 
 // pickSheetTab shows tab t of sh as its tab was pressed: the tab on screen
