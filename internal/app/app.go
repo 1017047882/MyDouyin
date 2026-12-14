@@ -598,6 +598,9 @@ type app struct {
 	// softwareRender opts Windows into MYGO_GPU=0 (CPU + GDI) on launch when
 	// D3D11 flip-model swapchains clash with HDR/OSD hooks (#457).
 	softwareRender bool
+	// fullScreenMaximized has Windows full screen keep the window maximized,
+	// so that tools at the screen's top edge still show over it (#757).
+	fullScreenMaximized bool
 
 	stageHUD stageHUD // Stage HUD (controls, caption, rail, cursor) auto-hide state (ui.go).
 

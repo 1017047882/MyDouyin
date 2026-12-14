@@ -1,6 +1,10 @@
 package app
 
-import "testing"
+import (
+	"path/filepath"
+	"testing"
+	"time"
+)
 
 // #744: with 自动暂停, a search result playing in the single-column list
 // pauses as the app is left (Alt+Tab, or minimized, which mygo now tells
@@ -37,5 +41,37 @@ func TestLeavingTheAppPausesSearchInline(t *testing.T) {
 	a.pauseOnScreenLock()
 	if !a.paused || one.vp.Playing() {
 		t.Fatal("the screen locked, the result plays on in the list")
+	}
+}
+
+// #757: 全屏时使用最大化窗口形态 is kept in settings.json for the next
+// launch, and a settings backup carries it to another computer.
+func TestFullScreenMaximizedSetting(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	a := &app{}
+	a.loadSettings(filepath.Join(dir, "settings.json"))
+	if a.fullScreenMaximized {
+		t.Fatal("on by default")
+	}
+	a.fullScreenMaximized = true
+	flushTestSettings(t, a)
+	next := &app{}
+	next.loadSettings(a.settingsFile)
+	if !next.fullScreenMaximized {
+		t.Fatal("not read back after a restart")
+	}
+
+	b, err := a.settingsBackupJSON(time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := &app{}
+	other.loadSettings(filepath.Join(dir, "other.json"))
+	if _, err := other.restoreSettings(b); err != nil {
+		t.Fatal(err)
+	}
+	if !other.fullScreenMaximized {
+		t.Fatal("not restored from a settings backup")
 	}
 }
