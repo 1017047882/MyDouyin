@@ -21,6 +21,7 @@ import (
 	"douyin/internal/bili"
 	"douyin/internal/dy"
 	"douyin/internal/fq"
+	"douyin/internal/hub"
 	livepkg "douyin/internal/live"
 	"douyin/internal/plugin"
 	"douyin/internal/yt"
@@ -121,6 +122,8 @@ type settings struct {
 	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
 	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
 
+	IsolatedSearch map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+
 	BiliGridDensity        string `json:"biliGridDensity,omitempty"`        // default large
 	BiliDynamicGridDensity string `json:"biliDynamicGridDensity,omitempty"` // default medium
 
@@ -214,6 +217,7 @@ func (s settings) equal(other settings) bool {
 		s.ReverseNext == other.ReverseNext &&
 		s.FollowLatest == other.FollowLatest &&
 		s.SearchVideos == other.SearchVideos &&
+		maps.Equal(s.IsolatedSearch, other.IsolatedSearch) &&
 		s.SkipLive == other.SkipLive &&
 		s.SkipAds == other.SkipAds &&
 		s.LoudnessNorm == other.LoudnessNorm &&
@@ -566,6 +570,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
+	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
 	a.setSkipLive(s.SkipLive)
 	a.setSkipAds(s.SkipAds)
 	a.setDanmakuStyle(danmakuStyle{
@@ -836,6 +841,7 @@ func (a *app) current() settings {
 		ReverseNext:           a.reverseNext,
 		FollowLatest:          a.followLatest,
 		SearchVideos:          a.searchVideos,
+		IsolatedSearch:        maps.Clone(a.isolatedSearch),
 		SkipLive:              a.skipLive,
 		SkipAds:               a.skipAds,
 		LoudnessNorm:          a.loudnessNorm,
@@ -2253,6 +2259,19 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 func (a *app) settingsChannelsBody(s *settingsUI, includeAccounts bool) {
 	c := s.c
 	a.modeSettings(c, s.group, s.row, s.seg)
+	s.group("搜索历史", func() {
+		s.disclosure("isolated-search", "独立搜索历史", "开启后只显示本模式的搜索记录，也不向其他模式共享", "", false, &a.hubUI.isolationOpen, func() {
+			for _, src := range a.allHubSources() {
+				label := a.hubSourceLabel(src)
+				s.row(label, "", func() {
+					on := a.isolatedSearch[src]
+					if ui.Switch(c.Key("isolated-search:"+string(src)), &on).Label(tl(fmt.Sprintf("%s 独立搜索历史", label))).Changed() {
+						a.toggleSearchIsolation(src)
+					}
+				})
+			}
+		})
+	})
 	if includeAccounts {
 		s.group("平台账号总览", func() {
 			a.allAccountsRows(c, s.row)

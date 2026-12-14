@@ -691,10 +691,11 @@ type app struct {
 	settingsSave             settingsWriter
 	backup                   backupState // the settings' 备份 page (#189)
 
-	hub     *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
-	hubUI   hubUIState // its 历史 / 全部来源搜索 panel
-	hubRev  int        // counts what was recorded, so the panel reloads after one
-	hubLast hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
+	isolatedSearch map[hub.Source]bool
+	hub            *hub.Log   // the cross-mode watch timeline and recent searches (hub_ui.go)
+	hubUI          hubUIState // its 历史 / 全部来源搜索 panel
+	hubRev         int        // counts what was recorded, so the panel reloads after one
+	hubLast        hub.Item   // the item recorded last, which a relaunch for an update opens again (#131)
 
 	mode                appMode
 	brandMenuOpen       bool
