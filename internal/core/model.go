@@ -197,6 +197,9 @@ type PlayRequest struct {
 	Quality      string         `json:"quality"`
 	AudioQuality string         `json:"audioQuality,omitempty"`
 	Extra        map[string]any `json:"extra"`
+	// KeepLive keeps the older live sessions playing beside this live one
+	// (a live grid) instead of releasing them.
+	KeepLive bool `json:"keepLive,omitempty"`
 }
 
 type Quality struct {

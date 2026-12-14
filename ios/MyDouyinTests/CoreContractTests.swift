@@ -1,0 +1,565 @@
+import os
+import XCTest
+@testable import MyDouyin
+
+/// The iOS side of the core's wire contract: internal/core/testdata/contract_fixtures.json
+/// (written from the Go types by `go test ./internal/core -update-contract`) decodes into
+/// the Swift DTOs, the client speaks the routes the Go server serves, and the repository
+/// maps both into the domain models the screens use.
+final class CoreContractTests: XCTestCase {
+
+    // MARK: - Fixtures decode
+
+    func testModesAndChannelsDecode() throws {
+        let modes = try decode(CoreModesResponse.self, "modesResponse").modes
+        XCTAssertEqual(modes.map(\.id.rawValue), ["tvbox", "live"])
+        XCTAssertEqual(modes[0].accentColor, "#0EA5E9")
+        XCTAssertTrue(modes[0].ready)
+        XCTAssertEqual(modes[0].capabilities, [], "omitted capabilities read as empty")
+
+        let channels = try decode(CoreChannelsResponse.self, "channelsResponse").channels
+        XCTAssertEqual(channels.map(\.kind), ["shelves", "live"])
+    }
+
+    func testFeedDecodesShelvesFiltersAndCursor() throws {
+        let feed = try decode(CoreFeedPage.self, "feedPage")
+        XCTAssertNil(feed.hero)
+        XCTAssertEqual(feed.shelves.first?.aspect, "2:3")
+        XCTAssertEqual(feed.filters.first?.options.first?.label, "全部")
+
+        let paged = try CoreJSON.decoder().decode(CoreFeedPage.self, from: Data("""
+        {"hero":{"source":"hongguo","id":"s1","title":"短剧","cover":"https://x/c.heic","coverFormat":"heic",
+          "aspect":"3:4","ref":42,"extra":{"siteKey":"hg","seriesId":7,"tags":["a"],"nested":{"ok":true},"none":null}},
+         "shelves":null,"items":null,"filters":null,"nextCursor":"c2","hasMore":true}
+        """.utf8))
+        XCTAssertEqual(paged.shelves, [], "Go's null slices read as empty")
+        XCTAssertEqual(paged.items, [])
+        XCTAssertEqual(paged.nextCursor, "c2")
+        XCTAssertTrue(paged.hasMore)
+        let extra = try XCTUnwrap(paged.hero?.extra)
+        XCTAssertEqual(extra["siteKey"], .string("hg"))
+        XCTAssertEqual(extra["seriesId"], .int(7))
+        XCTAssertEqual(extra["tags"], .array([.string("a")]))
+        XCTAssertEqual(extra["nested"]?["ok"], .bool(true))
+        XCTAssertEqual(extra["none"], .null)
+        XCTAssertEqual(paged.hero?.ref, 42)
+        XCTAssertEqual(paged.hero?.title, "短剧")
+        XCTAssertEqual(paged.hero?.badge, "", "missing scalars read as empty")
+    }
+
+    func testDetailDecodesRoutesEpisodesAndRelated() throws {
+        let detail = try decode(CoreDetail.self, "detail")
+        XCTAssertEqual(detail.card.id, "BV1xx411c7mD")
+        XCTAssertEqual(detail.card.watchedAt, "2026-12-03T18:00:00Z")
+        XCTAssertEqual(detail.routes.first?.episodes.first?.ref, 1001)
+        XCTAssertEqual(detail.resumeRouteId, "route-0")
+        XCTAssertEqual(detail.tags, ["剧情", "科幻"])
+        XCTAssertEqual(detail.related, [])
+        XCTAssertTrue(detail.canCollect)
+    }
+
+    func testCommentsDecode() throws {
+        let page = try decode(CoreCommentPage.self, "commentPage")
+        XCTAssertEqual(page.items.first?.images, ["https://example.com/comment.jpg"])
+        XCTAssertEqual(page.items.first?.replies.first?.images, ["https://example.com/reply.jpg"])
+        XCTAssertEqual(page.nextCursor, "p2")
+        XCTAssertTrue(page.hasMore)
+    }
+
+    func testPlaySessionDecodes() throws {
+        let session = try decode(CorePlaySession.self, "playSession")
+        XCTAssertEqual(session.sessionId, "sess-1")
+        XCTAssertEqual(session.streamType, "hls")
+        XCTAssertEqual(session.volumeGain, 0.75)
+        XCTAssertEqual(session.qualities, [CoreQuality(id: "80", label: "1080P 高清", active: true)])
+        XCTAssertEqual(session.audioQualities.map(\.id), ["30251", "30280"])
+        XCTAssertEqual(session.subtitles.first?.format, "vtt")
+        XCTAssertTrue(session.subtitles.first?.bilingual ?? false)
+        XCTAssertEqual(session.danmaku.endpoint, "/api/v1/danmaku?source=bili&id=BV1xx411c7mD&ep=0")
+        XCTAssertEqual(session.actions.likeCount, 1234)
+        XCTAssertEqual(session.chapters.first?.startSec, 15)
+        XCTAssertNil(session.nextCard)
+    }
+
+    func testSearchDecodesSectionsAndErrors() throws {
+        let response = try decode(CoreSearchResponse.self, "searchResponse")
+        XCTAssertEqual(response.sections.first?.kind, "video")
+        XCTAssertEqual(response.sections.first?.nextCursor, "2")
+        XCTAssertEqual(response.sections.first?.items.count, 1)
+
+        let tvbox = try decode(CoreSearchSection.self, "tvboxSearch")
+        XCTAssertEqual(tvbox.localType3, ["本机站"])
+        XCTAssertEqual(tvbox.skippedType3, ["伴侣站"])
+
+        let failed = try CoreJSON.decoder().decode(CoreSearchResponse.self, from: Data("""
+        {"sections":[{"source":"douyin","label":"抖音","items":[],"error":"需要登录","errorCode":"need_login"}]}
+        """.utf8))
+        XCTAssertEqual(failed.sections.first?.errorCode, "need_login")
+        XCTAssertEqual(failed.sections.first?.error, "需要登录")
+    }
+
+    func testSettingsChapterAuthCompanionAndErrorDecode() throws {
+        let settings = try decode(CoreSettings.self, "settings")
+        XCTAssertEqual(settings.biliAudioQuality, "flac")
+        XCTAssertEqual(settings.hiddenModes, ["tiktok"])
+        XCTAssertEqual(settings.danmakuBlock, ["剧透"])
+        XCTAssertEqual(settings.knownModes.count, 11)
+
+        let chapter = try decode(CoreReadChapter.self, "readChapter")
+        XCTAssertEqual(chapter.paragraphs, ["落雪了。", "天黑了。"])
+        XCTAssertEqual(chapter.nextId, "7200000000000000103")
+        XCTAssertEqual(chapter.paragraph, 1)
+
+        let auth = try decode(CoreAuthStatus.self, "authStatus")
+        XCTAssertEqual(auth.modes["bili"], CoreAuthState(signedIn: true, account: "user1", canQr: true, canImport: false))
+        XCTAssertTrue(auth.modes["live"]?.canImport ?? false)
+
+        let companion = try decode(CoreCompanionStatus.self, "companionStatus")
+        XCTAssertEqual(companion.saved.map(\.peerId), ["peer-1", "peer-2"])
+        XCTAssertEqual(companion.saved[1].capabilities, ["export", "tvbox-engine"])
+
+        let peers = try decode(CoreCompanionPeers.self, "companionPeers")
+        XCTAssertEqual(peers.peers.first?.version, "1", "the peer's version travels as \"ver\"")
+
+        let error = try decode(CoreErrorEnvelope.self, "errorBody").error
+        XCTAssertEqual(error.code, "need_login")
+        XCTAssertEqual(error.action, .login)
+    }
+
+    func testLifecycleEventsAndBridgeFramesDecode() throws {
+        let endpoint = try decode(CoreEndpoint.self, "startCoreResult")
+        XCTAssertEqual(endpoint.apiBaseUrl, "http://127.0.0.1:43210")
+        XCTAssertEqual(endpoint.token.count, 64)
+
+        let config = try decode(CoreStartConfig.self, "startCoreConfig")
+        XCTAssertEqual(config.deviceName, "客厅电视")
+
+        let event = try decode(CoreEvent.self, "eventRemoteSearch")
+        XCTAssertEqual(event.type, CoreEvent.remoteSearch)
+        XCTAssertEqual(event.payload["query"], .string("三体"))
+
+        let request = try decode(CoreBridgeRequest.self, "bridgeRequest")
+        let params = try CoreJSON.decoder().decode(CoreWebEvalParams.self, from: CoreJSON.encoder().encode(request.params))
+        XCTAssertEqual(params.js, "1+1")
+        XCTAssertTrue(params.blank)
+        XCTAssertEqual(params.timeoutMs, 15000)
+        XCTAssertEqual(params.seedCookies, [])
+
+        let reply = try decode(CoreBridgeReply.self, "bridgeReply")
+        XCTAssertEqual(reply.result?["value"], .string("2"))
+    }
+
+    func testRemainingClientFixturesDecode() throws {
+        _ = try decode(CoreHealth.self, "health")
+        _ = try decode(CoreSuggestResponse.self, "suggestResponse")
+        _ = try decode(CoreHistoryResponse.self, "historyResponse")
+        _ = try decode(CoreDanmakuPage.self, "danmakuPage")
+        _ = try decode(CoreTvboxSources.self, "tvboxSources")
+        _ = try decode(CoreDiskListing.self, "diskListing")
+        _ = try decode(CoreLiveGroups.self, "liveGroups")
+        _ = try decode(CoreQRStart.self, "qrStart")
+        _ = try decode(CoreQRPoll.self, "qrPoll")
+        _ = try decode(CorePairResult.self, "pairResult")
+        _ = try decode(CoreActivateCompanionResult.self, "activateCompanionResult")
+        // What the app sends must read back as the Go fixture does.
+        XCTAssertEqual(try decode(CorePlayRequest.self, "playRequest").audioQuality, "30280")
+        XCTAssertEqual(try decode(CoreProgressReport.self, "progressReport").ref, 1001)
+        XCTAssertEqual(try decode(CoreInteraction.self, "interaction").action, "like")
+        XCTAssertEqual(try decode(CoreReadProgress.self, "readProgress").paragraph, 1)
+        XCTAssertEqual(try decode(CorePairRequest.self, "pairRequest").port, 43220)
+        XCTAssertEqual(try decode(CoreProxyUpdate.self, "proxyUpdate").proxyUrl, "http://127.0.0.1:7890")
+    }
+
+    // MARK: - Client
+
+    func testClientSkipsSystemProxyAndSignsRequests() async throws {
+        let client = try makeClient()
+        XCTAssertEqual(client.session.configuration.connectionProxyDictionary?.isEmpty, true)
+
+        MockURLProtocol.respond(200, try fixtureData("feedPage"))
+        _ = try await client.feed(mode: "bili", channel: "hot 榜", cursor: "a+b", filter: ["type": "电影", "year": "2024&up", "empty": ""])
+        let request = try XCTUnwrap(MockURLProtocol.last)
+        XCTAssertEqual(request.request.value(forHTTPHeaderField: "Authorization"), "Bearer test-token")
+        XCTAssertEqual(request.request.url?.path(), "/api/v1/modes/bili/feed")
+        let query = try queryItems(request.request.url)
+        XCTAssertEqual(query["channel"], "hot 榜")
+        XCTAssertEqual(query["cursor"], "a+b", "a literal + must not read as a space on the Go side")
+        var inner = URLComponents()
+        inner.percentEncodedQuery = try XCTUnwrap(query["filter"])
+        let filter = Dictionary(uniqueKeysWithValues: (inner.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+        XCTAssertEqual(filter, ["type": "电影", "year": "2024&up"])
+    }
+
+    func testDetailAndSearchQueries() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, try fixtureData("detail"))
+        var card = try decode(CoreMediaCard.self, "mediaCard")
+        card.extra = ["siteKey": .string("csp_x"), "flag": .int(1)]
+        _ = try await client.detail(card: card)
+        var query = try queryItems(MockURLProtocol.last?.request.url)
+        XCTAssertEqual(MockURLProtocol.last?.request.url?.path(), "/api/v1/modes/bili/detail")
+        XCTAssertEqual(query["id"], "BV1xx411c7mD")
+        XCTAssertEqual(query["siteKey"], "csp_x")
+        XCTAssertEqual(query["extra"], #"{"flag":1,"siteKey":"csp_x"}"#)
+
+        MockURLProtocol.respond(200, try fixtureData("searchResponse"))
+        _ = try await client.search(query: "C++ 教程", mode: nil)
+        query = try queryItems(MockURLProtocol.last?.request.url)
+        XCTAssertEqual(query["q"], "C++ 教程")
+        XCTAssertEqual(query["mode"], "all")
+        XCTAssertEqual(query["cursor"], "")
+    }
+
+    func testPlayPostsRequestBody() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, try fixtureData("playSession"))
+        let session = try await client.play(request: CorePlayRequest(source: "live", id: "room1", quality: "原画", keepLive: true))
+        XCTAssertEqual(session.sessionId, "sess-1")
+        let captured = try XCTUnwrap(MockURLProtocol.last)
+        XCTAssertEqual(captured.request.httpMethod, "POST")
+        XCTAssertEqual(captured.request.url?.path(), "/api/v1/play")
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: captured.body) as? [String: Any])
+        XCTAssertEqual(body["source"] as? String, "live")
+        XCTAssertEqual(body["quality"] as? String, "原画")
+        XCTAssertEqual(body["keepLive"] as? Bool, true)
+
+        _ = try await client.play(request: CorePlayRequest(source: "bili", id: "x"))
+        let plain = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(MockURLProtocol.last).body) as? [String: Any])
+        XCTAssertNil(plain["keepLive"], "keepLive is left out unless asked for")
+    }
+
+    func testErrorEnvelopeBecomesServerError() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(401, try fixtureData("errorBody"))
+        do {
+            _ = try await client.authStatus()
+            XCTFail("expected an error")
+        } catch let CoreClientError.server(status, detail) {
+            XCTAssertEqual(status, 401)
+            XCTAssertEqual(detail.code, "need_login")
+            XCTAssertEqual(detail.message, "需要登录哔哩哔哩后查看动态")
+            XCTAssertEqual(detail.action, .login)
+        }
+
+        MockURLProtocol.respond(500, Data())
+        do {
+            try await client.closePlay(sessionId: "s")
+            XCTFail("expected an error")
+        } catch let CoreClientError.server(status, detail) {
+            XCTAssertEqual(status, 500)
+            XCTAssertEqual(detail.message, "HTTP 500")
+            XCTAssertEqual(detail.action, .none)
+        }
+    }
+
+    func testImageAndTokenizedURLs() throws {
+        let client = try makeClient()
+        let image = try XCTUnwrap(client.imageURL(for: "https://p3.douyinpic.com/a.heic?x=1&y=2", source: "hongguo"))
+        XCTAssertEqual(image.host(), "127.0.0.1")
+        XCTAssertEqual(image.port, 43210)
+        XCTAssertEqual(image.path(), "/api/v1/image")
+        let query = try queryItems(image)
+        XCTAssertEqual(query["url"], "https://p3.douyinpic.com/a.heic?x=1&y=2")
+        XCTAssertEqual(query["source"], "hongguo")
+        XCTAssertEqual(query["token"], "test-token")
+
+        let already = "http://127.0.0.1:43210/api/v1/image?url=https%3A%2F%2Fexample.com%2Fa.jpg&source=bili"
+        XCTAssertEqual(client.imageURL(for: already, source: "bili")?.absoluteString, already)
+        XCTAssertNil(client.imageURL(for: "", source: "bili"))
+
+        let subtitle = try XCTUnwrap(client.tokenizedURL("/api/v1/subtitle?id=a%26b"))
+        XCTAssertEqual(subtitle.absoluteString, "http://127.0.0.1:43210/api/v1/subtitle?id=a%26b&token=test-token")
+    }
+
+    // MARK: - Repository mapping
+
+    func testCardMappingKeepsAspectExtraAndCover() throws {
+        let repository = CoreMediaRepository(client: try makeClient())
+        var wire = try decode(CoreMediaCard.self, "mediaCard")
+        wire.ref = 1001
+        wire.extra = ["siteKey": .string("csp_x")]
+        let card = repository.card(wire)
+        XCTAssertEqual(card.source, .bili)
+        XCTAssertEqual(card.rawSourceID, "bili")
+        XCTAssertEqual(card.aspect, .landscape)
+        XCTAssertEqual(card.ref, 1001)
+        XCTAssertEqual(card.extra, ["siteKey": .string("csp_x")])
+        XCTAssertEqual(try queryItems(card.coverURL)["url"], "https://example.com/cover.jpg")
+        // FNV-1a of "bili/BV1xx411c7mD" mod 10 is 4: the same art on every launch.
+        XCTAssertEqual(card.artworkMood, .forestJade)
+        XCTAssertEqual(card.artworkMonogram, "标")
+
+        let back = repository.wireCard(card)
+        XCTAssertEqual(back.source, "bili")
+        XCTAssertEqual(back.ref, 1001)
+        XCTAssertEqual(back.extra, wire.extra)
+        XCTAssertEqual(back.aspect, "16:9")
+
+        var plugin = wire
+        plugin.source = "community.plugin"
+        plugin.aspect = "weird"
+        plugin.isVertical = true
+        let pluginCard = repository.card(plugin)
+        XCTAssertEqual(pluginCard.source, .dongpian)
+        XCTAssertEqual(pluginCard.aspect, .vertical)
+        XCTAssertEqual(repository.wireCard(pluginCard).source, "community.plugin")
+    }
+
+    func testFeedDetailAndChannelMapping() throws {
+        let repository = CoreMediaRepository(client: try makeClient())
+        XCTAssertEqual(CoreMediaRepository.channelKind("short_feed", mode: .hongguo), .dramaFeed)
+        XCTAssertEqual(CoreMediaRepository.channelKind("short_feed", mode: .douyin), .shortFeed)
+        XCTAssertEqual(CoreMediaRepository.channelKind("disk", mode: .tvbox), .sources)
+
+        let feed = repository.feedResult(try decode(CoreFeedPage.self, "feedPage"), mode: .renren, channelId: "hot")
+        XCTAssertEqual(feed.snapshot.shelves.first?.aspect, .poster)
+        XCTAssertEqual(feed.snapshot.filterChips, ["全部"])
+        XCTAssertEqual(feed.filters.first?.key, "type")
+
+        let detail = repository.detail(try decode(CoreDetail.self, "detail"))
+        XCTAssertEqual(detail.routes.first?.episodes.first?.isCurrent, true)
+        XCTAssertEqual(detail.seriesMeta, "2026 · 中国大陆 · 剧情 · 科幻")
+        XCTAssertEqual(detail.castMembers.map(\.name), ["演员A"])
+
+        let chapter = CoreMediaRepository.chapter(try decode(CoreReadChapter.self, "readChapter"))
+        XCTAssertEqual(chapter.chapterIndex, 1)
+        XCTAssertEqual(chapter.nextItemId, "7200000000000000103")
+        XCTAssertEqual(chapter.resumeParagraph, 1)
+        XCTAssertFalse(chapter.notice.isEmpty)
+    }
+
+    func testPlayCommentsAndCompanionMapping() throws {
+        let repository = CoreMediaRepository(client: try makeClient())
+        let play = repository.playSession(try decode(CorePlaySession.self, "playSession"))
+        XCTAssertEqual(play.streamKind, .hls)
+        XCTAssertEqual(play.volumeGain, 0.75)
+        XCTAssertEqual(play.qualities.first?.label, "1080P 高清")
+        XCTAssertEqual(play.chapters.first?.title, "正文")
+        XCTAssertEqual(try queryItems(play.subtitles.first?.url)["token"], "test-token")
+        XCTAssertEqual(play.card.authorAvatarURL?.absoluteString, "http://127.0.0.1:43210/api/v1/image?url=https%3A%2F%2Fexample.com%2Fa.jpg&source=bili")
+
+        let comments = repository.commentResult(try decode(CoreCommentPage.self, "commentPage"), source: "bili")
+        XCTAssertEqual(comments.items.first?.replyCount, 1)
+        XCTAssertEqual(try queryItems(comments.items.first?.imageURLs.first)["url"], "https://example.com/comment.jpg")
+        XCTAssertNil(comments.items.first?.avatarURL)
+
+        let companion = CoreMediaRepository.companionSnapshot(try decode(CoreCompanionStatus.self, "companionStatus"))
+        XCTAssertEqual(companion.devices.map(\.id), ["peer-1", "peer-2"])
+        XCTAssertEqual(companion.devices.first?.active, true)
+        XCTAssertEqual(companion.devices.last?.capabilities, ["export", "tvbox-engine"])
+        XCTAssertEqual(CoreMediaRepository.syncText("2026-12-03T18:00:00Z", timeZone: TimeZone(identifier: "UTC")!), "12-03 18:00 同步")
+        XCTAssertEqual(CoreMediaRepository.syncText(""), "尚未同步")
+
+        let statuses = repository.mapModeStatuses(
+            try decode(CoreModesResponse.self, "modesResponse").modes,
+            auth: try decode(CoreAuthStatus.self, "authStatus")
+        )
+        XCTAssertEqual(Set(statuses.keys), [.tvbox, .live])
+        XCTAssertEqual(CoreMediaRepository.tvboxSources(try decode(CoreTvboxSources.self, "tvboxSources")).first?.active, true)
+    }
+
+    func testSettingsRoundTrip() throws {
+        let core = try decode(CoreSettings.self, "settings")
+        let app = CoreMediaRepository.appSettings(from: core, local: AppSettings())
+        XCTAssertEqual(app.defaultMode, .tvbox)
+        XCTAssertEqual(app.hiddenModes, [.tiktok])
+        XCTAssertEqual(app.preferredQuality, "1080P")
+        XCTAssertEqual(app.biliAudioTier, "无损（跳过杜比）")
+        XCTAssertEqual(app.shortVideoScale, .fitCenter)
+        XCTAssertEqual(CoreMediaRepository.coreSettings(from: app, base: core), core, "core → app → core keeps every field")
+
+        var edited = AppSettings()
+        edited.appearance = .dark
+        edited.danmakuDensity = 0.6
+        edited.preferredQuality = "智能"
+        edited.biliAudioTier = "192K 高品质"
+        edited.hiddenModes = [.renren, .youtube]
+        edited.shortVideoScale = .cropZoom
+        edited.overseasProxyURL = "socks5://127.0.0.1:1080"
+        let written = CoreMediaRepository.coreSettings(from: edited, base: core)
+        XCTAssertEqual(written.preferredQuality, "")
+        XCTAssertEqual(written.biliAudioQuality, "192k")
+        XCTAssertEqual(written.hiddenModes, ["youtube", "renren"])
+        XCTAssertEqual(written.shortVideoScale, "crop_zoom")
+        XCTAssertEqual(written.danmakuBlock, ["剧透"], "fields the app does not show survive")
+        XCTAssertEqual(CoreMediaRepository.appSettings(from: written, local: edited), edited, "app → core → app keeps every field")
+    }
+
+    // MARK: - Runtime and bridge
+
+    func testRuntimeWithoutCoreReportsUnavailableAndTakesExternalEndpoint() async throws {
+        let runtime = CoreRuntime()
+        let standalone = await runtime.start()
+        #if canImport(MyDouyinCore)
+        guard case .running(let liveEndpoint) = standalone else {
+            XCTFail("Expected embedded Go core to start, got: \(standalone)")
+            return
+        }
+        let liveClient = try CoreClient(endpoint: liveEndpoint)
+        let health = try await liveClient.health()
+        XCTAssertTrue(health.ok)
+        let modes = try await liveClient.modes()
+        XCTAssertGreaterThanOrEqual(modes.count, 10)
+        await runtime.trim(level: 15)
+        await runtime.stop()
+        let afterStop = await runtime.state
+        XCTAssertEqual(afterStop, .stopped)
+        #else
+        XCTAssertEqual(standalone, .unavailable)
+        #endif
+
+        let endpoint = CoreEndpoint(apiBaseUrl: "http://127.0.0.1:9", token: "t")
+        let external = CoreRuntime(externalEndpoint: endpoint)
+        let state = await external.start()
+        XCTAssertEqual(state, .running(endpoint))
+        await external.stop()
+        let stopped = await external.state
+        XCTAssertEqual(stopped, .stopped)
+
+        XCTAssertEqual(CoreRuntime.proxyURL(fromSystemSettings: ["HTTPEnable": 1, "HTTPProxy": "10.0.0.2", "HTTPPort": 7890]), "http://10.0.0.2:7890")
+        XCTAssertEqual(CoreRuntime.proxyURL(fromSystemSettings: ["HTTPEnable": 0, "HTTPProxy": "10.0.0.2", "HTTPPort": 7890]), "")
+        XCTAssertEqual(CoreRuntime.proxyURL(fromSystemSettings: [:]), "")
+    }
+
+    @MainActor
+    func testBridgeEvaluatesFixtureRequestInWebView() async throws {
+        let bridge = NativeReverseBridge(client: try makeClient())
+        defer { bridge.stop() }
+
+        // The exact frame the Go core sends (bridgeRequest fixture): a blank page at
+        // YouTube's origin, so no network is touched, and the reply's value is "2".
+        let frame = String(decoding: try fixtureData("bridgeRequest"), as: UTF8.self)
+        let reply = try CoreJSON.decoder().decode(CoreBridgeReply.self, from: Data(await bridge.handle(frame).utf8))
+        XCTAssertEqual(reply.id, "req-1")
+        XCTAssertEqual(reply.error, "")
+        XCTAssertEqual(reply.result?["value"], .string("2"))
+        XCTAssertEqual(reply.result?["cookies"], .array([]))
+
+        // The wrapper web.go's bridgeEval sends: an async body whose JSON comes back as text.
+        let wrapped = "(async () => { return {n: await Promise.resolve(41) + 1, s: location.origin}; \n})().then(v => JSON.stringify(v === undefined ? null : v))"
+        let request = CoreBridgeRequest(id: "req-2", method: "webview.eval", params: .object([
+            "url": .string("https://www.youtube.com/robots.txt"), "js": .string(wrapped),
+            "timeoutMs": .int(15_000), "blank": .bool(true),
+        ]))
+        let second = try CoreJSON.decoder().decode(
+            CoreBridgeReply.self,
+            from: Data(await bridge.handle(String(decoding: CoreJSON.encoder().encode(request), as: UTF8.self)).utf8)
+        )
+        XCTAssertEqual(second.error, "")
+        XCTAssertEqual(second.result?["value"], .string(#"{"n":42,"s":"https://www.youtube.com"}"#))
+
+        let thrown = CoreBridgeRequest(id: "req-3", method: "webview.eval", params: .object([
+            "url": .string("https://www.youtube.com/robots.txt"), "js": .string("Promise.reject(new Error('boom'))"),
+            "timeoutMs": .int(15_000), "blank": .bool(true),
+        ]))
+        let failed = try CoreJSON.decoder().decode(
+            CoreBridgeReply.self,
+            from: Data(await bridge.handle(String(decoding: CoreJSON.encoder().encode(thrown), as: UTF8.self)).utf8)
+        )
+        XCTAssertEqual(failed.id, "req-3")
+        XCTAssertNil(failed.result)
+        XCTAssertFalse(failed.error.isEmpty)
+
+        let unknown = try CoreJSON.decoder().decode(
+            CoreBridgeReply.self,
+            from: Data(await bridge.handle(#"{"id":"req-4","method":"/spider/call","params":{}}"#).utf8)
+        )
+        XCTAssertEqual(unknown.error, "unsupported method: /spider/call")
+    }
+
+    // MARK: - Helpers
+
+    override func tearDown() {
+        MockURLProtocol.reset()
+        super.tearDown()
+    }
+
+    private func makeClient() throws -> CoreClient {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.protocolClasses = [MockURLProtocol.self]
+        return try CoreClient(
+            endpoint: CoreEndpoint(apiBaseUrl: "http://127.0.0.1:43210", token: "test-token"),
+            configuration: configuration
+        )
+    }
+
+    private func fixtureData(_ key: String) throws -> Data {
+        let url = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "contract_fixtures", withExtension: "json"))
+        let root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        return try JSONSerialization.data(withJSONObject: try XCTUnwrap(root[key], "fixture \(key)"))
+    }
+
+    private func decode<T: Decodable>(_ type: T.Type, _ key: String) throws -> T {
+        try CoreJSON.decoder().decode(type, from: fixtureData(key))
+    }
+
+    private func queryItems(_ url: URL?) throws -> [String: String] {
+        let components = try XCTUnwrap(URLComponents(url: try XCTUnwrap(url), resolvingAgainstBaseURL: false))
+        return Dictionary(uniqueKeysWithValues: (components.queryItems ?? []).map { ($0.name, $0.value ?? "") })
+    }
+}
+
+/// Answers every request with the canned reply and records what was sent.
+final class MockURLProtocol: URLProtocol, @unchecked Sendable {
+    struct Captured: Sendable {
+        let request: URLRequest
+        let body: Data
+    }
+
+    private struct State {
+        var status = 200
+        var body = Data()
+        var captured: [Captured] = []
+    }
+
+    private static let state = OSAllocatedUnfairLock(initialState: State())
+
+    static func respond(_ status: Int, _ body: Data) {
+        state.withLock {
+            $0.status = status
+            $0.body = body
+        }
+    }
+
+    static var last: Captured? {
+        state.withLock { $0.captured.last }
+    }
+
+    static func reset() {
+        state.withLock { $0 = State() }
+    }
+
+    override class func canInit(with request: URLRequest) -> Bool { true }
+    override class func canonicalRequest(for request: URLRequest) -> URLRequest { request }
+
+    override func startLoading() {
+        let body = request.httpBody ?? Self.read(request.httpBodyStream)
+        let (status, data) = Self.state.withLock { state -> (Int, Data) in
+            state.captured.append(Captured(request: request, body: body))
+            return (state.status, state.body)
+        }
+        let response = HTTPURLResponse(
+            url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",
+            headerFields: ["Content-Type": "application/json; charset=utf-8"]
+        )!
+        client?.urlProtocol(self, didReceive: response, cacheStoragePolicy: .notAllowed)
+        client?.urlProtocol(self, didLoad: data)
+        client?.urlProtocolDidFinishLoading(self)
+    }
+
+    override func stopLoading() {}
+
+    private static func read(_ stream: InputStream?) -> Data {
+        guard let stream else { return Data() }
+        stream.open()
+        defer { stream.close() }
+        var data = Data()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while stream.hasBytesAvailable {
+            let count = stream.read(&buffer, maxLength: buffer.count)
+            if count <= 0 { break }
+            data.append(buffer, count: count)
+        }
+        return data
+    }
+}

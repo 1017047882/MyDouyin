@@ -30,6 +30,10 @@ targets:
       - path: MyDouyin
         excludes:
           - "**/.DS_Store"
+    dependencies:
+      - framework: Frameworks/MyDouyinCore.xcframework
+        embed: false
+        implicit: false
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.margbug.mydouyin.ios
@@ -40,4 +44,25 @@ targets:
         CODE_SIGNING_REQUIRED: NO
         DEVELOPMENT_TEAM: ""
     scheme:
-      testTargets: []
+      testTargets:
+        - MyDouyinTests
+
+  MyDouyinTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MyDouyinTests
+      # The Go core's wire fixtures, decoded by CoreContractTests: a renamed Go field fails here.
+      - path: ../internal/core/testdata/contract_fixtures.json
+        buildPhase: resources
+    dependencies:
+      - target: MyDouyin
+    settings:
+      base:
+        PRODUCT_NAME: MyDouyinTests
+        PRODUCT_BUNDLE_IDENTIFIER: dev.margbug.mydouyin.ios.tests
+        GENERATE_INFOPLIST_FILE: YES
+        SWIFT_VERSION: "6.0"
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
