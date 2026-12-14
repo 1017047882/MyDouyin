@@ -286,6 +286,19 @@ func (c *Client) sendOpt(path, query, body, typ string, tries int, interactive, 
 	return err
 }
 
+// Page load can precede signing readiness. Full pages may not expose getStatus.
+const waitForSigningJS = `
+const signingReady = await (async () => {
+  for (let i = 0; ; i++) {
+    const sdk = window.ucSecureConsumerSDK;
+    const status = sdk && typeof sdk.getStatus === "function" && sdk.getStatus();
+    if (document.readyState === "complete" && window.bdms && (!status || status.state === "ready")) return true;
+    if (i === 20) return false;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+})();
+`
+
 func (c *Client) sendResult(endpoint, query, body, typ string, tries int, interactive, syncCookie bool) ([]byte, error) {
 	writeGate.lock(interactive)
 	defer writeGate.unlock()
@@ -312,15 +325,7 @@ func (c *Client) sendResult(endpoint, query, body, typ string, tries int, intera
 	// origins (#260's log read it so).
 	js := "const [u, type, body] = " + string(args) + ";\n"
 	if interactive {
-		// Android's onPageFinished doesn't wait for the signing scripts.
-		// Full pages, unlike the desktop signPage, may not expose getStatus.
-		js += `for (let i = 0; ; i++) {
-  const sdk = window.ucSecureConsumerSDK;
-  const status = sdk && typeof sdk.getStatus === "function" && sdk.getStatus();
-  if (document.readyState === "complete" && window.bdms && (!status || status.state === "ready")) break;
-  if (i === 20) throw new Error("抖音网页签名尚未就绪，请稍后重试");
-  await new Promise(resolve => setTimeout(resolve, 100));
-}
+		js += waitForSigningJS + `if (!signingReady) throw new Error("抖音网页签名尚未就绪，请稍后重试");
 `
 	}
 	js += `const r = await fetch(u, { method: "POST", credentials: "include", headers: { "content-type": type }, body });
