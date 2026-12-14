@@ -3,6 +3,7 @@ package companiond
 import (
 	"douyin/internal/live"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -40,6 +41,22 @@ func TestMultiPlatformIPTV(t *testing.T) {
 		v.playlist(w, r)
 		if w.Code != 200 || strings.Count(w.Body.String(), "#EXTINF:") != want || list == "follow" && strings.Contains(w.Body.String(), "热门") {
 			t.Fatal(list, w.Body.String())
+		}
+	}
+}
+
+func TestIPTVMediaHosts(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://hw3.douyucdn2.cn/live":             true,
+		"https://hw3.douyucdn2.cn.example.org/live": false,
+		"http://127.0.0.1/":                         false,
+		"https://a.bilivideo.com/":                  false,
+		"https://user@a.douyucdn.cn/":               false,
+		"https://a.douyucdn.cn:9090/":               false,
+	} {
+		u, err := url.Parse(raw)
+		if err != nil || allowMedia(live.PlatformDouyu, u) != want {
+			t.Error(raw)
 		}
 	}
 }

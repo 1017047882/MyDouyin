@@ -205,7 +205,11 @@ func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
 		if hotGroup(ch.Group) || ch.Group == "抖音关注" || ch.Group == "哔哩哔哩关注" {
 			group = ch.Group
 		}
-		fmt.Fprintf(&out, "#EXTINF:-1 tvg-id=%q group-title=%q,%s\nhttp://%s/iptv/%s/%s\n", id, group, name, r.Host, v.sign(id), id)
+		fmt.Fprintf(&out, "#EXTINF:-1 tvg-id=%q group-title=%q,%s\n", id, group, name)
+		if ch.Platform == live.PlatformBili {
+			fmt.Fprint(&out, "#EXTVLCOPT:http-referrer=https://live.bilibili.com/\n#EXTVLCOPT:http-user-agent="+live.DesktopUA+"\n")
+		}
+		fmt.Fprintf(&out, "http://%s/iptv/%s/%s\n", r.Host, v.sign(id), id)
 	}
 	if len(seen) == 0 && list != "follow.m3u" {
 		http.Error(w, "no available rooms", 503)
@@ -241,6 +245,16 @@ func (v *iptv) play(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
+	// Keep IP-bound streams on the same network as the resolver.
+	if (platform == live.PlatformDouyu || platform == live.PlatformBili) && plan.FlvURL != "" {
+		if relayFLV(w, r, platform, plan.FlvURL, plan.Referer) {
+			return
+		}
+		if plan.HlsURL == "" {
+			http.Error(w, "stream unavailable", 502)
+			return
+		}
+	}
 	http.Redirect(w, r, target.String(), http.StatusFound)
 }
 
@@ -344,4 +358,57 @@ func decodeDirectory(p live.Platform, r io.Reader) []live.Channel {
 		}
 	}
 	return rooms
+}
+
+func allowMedia(p live.Platform, u *url.URL) bool {
+	if u == nil || u.User != nil || u.Port() != "" || (u.Scheme != "https" && u.Scheme != "http") {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	switch p {
+	case live.PlatformBili:
+		return strings.HasSuffix(host, ".bilivideo.com") || strings.HasSuffix(host, ".bilivideo.cn")
+	case live.PlatformDouyu:
+		return strings.HasSuffix(host, ".douyucdn.cn") || strings.HasSuffix(host, ".douyucdn2.cn") || strings.HasSuffix(host, ".douyucdn.com")
+	}
+	return false
+}
+
+var mediaTransport = func() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.ResponseHeaderTimeout = 12 * time.Second
+	return t
+}()
+
+func relayFLV(w http.ResponseWriter, r *http.Request, p live.Platform, raw, referer string) bool {
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, raw, nil)
+	if err != nil || !allowMedia(p, req.URL) {
+		return false
+	}
+	req.Header.Set("User-Agent", live.DesktopUA)
+	req.Header.Set("Referer", referer)
+	client := http.Client{Transport: mediaTransport, CheckRedirect: func(next *http.Request, via []*http.Request) error {
+		if len(via) > 3 || !allowMedia(p, next.URL) {
+			return http.ErrUseLastResponse
+		}
+		return nil
+	}}
+	resp, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return false
+	}
+	var magic [3]byte
+	if _, err := io.ReadFull(resp.Body, magic[:]); err != nil || string(magic[:]) != "FLV" {
+		return false
+	}
+	w.Header().Set("Content-Type", "video/x-flv")
+	if r.Method != http.MethodHead {
+		w.Write(magic[:])
+		io.Copy(w, resp.Body)
+	}
+	return true
 }
