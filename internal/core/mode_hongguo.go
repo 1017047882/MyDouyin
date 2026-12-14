@@ -1568,7 +1568,7 @@ func (h *hongguoMode) Report(ctx context.Context, r ProgressReport) error {
 		return err
 	}
 	if r.Finished && r.EpisodeIndex == len(eps)-1 {
-		h.hist.FinishSeriesAsync(s.ID, ep.ID)
+		h.hist.FinishSeriesAsync(s.ID, ep)
 		_ = h.hist.Flush()
 	}
 	if !h.signedIn() || (uploadPos <= 0 && !r.Finished) {

@@ -2052,9 +2052,9 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 	hp.endStallSince = time.Time{}
 	if ep, ok := hp.currentEpisode(); ok && h.hist != nil && hp.series.ID != "" {
 		if hp.epIdx+1 < len(hp.episodes) {
-			h.hist.ClearEpisodePositionAsync(hp.series.ID, ep.ID)
+			h.hist.FinishEpisodeAsync(hp.series.ID, ep)
 		} else {
-			h.hist.FinishSeriesAsync(hp.series.ID, ep.ID)
+			h.hist.FinishSeriesAsync(hp.series.ID, ep)
 		}
 		h.trackRev++
 	}
