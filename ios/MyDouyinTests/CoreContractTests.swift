@@ -164,7 +164,7 @@ final class CoreContractTests: XCTestCase {
         // What the app sends must read back as the Go fixture does.
         XCTAssertEqual(try decode(CorePlayRequest.self, "playRequest").audioQuality, "30280")
         XCTAssertEqual(try decode(CoreProgressReport.self, "progressReport").ref, 1001)
-        XCTAssertEqual(try decode(CoreInteraction.self, "interaction").action, "like")
+        XCTAssertEqual(try decode(CoreInteraction.self, "interaction").action, .like)
         XCTAssertEqual(try decode(CoreReadProgress.self, "readProgress").paragraph, 1)
         XCTAssertEqual(try decode(CorePairRequest.self, "pairRequest").port, 43220)
         XCTAssertEqual(try decode(CoreProxyUpdate.self, "proxyUpdate").proxyUrl, "http://127.0.0.1:7890")
@@ -226,6 +226,91 @@ final class CoreContractTests: XCTestCase {
         _ = try await client.play(request: CorePlayRequest(source: "bili", id: "x"))
         let plain = try XCTUnwrap(JSONSerialization.jsonObject(with: try XCTUnwrap(MockURLProtocol.last).body) as? [String: Any])
         XCTAssertNil(plain["keepLive"], "keepLive is left out unless asked for")
+    }
+
+    func testInteractionsPostTheCoreActionAndItsOn() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, Data(#"{"canLike":true,"liked":true,"canCollect":true,"collected":true}"#.utf8))
+        let state = PlayActionState(
+            canLike: true, liked: true, canCollect: true, collected: false, canFollow: true, followed: false,
+            likeCount: 0, commentCount: 0
+        )
+        let video = MediaCard(
+            id: "BV1xx", source: .bili, title: "", subtitle: "", author: "", authorId: "42", aspect: .landscape,
+            badge: "", categoryTag: "", score: "", durationSec: 0, progressSec: 0, episode: 0, totalEpisodes: 0,
+            isLive: false, isVertical: false, viewerCountText: "", likeCountText: "", commentCountText: "",
+            publishedText: "", artworkMood: .inkPorcelain, artworkMonogram: "", coverURL: nil
+        )
+        let expected: [PlayAction: Bool] = [.like: false, .collect: true, .follow: true, .coin: true, .triple: true, .dislike: true]
+        for action in PlayAction.allCases {
+            let updated = try await PlaybackEngine.interact(action, on: action.on(from: state), card: video, client: client)
+            XCTAssertTrue(updated.collected)
+            let captured = try XCTUnwrap(MockURLProtocol.last)
+            XCTAssertEqual(captured.request.httpMethod, "POST")
+            XCTAssertEqual(captured.request.url?.path(), "/api/v1/play/interact")
+            let body = try XCTUnwrap(JSONSerialization.jsonObject(with: captured.body) as? [String: Any])
+            XCTAssertEqual(body["action"] as? String, action.rawValue)
+            XCTAssertEqual(body["on"] as? Bool, expected[action], "\(action)")
+            XCTAssertEqual(body["source"] as? String, "bili")
+            XCTAssertEqual(body["id"] as? String, "BV1xx")
+        }
+        XCTAssertEqual(PlayAction.allCases.map(\.rawValue), ["like", "collect", "follow", "coin", "triple", "dislike"])
+    }
+
+    func testCoinAndTripleOnlyWhereBiliOffersLikes() {
+        var video = PlayActionState(
+            canLike: true, liked: false, canCollect: true, collected: false, canFollow: true, followed: false,
+            likeCount: 0, commentCount: 0
+        )
+        XCTAssertTrue(PlayAction.coin.isOffered(by: video, source: .bili))
+        XCTAssertTrue(PlayAction.triple.isOffered(by: video, source: .bili))
+        XCTAssertFalse(PlayAction.coin.isOffered(by: video, source: .douyin), "coins are B 站's")
+        XCTAssertFalse(PlayAction.dislike.isOffered(by: video, source: .bili))
+        XCTAssertTrue(PlayAction.dislike.isOffered(by: video, source: .douyin))
+        video.canLike = false
+        XCTAssertFalse(PlayAction.coin.isOffered(by: video, source: .bili), "a season the core gives no likes has no coins")
+        XCTAssertFalse(PlayAction.triple.isOffered(by: video, source: .bili))
+    }
+
+    @MainActor
+    func testHongguoSyncsOnSignInAndThrottlesModeEntry() async throws {
+        let client = try makeClient()
+        MockURLProtocol.respond(200, Data("{}".utf8))
+        MockURLProtocol.route("/api/v1/modes", 200, Data(#"{"modes":[{"id":"hongguo"}]}"#.utf8))
+        func signIn(_ on: Bool) {
+            MockURLProtocol.route("/api/v1/auth/status", 200, Data(#"{"modes":{"hongguo":{"signedIn":\#(on)}}}"#.utf8))
+        }
+        func syncs() -> Int { MockURLProtocol.captured(path: "/api/v1/hongguo/sync").count }
+        let store = AppStore(repository: MockMediaRepository.shared)
+        store.attachCore(state: .stopped, client: client, repository: CoreMediaRepository(client: client))
+        func syncDone() -> XCTestExpectation {
+            XCTNSNotificationExpectation(name: .myDouyinHongguoDidSync, object: store)
+        }
+
+        signIn(false)
+        await store.refreshModeStatuses()
+        store.selectMode(.hongguo)
+        XCTAssertEqual(syncs(), 0, "signed out: nothing to pull")
+
+        signIn(true)
+        let first = syncDone()
+        await store.refreshModeStatuses()
+        await fulfillment(of: [first], timeout: 5)
+        XCTAssertEqual(syncs(), 1, "signing in syncs at once")
+        XCTAssertEqual(MockURLProtocol.captured(path: "/api/v1/hongguo/sync").first?.request.httpMethod, "POST")
+
+        store.selectMode(.douyin)
+        store.selectMode(.hongguo)
+        await store.refreshModeStatuses()
+        XCTAssertEqual(syncs(), 1, "entering 红果 right after a sync waits; staying signed in is no new login")
+
+        signIn(false)
+        await store.refreshModeStatuses()
+        signIn(true)
+        let second = syncDone()
+        await store.refreshModeStatuses()
+        await fulfillment(of: [second], timeout: 5)
+        XCTAssertEqual(syncs(), 2, "a new login syncs even inside the wait")
     }
 
     func testErrorEnvelopeBecomesServerError() async throws {
@@ -509,6 +594,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
     private struct State {
         var status = 200
         var body = Data()
+        var routes: [String: (Int, Data)] = [:]
         var captured: [Captured] = []
     }
 
@@ -519,6 +605,15 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
             $0.status = status
             $0.body = body
         }
+    }
+
+    /// Answers requests to `path` with this reply instead of the default one.
+    static func route(_ path: String, _ status: Int, _ body: Data) {
+        state.withLock { $0.routes[path] = (status, body) }
+    }
+
+    static func captured(path: String) -> [Captured] {
+        state.withLock { $0.captured.filter { $0.request.url?.path() == path } }
     }
 
     static var last: Captured? {
@@ -536,7 +631,7 @@ final class MockURLProtocol: URLProtocol, @unchecked Sendable {
         let body = request.httpBody ?? Self.read(request.httpBodyStream)
         let (status, data) = Self.state.withLock { state -> (Int, Data) in
             state.captured.append(Captured(request: request, body: body))
-            return (state.status, state.body)
+            return state.routes[request.url?.path() ?? ""] ?? (state.status, state.body)
         }
         let response = HTTPURLResponse(
             url: request.url!, statusCode: status, httpVersion: "HTTP/1.1",

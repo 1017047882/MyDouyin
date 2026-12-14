@@ -668,6 +668,44 @@ struct PlayActionState: Hashable, Sendable {
     var commentCount: Int
 }
 
+/// What POST /api/v1/play/interact does to a card; the raw value is the core's `action`.
+enum PlayAction: String, Codable, Sendable, CaseIterable {
+    case like, collect, follow, coin, triple, dislike
+
+    /// The `on` sent to the core: toggles flip the current state, one-shot actions are always on.
+    func on(from state: PlayActionState) -> Bool {
+        switch self {
+        case .like: !state.liked
+        case .collect: !state.collected
+        case .follow: !state.followed
+        case .coin, .triple, .dislike: true
+        }
+    }
+
+    /// Whether the core's actions for a card from `source` offer this. B 站 coins and 三连 go
+    /// where its likes go: a video, not a season.
+    func isOffered(by state: PlayActionState, source: ModeID) -> Bool {
+        switch self {
+        case .like: state.canLike
+        case .collect: state.canCollect
+        case .follow: state.canFollow
+        case .coin, .triple: source == .bili && state.canLike
+        case .dislike: source == .douyin
+        }
+    }
+
+    func toast(on: Bool) -> String {
+        switch self {
+        case .like: on ? "已点赞" : "已取消点赞"
+        case .collect: on ? "已加入收藏" : "已移出收藏"
+        case .follow: on ? "已关注" : "已取消关注"
+        case .coin: "已投 1 枚硬币"
+        case .triple: "已一键三连"
+        case .dislike: "将减少此类推荐"
+        }
+    }
+}
+
 struct PlaySessionData: Hashable, Sendable {
     let sessionId: String
     let card: MediaCard
@@ -771,6 +809,7 @@ struct AppSettings: Hashable, Sendable {
     var preferredQuality: String = "智能"
     var biliAudioTier: String = "无损（跳过杜比）"
     var skipLiveInShortFeed: Bool = false
+    var hideDouyinPicks: Bool = false
     var tiktokRegion: String = "US"
     var overseasProxyURL: String = "http://127.0.0.1:7890"
     var tvboxUseProxy: Bool = false

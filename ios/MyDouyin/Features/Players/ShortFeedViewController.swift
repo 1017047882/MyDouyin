@@ -60,6 +60,9 @@ final class ShortFeedViewController: UIViewController {
     /// the owner fetches the next page and hands it to `appendItems`.
     var onNeedMoreItems: (() -> Void)?
 
+    /// Called after a card leaves the feed (不感兴趣), so the owner's copy of the feed drops it too.
+    var onDropItem: ((MediaCard) -> Void)?
+
     // MARK: - Dependencies & State
 
     private let embedded: Bool
@@ -729,17 +732,12 @@ final class ShortFeedViewController: UIViewController {
     // MARK: - Interactions
 
     /// Sends `action` to the core; without a session for this card the local fallback runs instead.
-    private func interact(_ action: String, card: MediaCard, fallback: () -> Void, apply: @escaping (PlayActionState) -> Void) {
+    private func interact(_ action: PlayAction, card: MediaCard, fallback: () -> Void, apply: @escaping (PlayActionState) -> Void) {
         guard let client = store.coreClient, let actions = actionsById[card.id] else {
             fallback()
             return
         }
-        let on: Bool
-        switch action {
-        case "like": on = !actions.liked
-        case "collect": on = !actions.collected
-        default: on = !actions.followed
-        }
+        let on = action.on(from: actions)
         Task { [weak self] in
             do {
                 let updated = try await PlaybackEngine.interact(action, on: on, card: card, client: client)
@@ -815,10 +813,46 @@ final class ShortFeedViewController: UIViewController {
         sheet.addAction(UIAlertAction(title: "离线下载", style: .default) { [weak self] _ in
             self?.download(page)
         })
+        if case .shortVideo = page, let actions = actionsById[card.id], PlayAction.dislike.isOffered(by: actions, source: card.source) {
+            sheet.addAction(UIAlertAction(title: "不感兴趣", style: .destructive) { [weak self] _ in
+                self?.interact(.dislike, card: card, fallback: {}) { [weak self] _ in
+                    guard let self else { return }
+                    self.dropPage(of: card)
+                    ToastPresenter.show(PlayAction.dislike.toast(on: true), in: self)
+                }
+            })
+        }
         sheet.addAction(UIAlertAction(title: "取消", style: .cancel))
         sheet.popoverPresentationController?.sourceView = sourceView
         sheet.popoverPresentationController?.sourceRect = sourceView.bounds
         present(sheet, animated: true)
+    }
+
+    /// Takes the card's page out of the feed; the page after it slides into place and plays.
+    private func dropPage(of card: MediaCard) {
+        guard let index = pages.firstIndex(where: { $0.card.id == card.id }) else { return }
+        func shifted<V>(_ byIndex: [Int: V]) -> [Int: V] {
+            Dictionary(uniqueKeysWithValues: byIndex.compactMap { key, value in
+                key == index ? nil : (key > index ? key - 1 : key, value)
+            })
+        }
+        pages.remove(at: index)
+        pausedByIndex = shifted(pausedByIndex)
+        elapsedByIndex = shifted(elapsedByIndex)
+        actionsById[card.id] = nil
+        if playingIndex == index {
+            closePlayback()
+        } else if let playing = playingIndex, playing > index {
+            playingIndex = playing - 1
+        }
+        if currentIndex > index { currentIndex -= 1 }
+        currentIndex = min(currentIndex, max(0, pages.count - 1))
+        onDropItem?(card)
+        collectionView.reloadData()
+        collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(currentIndex) * collectionView.bounds.height), animated: false)
+        updateTopHUDForCurrentPage()
+        startPlaybackIfVisible()
+        requestMoreIfNeeded()
     }
 
     private func download(_ page: PageItem) {
@@ -928,7 +962,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
                 guard let self else { return }
                 if let actions = self.actionsById[card.id], forcedLike == true, actions.liked { return }
-                self.interact("like", card: card, fallback: {
+                self.interact(.like, card: card, fallback: {
                     let current = self.likedStateById[card.id] ?? false
                     let next = forcedLike ?? !current
                     if next != current {
@@ -961,7 +995,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
                     localFollow()
                     return
                 }
-                self.interact("follow", card: card, fallback: localFollow) { [weak self] state in
+                self.interact(.follow, card: card, fallback: localFollow) { [weak self] state in
                     cell?.updateFollowed(state.followed)
                     ToastPresenter.show(state.followed ? "已关注 \(card.author)" : "已取消关注 \(card.author)", in: self)
                 }
@@ -1099,7 +1133,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             local()
             return
         }
-        interact("collect", card: card, fallback: local) { [weak self] state in
+        interact(.collect, card: card, fallback: local) { [weak self] state in
             update(state.collected)
             ToastPresenter.show(state.collected ? onText : offText, in: self)
         }

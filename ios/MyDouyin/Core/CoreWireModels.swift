@@ -493,8 +493,7 @@ struct CoreInteraction: Codable, Sendable, Hashable {
     var source: CoreModeID
     var id: String
     @Lenient var authorId: String = ""
-    /// like collect follow coin triple dislike
-    var action: String
+    var action: PlayAction
     var on: Bool
 }
 

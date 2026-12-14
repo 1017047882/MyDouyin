@@ -111,6 +111,12 @@ final class LibraryViewController: UIViewController {
             name: .myDouyinAuthDidChange,
             object: store
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleHongguoDidSync),
+            name: .myDouyinHongguoDidSync,
+            object: store
+        )
     }
 
     override func viewWillAppear(_ animated: Bool) {
@@ -776,6 +782,10 @@ final class LibraryViewController: UIViewController {
 
     @objc private func handleLibraryDidChange() {
         rebuildSections()
+    }
+
+    @objc private func handleHongguoDidSync() {
+        if selectedTab == .collections { loadRemoteShelves(for: .collections) }
     }
 
     @objc private func handleAudioDidChange() {
