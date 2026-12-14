@@ -63,6 +63,36 @@ func newPipTester(a *app, width, height int) *ui.Tester {
 // newTester shows a's window at its usual size.
 func newTester(a *app) *ui.Tester { return newTesterSized(a, 1100, 760) }
 
+// clickScrolled clicks label in the settings body, scrolling the row into view
+// when it starts out of view.
+//
+// How many rows fit depends on the UI font's line height. CI installs
+// fonts-wqy-microhei; a desktop without it renders taller lines, fits fewer
+// rows in the same tester, and a fixed scroll count per test leaves the row one
+// line out of view ("has no visible area", or "outside the window" once it is
+// past the bottom edge).
+func clickScrolled(t *testing.T, tt *ui.Tester, label string) {
+	t.Helper()
+	for range 40 {
+		err := tt.Click(label)
+		if err == nil {
+			return
+		}
+		msg := err.Error()
+		if !strings.Contains(msg, "no visible area") && !strings.Contains(msg, "outside the window") {
+			t.Fatalf("click %s: %v", label, err)
+		}
+		dy := float32(120)
+		if r, ok := tt.Find(label); ok && r.Y < 300 {
+			dy = -120
+		}
+		tt.Scroll(600, 360, 0, dy)
+		tt.Advance(100 * time.Millisecond)
+		tt.Frame()
+	}
+	t.Fatalf("could not scroll %q into view", label)
+}
+
 // ready gives s a player, as once its video has loaded.
 func ready(t *testing.T, s *slot) {
 	vp, err := ui.NewVideoPlayer(still{})

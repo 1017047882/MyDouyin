@@ -263,9 +263,7 @@ func TestControlsStayWithImmersiveOff(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if err := tt.Click("沉浸播放开关"); err != nil {
-		t.Fatalf("play settings missing 沉浸播放: %v", err)
-	}
+	clickScrolled(t, tt, "沉浸播放开关")
 	a.settingsOpen = false
 	tt.Frame()
 
