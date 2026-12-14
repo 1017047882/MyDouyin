@@ -443,6 +443,8 @@ type app struct {
 	trayDMCount     int
 	trayDMEnglish   bool
 
+	favoriteStickers *dmStickerPage
+
 	mentionSeq int // invalidates a pending mention lookup on another click or navigation
 
 	speeds         [modeCount]float64 // each mode's own speed (#217); 0 plays at 1x
@@ -6053,6 +6055,15 @@ func (a *app) shutdownBeforeDestroy() {
 	a.shutdownDone = true
 }
 
+// StateKey restores native fullscreen even though the new player starts out
+// of theater mode. On Windows that also removes the caption buttons (#721).
+// Leave fullscreen before the first frame, keeping normal bounds and maximize.
+func (a *app) restoreLaunchWindow(goos string) {
+	if goos == "windows" && a.fullScreen() {
+		a.setFullScreen(false)
+	}
+}
+
 // Run opens the window and blocks until it closes.
 func Run() error {
 	initRuntimePaths()
@@ -6099,10 +6110,7 @@ func Run() error {
 	a.friends = &page{title: "朋友", next: c.FriendFeed(), grid: true, restart: c.FriendFeed}
 	a.live = &page{title: "直播", next: c.LiveRooms(), grid: true, liveOnly: true, restart: c.LiveRooms, covers: liveCovers}
 	a.drama = picksPage(c, "短剧", 300214) // 精选's 小剧场: Douyin's own 短剧 page comes rendered, with no list to read
-	a.img = newImages(a.fetchImage, a.post)
-	a.img.failed = a.imageFailed
-	a.img.cacheDir = a.coverCacheDir()
-	a.img.releasePixels = true
+	a.initFeedImages()
 	a.photos = newImages(a.fetchImage, a.post)
 	a.photos.keep, a.photos.budget, a.photos.releasePixels = photoKeep, photoBudget, true
 	a.openMusic = openMusic
@@ -6185,6 +6193,7 @@ func Run() error {
 				}
 			}),
 		})
+		a.restoreLaunchWindow(runtime.GOOS)
 		// Restore local account state after a.win exists so Bilibili's image
 		// cache initializes with releasePixels enabled.
 		a.restoreLocalAccounts()
