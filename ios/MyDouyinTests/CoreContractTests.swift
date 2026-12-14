@@ -67,7 +67,15 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(page.items.first?.level, 6)
         XCTAssertEqual(page.items.first?.vip, true)
         XCTAssertEqual(page.items.first?.isAuthor, true)
+        XCTAssertEqual(page.items.first?.liked, true)
+        XCTAssertEqual(page.items.first?.segments.map(\.kind), ["text", "emote"])
+        XCTAssertEqual(page.items.first?.replies.first?.segments.first?.text, "@观众")
         XCTAssertEqual(page.total, 26000)
+
+        let panel = try decode(CoreEmotePanel.self, "emotePanel")
+        XCTAssertEqual(panel.packages.map(\.title), ["小黄脸", "颜文字"])
+        XCTAssertEqual(panel.packages.first?.emotes.first?.text, "[doge]")
+        XCTAssertEqual(panel.packages.last?.text, true)
         XCTAssertEqual(page.nextCursor, "p2")
         XCTAssertTrue(page.hasMore)
     }
@@ -439,6 +447,12 @@ final class CoreContractTests: XCTestCase {
         XCTAssertEqual(comments.items.first?.level, 6)
         XCTAssertEqual(comments.items.first?.isVIP, true)
         XCTAssertEqual(comments.items.first?.isAuthor, true)
+        // An emote's picture goes through the core's image proxy, so the row can draw it inline.
+        let emote = comments.items.first?.segments.last
+        XCTAssertEqual(emote?.kind, .emote)
+        XCTAssertEqual(emote?.text, "[doge]")
+        XCTAssertEqual(emote?.url?.host, "127.0.0.1")
+        XCTAssertEqual(comments.items.first?.replies.first?.segments.first?.kind, .mention)
         XCTAssertEqual(comments.totalCount, 26000)
         XCTAssertEqual(try queryItems(comments.items.first?.imageURLs.first)["url"], "https://example.com/comment.jpg")
         XCTAssertNil(comments.items.first?.avatarURL)
