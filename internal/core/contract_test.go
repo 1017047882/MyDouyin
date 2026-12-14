@@ -234,7 +234,11 @@ func contractFixtures() map[string]any {
 		},
 		"commentPage": CommentPage{
 			Items: []Comment{
-				{ID: "c1", Author: "观众", Avatar: "", Text: "不错", TimeText: "刚刚", LikeCount: 3, ReplyCount: 1},
+				{
+					ID: "c1", Author: "观众", Text: "不错", TimeText: "刚刚", LikeCount: 3, ReplyCount: 1,
+					Images:  []string{"https://example.com/comment.jpg"},
+					Replies: []CommentReply{{Author: "作者", Images: []string{"https://example.com/reply.jpg"}}},
+				},
 			},
 			NextCursor: "p2",
 			HasMore:    true,

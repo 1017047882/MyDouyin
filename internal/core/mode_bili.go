@@ -825,6 +825,14 @@ func (b *biliMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	return d, nil
 }
 
+func (b *biliMode) commentImages(pictures []bili.CommentPicture) []string {
+	urls := make([]string, len(pictures))
+	for i, pic := range pictures {
+		urls[i] = pic.URL
+	}
+	return b.proxyBiliImages(urls)
+}
+
 func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
 	t, err := parseBiliID(id)
 	if err != nil {
@@ -865,11 +873,13 @@ func (b *biliMode) Comments(ctx context.Context, id, cursor string) (CommentPage
 	out := CommentPage{Items: []Comment{}, NextCursor: p.NextOffset, HasMore: p.HasMore && p.NextOffset != ""}
 	for _, c := range p.Items {
 		item := Comment{
-			ID: adaptID(c.RPID), Author: c.Author, Avatar: c.Avatar, Text: c.Content,
+			ID: adaptID(c.RPID), Author: c.Author, Avatar: c.Avatar, Text: c.Content, Images: b.commentImages(c.Pictures),
 			TimeText: adaptTimeText(c.Created), LikeCount: c.Likes, ReplyCount: c.ReplyCount,
 		}
 		for _, reply := range c.PreviewReplies {
-			item.Replies = append(item.Replies, CommentReply{Author: reply.Author, Text: reply.Content})
+			item.Replies = append(item.Replies, CommentReply{
+				Author: reply.Author, Text: reply.Content, Images: b.commentImages(reply.Pictures),
+			})
 		}
 		out.Items = append(out.Items, item)
 	}

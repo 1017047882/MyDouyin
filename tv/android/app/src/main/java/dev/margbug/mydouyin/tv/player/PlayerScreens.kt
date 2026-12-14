@@ -133,6 +133,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Comment
@@ -157,6 +159,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.BottomScrim
 import dev.margbug.mydouyin.tv.ui.Cover
+import dev.margbug.mydouyin.tv.ui.FullscreenImageOverlay
 import dev.margbug.mydouyin.tv.ui.KeyHint
 import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
@@ -168,6 +171,7 @@ import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
 import dev.margbug.mydouyin.tv.ui.SleepTimerState
 import dev.margbug.mydouyin.tv.ui.StatusMessage
 import dev.margbug.mydouyin.tv.ui.TvPlayerClockMode
+import dev.margbug.mydouyin.tv.ui.TvSurface
 import dev.margbug.mydouyin.tv.ui.commentSessionKey
 import dev.margbug.mydouyin.tv.ui.formatTime
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
@@ -2427,6 +2431,7 @@ private fun TouchCommentRow(comment: Comment, expanded: Boolean, toggleReplies: 
     Column(Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 6.dp)) {
         val label = listOf(comment.author, comment.timeText).filter { it.isNotBlank() }.joinToString("  ·  ")
         SelectableComment(label, comment.text)
+        CommentImages(comment.images)
         Row(verticalAlignment = Alignment.CenterVertically) {
             if (comment.likeCount > 0 || comment.replyCount > 0) {
                 Text("♥ ${comment.likeCount}   回复 ${comment.replyCount}", style = MaterialTheme.typography.labelSmall, color = TvColors.textFaint)
@@ -2440,7 +2445,10 @@ private fun TouchCommentRow(comment: Comment, expanded: Boolean, toggleReplies: 
             }
         }
         if (expanded) Column(Modifier.padding(start = 16.dp)) {
-            comment.replies.forEach { SelectableComment(it.author, it.text) }
+            comment.replies.forEach {
+                SelectableComment(it.author, it.text)
+                CommentImages(it.images)
+            }
         }
     }
 }
@@ -2460,18 +2468,53 @@ private fun SelectableComment(label: String, text: String) {
             )
         }
     }
-    SelectionContainer {
+    if (text.isNotBlank()) SelectionContainer {
         Text(text, style = MaterialTheme.typography.bodyMedium, color = TvColors.text)
     }
 }
 
 @Composable
+private fun CommentImages(images: List<String>) {
+    if (images.isEmpty()) return
+    var selected by remember(images) { mutableIntStateOf(-1) }
+    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(6.dp)) {
+        itemsIndexed(images) { index, url ->
+            TvSurface(
+                onClick = { selected = index },
+                modifier = Modifier.size(84.dp).semantics { contentDescription = "评论图片 ${index + 1} / ${images.size}" },
+            ) {
+                Cover(url, Modifier.fillMaxSize())
+            }
+        }
+    }
+    if (selected in images.indices) {
+        val close = { selected = -1 }
+        Dialog(onDismissRequest = close, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+            FullscreenImageOverlay(
+                images = images, selectedIndex = selected, closeLabel = "返回评论",
+                onSelect = { selected = it },
+                onStep = { selected = (selected + it).coerceIn(images.indices) },
+                onClose = close,
+            )
+        }
+    }
+}
+
+@Composable
 private fun CommentRow(c: Comment, modifier: Modifier, onFocus: ((Boolean) -> Unit)? = null) {
-    dev.margbug.mydouyin.tv.ui.TvSurface(onClick = {}, modifier = modifier.fillMaxWidth(), shape = RoundedCornerShape(10.dp), onFocus = onFocus) {
-        Column(Modifier.padding(12.dp)) {
-            Text("${c.author}  ·  ${c.timeText}", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
-            Text(c.text, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, modifier = Modifier.padding(top = 4.dp))
-            if (c.likeCount > 0 || c.replyCount > 0) Text("♥ ${c.likeCount}   回复 ${c.replyCount}", style = MaterialTheme.typography.labelSmall, color = TvColors.textFaint, modifier = Modifier.padding(top = 4.dp))
+    Column(Modifier.fillMaxWidth().background(TvColors.surface, RoundedCornerShape(10.dp))) {
+        TvSurface(onClick = {}, modifier = modifier.fillMaxWidth(), onFocus = onFocus) {
+            Column(Modifier.padding(12.dp)) {
+                Text("${c.author}  ·  ${c.timeText}", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
+                if (c.text.isNotBlank()) Text(c.text, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, modifier = Modifier.padding(top = 4.dp))
+                if (c.likeCount > 0 || c.replyCount > 0) Text("♥ ${c.likeCount}   回复 ${c.replyCount}", style = MaterialTheme.typography.labelSmall, color = TvColors.textFaint, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+        CommentImages(c.images)
+        for (reply in c.replies) {
+            if (reply.images.isEmpty()) continue
+            Text("${reply.author}：${reply.text}", style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, modifier = Modifier.padding(horizontal = 12.dp))
+            CommentImages(reply.images)
         }
     }
 }
