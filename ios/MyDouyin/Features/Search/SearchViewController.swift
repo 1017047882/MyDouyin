@@ -8,13 +8,13 @@ final class SearchViewController: UIViewController {
     private struct HotTrendItem {
         let rank: Int
         let keyword: String
-        let platformLabel: String
         let mode: ModeID
     }
 
     private enum SearchSection {
         case recent([String])
-        case hotTrends([HotTrendItem])
+        /// One platform's hot searches: all of them, or its top few in the 全部 overview.
+        case hotTrends(mode: ModeID, items: [HotTrendItem], isPreview: Bool)
         /// What is typed (searched on tap) followed by the core's completions.
         case suggestions([String])
         case results(SearchSectionData, isSingleScope: Bool)
@@ -25,7 +25,7 @@ final class SearchViewController: UIViewController {
             switch self {
             case .aiAnswer: return 1
             case .recent(let words): return words.count
-            case .hotTrends(let trends): return trends.count
+            case .hotTrends(_, let trends, _): return trends.count
             case .suggestions(let words): return words.count
             case .results(let data, _): return data.items.count
             case .message: return 1
@@ -44,18 +44,29 @@ final class SearchViewController: UIViewController {
     private let store: AppStore
     private let router: AppRouting
 
-    private enum SearchScope: Equatable {
-        case allModes
-        case activeMode
-        /// The active plugin mode's POST /api/v1/modes/{mode}/ai_search.
-        case aiSearch
+    /// Where a search goes: one platform (fast, the default), or every platform at once (slow).
+    private enum SearchTarget: Hashable {
+        case all
+        case platform(ModeID)
+
+        var mode: ModeID? {
+            if case .platform(let mode) = self { return mode }
+            return nil
+        }
     }
 
+    /// Built-in platforms whose core adapter has a hot-search list (`Hot` in internal/core).
+    private static let hotSearchModes: Set<ModeID> = [.douyin, .bili, .hongguo, .renren, .ximalaya]
+    private static let previewCount = 5
+
     private var currentQuery: String = ""
-    private var scope: SearchScope = .allModes
+    private var target: SearchTarget
+    /// The platform's POST /api/v1/modes/{mode}/ai_search instead of its search, for plugins that have it.
+    private var usesAISearch = false
     private var aiAnswer = ""
     private var sections: [SearchSection] = []
-    private var hotKeywords: [String] = []
+    private var hotByMode: [ModeID: [String]] = [:]
+    private var hotLoading: Set<ModeID> = []
     private var suggestions: [String] = []
     /// The query whose results (or failure) are on screen.
     private var submittedQuery = ""
@@ -63,7 +74,6 @@ final class SearchViewController: UIViewController {
     private var isSearching = false
     private var searchError: (any Error)?
     private var loadingMoreId: String?
-    private var hotTask: Task<Void, Never>?
     private var suggestTask: Task<Void, Never>?
     private var searchTask: Task<Void, Never>?
 
@@ -72,13 +82,16 @@ final class SearchViewController: UIViewController {
     private let searchIconView = UIImageView()
     private let searchTextField = UITextField()
     private let clearButton = UIButton(type: .system)
-    private let scopeControl = UISegmentedControl(items: ["全平台聚合", "仅当前平台"])
+    private let platformScroll = UIScrollView()
+    private let platformStack = UIStackView()
+    private let aiControl = UISegmentedControl(items: ["搜索", "AI 找片"])
     private let headerHairline = UIView()
     private var collectionView: UICollectionView!
 
     init(store: AppStore, router: AppRouting) {
         self.store = store
         self.router = router
+        self.target = .platform(store.activeMode)
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -94,9 +107,9 @@ final class SearchViewController: UIViewController {
 
         setupSearchHeader()
         setupCollectionView()
-        updateScopeTitles()
+        updateTargetControls()
         rebuildSections()
-        loadHotAndRecent()
+        loadHot(for: [target.mode ?? store.activeMode])
 
         registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: SearchViewController, _) in
             self.updateSearchPillChrome(focused: self.searchTextField.isFirstResponder)
@@ -162,10 +175,21 @@ final class SearchViewController: UIViewController {
         clearButton.translatesAutoresizingMaskIntoConstraints = false
         searchPillView.addSubview(clearButton)
 
-        scopeControl.selectedSegmentIndex = 0
-        scopeControl.addTarget(self, action: #selector(handleScopeChanged), for: .valueChanged)
-        scopeControl.translatesAutoresizingMaskIntoConstraints = false
-        headerContainer.addSubview(scopeControl)
+        platformScroll.showsHorizontalScrollIndicator = false
+        platformScroll.alwaysBounceHorizontal = true
+        platformStack.axis = .horizontal
+        platformStack.spacing = Theme.Space.sm
+        platformStack.translatesAutoresizingMaskIntoConstraints = false
+        platformScroll.addSubview(platformStack)
+
+        aiControl.selectedSegmentIndex = 0
+        aiControl.addTarget(self, action: #selector(handleAIScopeChanged), for: .valueChanged)
+
+        let controls = UIStackView(arrangedSubviews: [platformScroll, aiControl])
+        controls.axis = .vertical
+        controls.spacing = Theme.Space.sm
+        controls.translatesAutoresizingMaskIntoConstraints = false
+        headerContainer.addSubview(controls)
 
         headerHairline.backgroundColor = Theme.hairline
         headerHairline.translatesAutoresizingMaskIntoConstraints = false
@@ -198,10 +222,20 @@ final class SearchViewController: UIViewController {
             clearButton.widthAnchor.constraint(equalToConstant: 44),
             clearButton.heightAnchor.constraint(equalToConstant: 44),
 
-            scopeControl.topAnchor.constraint(equalTo: searchPillView.bottomAnchor, constant: Theme.Space.md),
-            scopeControl.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor, constant: Theme.Space.lg),
-            scopeControl.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor, constant: -Theme.Space.lg),
-            scopeControl.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -Theme.Space.md),
+            controls.topAnchor.constraint(equalTo: searchPillView.bottomAnchor, constant: Theme.Space.md),
+            controls.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
+            controls.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
+            controls.bottomAnchor.constraint(equalTo: headerContainer.bottomAnchor, constant: -Theme.Space.md),
+
+            platformScroll.heightAnchor.constraint(equalToConstant: 34),
+            platformStack.topAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.topAnchor),
+            platformStack.bottomAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.bottomAnchor),
+            platformStack.leadingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.leadingAnchor, constant: Theme.Space.lg),
+            platformStack.trailingAnchor.constraint(equalTo: platformScroll.contentLayoutGuide.trailingAnchor, constant: -Theme.Space.lg),
+            platformStack.heightAnchor.constraint(equalTo: platformScroll.frameLayoutGuide.heightAnchor),
+
+            aiControl.leadingAnchor.constraint(equalTo: controls.leadingAnchor, constant: Theme.Space.lg),
+            aiControl.trailingAnchor.constraint(equalTo: controls.trailingAnchor, constant: -Theme.Space.lg),
 
             headerHairline.leadingAnchor.constraint(equalTo: headerContainer.leadingAnchor),
             headerHairline.trailingAnchor.constraint(equalTo: headerContainer.trailingAnchor),
@@ -223,31 +257,76 @@ final class SearchViewController: UIViewController {
         }
     }
 
-    private var availableScopes: [SearchScope] {
-        store.pluginCapabilities(of: store.activeMode).contains(.aiSearch)
-            ? [.allModes, .activeMode, .aiSearch]
-            : [.allModes, .activeMode]
+    /// The platforms the chip row offers: every visible one, in the app's group order.
+    private var platformModes: [ModeID] {
+        store.visibleGroups.flatMap { store.visibleModes(in: $0) }
     }
 
-    private func updateScopeTitles() {
-        let scopes = availableScopes
-        if !scopes.contains(scope) {
-            scope = .activeMode
+    private func hasHotSearch(_ mode: ModeID) -> Bool {
+        Self.hotSearchModes.contains(mode) || store.pluginCapabilities(of: mode).contains(.suggest)
+    }
+
+    private func offersAISearch(_ target: SearchTarget) -> Bool {
+        target.mode.map { store.pluginCapabilities(of: $0).contains(.aiSearch) } ?? false
+    }
+
+    /// The chip row, the AI toggle and the placeholder, from `target`.
+    private func updateTargetControls() {
+        if let mode = target.mode, !platformModes.contains(mode) {
+            target = .platform(store.activeMode)
         }
-        scopeControl.removeAllSegments()
-        for (index, option) in scopes.enumerated() {
-            let title = switch option {
-            case .allModes: "全平台聚合"
-            case .activeMode: "仅 \(store.activeMode.label)"
-            case .aiSearch: "AI 找片"
-            }
-            scopeControl.insertSegment(withTitle: title, at: index, animated: false)
+        if !offersAISearch(target) { usesAISearch = false }
+
+        platformStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        let chips: [(SearchTarget, String)] = [(.all, "全部")] + platformModes.map { (.platform($0), $0.label) }
+        for (chipTarget, title) in chips {
+            platformStack.addArrangedSubview(makePlatformChip(title: title, target: chipTarget))
         }
-        scopeControl.selectedSegmentIndex = scopes.firstIndex(of: scope) ?? 0
+
+        aiControl.isHidden = !offersAISearch(target)
+        aiControl.selectedSegmentIndex = usesAISearch ? 1 : 0
+        let placeholder: String
+        switch target {
+        case .all: placeholder = "在所有平台里搜（较慢）"
+        case .platform(let mode): placeholder = usesAISearch ? "用一句话描述想看的剧情或感觉" : "搜索\(mode.label)"
+        }
         searchTextField.attributedPlaceholder = NSAttributedString(
-            string: scope == .aiSearch ? "用一句话描述想看的剧情或感觉" : "搜索视频、短剧、影视、直播、小说与播客",
+            string: placeholder,
             attributes: [.foregroundColor: Theme.textTertiary]
         )
+    }
+
+    private func makePlatformChip(title: String, target chipTarget: SearchTarget) -> UIButton {
+        let selected = chipTarget == target
+        let accent = Theme.accent(for: chipTarget.mode ?? store.activeMode)
+        var config = UIButton.Configuration.filled()
+        config.cornerStyle = .capsule
+        config.baseBackgroundColor = selected ? accent : Theme.surface
+        config.baseForegroundColor = selected ? .white : Theme.textSecondary
+        config.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 14, bottom: 6, trailing: 14)
+        var titleAttributes = AttributeContainer()
+        titleAttributes.font = UIFont.systemFont(ofSize: 14, weight: selected ? .semibold : .medium)
+        config.attributedTitle = AttributedString(title, attributes: titleAttributes)
+        let button = UIButton(configuration: config)
+        button.accessibilityTraits = selected ? [.button, .selected] : .button
+        button.addAction(UIAction { [weak self] _ in self?.selectTarget(chipTarget) }, for: .touchUpInside)
+        return button
+    }
+
+    /// A chip, or a hot word from another platform: the hot list and the search follow the platform.
+    private func selectTarget(_ newTarget: SearchTarget, search: Bool = true) {
+        guard newTarget != target else { return }
+        target = newTarget
+        updateTargetControls()
+        switch newTarget {
+        case .all: loadHot(for: platformModes.filter(hasHotSearch))
+        case .platform(let mode): loadHot(for: [mode])
+        }
+        if search, !submittedQuery.isEmpty {
+            submitSearch(submittedQuery)
+        } else {
+            rebuildSections()
+        }
     }
 
     // MARK: - Collection View
@@ -473,10 +552,7 @@ final class SearchViewController: UIViewController {
             if !store.recentSearches.isEmpty {
                 built.append(.recent(store.recentSearches))
             }
-            let trends = buildHotTrends()
-            if !trends.isEmpty {
-                built.append(.hotTrends(trends))
-            }
+            built.append(contentsOf: hotSections())
         } else if trimmed == submittedQuery {
             if isSearching {
                 built.append(.message(.loading))
@@ -485,16 +561,16 @@ final class SearchViewController: UIViewController {
             } else if results.isEmpty, aiAnswer.isEmpty {
                 built.append(.message(.empty("没有找到「\(trimmed)」相关内容")))
             }
-            if !isSearching, !aiAnswer.isEmpty {
-                built.append(.aiAnswer(aiAnswer, mode: store.activeMode))
+            if !isSearching, !aiAnswer.isEmpty, let mode = target.mode {
+                built.append(.aiAnswer(aiAnswer, mode: mode))
             }
             for data in results {
-                built.append(.results(data, isSingleScope: scope != .allModes))
+                built.append(.results(data, isSingleScope: target != .all))
                 if data.items.isEmpty, !data.errorMessage.isEmpty {
                     built.append(.message(.failed(
                         text: data.errorMessage, action: Self.action(forCode: data.errorCode), source: data.source
                     )))
-                } else if scope == .activeMode, !data.nextCursor.isEmpty {
+                } else if target != .all, !usesAISearch, !data.nextCursor.isEmpty {
                     built.append(.message(loadingMoreId == data.id ? .loading : .loadMore(sectionId: data.id)))
                 }
             }
@@ -506,10 +582,22 @@ final class SearchViewController: UIViewController {
         collectionView.reloadData()
     }
 
-    private func buildHotTrends() -> [HotTrendItem] {
-        let active = store.activeMode
-        return hotKeywords.enumerated().map { idx, keyword in
-            HotTrendItem(rank: idx + 1, keyword: keyword, platformLabel: active.label, mode: active)
+    /// One platform: its whole hot list, or a note that it has none. 全部: each platform's top few.
+    private func hotSections() -> [SearchSection] {
+        func items(_ mode: ModeID, limit: Int) -> [HotTrendItem] {
+            (hotByMode[mode] ?? []).prefix(limit).enumerated().map { HotTrendItem(rank: $0 + 1, keyword: $1, mode: mode) }
+        }
+        switch target {
+        case .platform(let mode):
+            let list = items(mode, limit: .max)
+            if !list.isEmpty { return [.hotTrends(mode: mode, items: list, isPreview: false)] }
+            if hotLoading.contains(mode) || usesAISearch { return [] }
+            return [.message(.empty("\(mode.label)没有热搜榜，直接输入关键词搜索"))]
+        case .all:
+            return platformModes.filter(hasHotSearch).compactMap { mode in
+                let list = items(mode, limit: Self.previewCount)
+                return list.isEmpty ? nil : .hotTrends(mode: mode, items: list, isPreview: true)
+            }
         }
     }
 
@@ -529,21 +617,28 @@ final class SearchViewController: UIViewController {
         return .failed(text: error.localizedDescription, action: .retry, source: source)
     }
 
-    /// The core's hot keywords and recent queries for the active mode (GET /api/v1/search/suggest with q="").
-    private func loadHotAndRecent() {
-        hotTask?.cancel()
-        let mode = store.activeMode
-        hotTask = Task { [weak self] in
-            guard let self else { return }
-            if self.store.usesMockData {
-                self.hotKeywords = (try? await self.store.media().hotKeywords(for: mode)) ?? []
-            } else if let reply = try? await self.store.client().suggest(query: "", mode: CoreModeID(mode)) {
-                guard !Task.isCancelled else { return }
-                self.hotKeywords = reply.hot
-                self.store.updateRecentSearches(reply.recent)
+    /// Each platform's hot keywords, and the recent queries, from GET /api/v1/search/suggest with q="";
+    /// a platform loads once per screen, all of them in parallel.
+    private func loadHot(for modes: [ModeID]) {
+        let wanted = modes.filter { hotByMode[$0] == nil && !hotLoading.contains($0) }
+        guard !wanted.isEmpty else { return }
+        hotLoading.formUnion(wanted)
+        for mode in wanted {
+            Task { [weak self] in
+                guard let self else { return }
+                var hot: [String] = []
+                if self.store.usesMockData {
+                    hot = (try? await self.store.media().hotKeywords(for: mode)) ?? []
+                } else if let reply = try? await self.store.client().suggest(query: "", mode: CoreModeID(mode)) {
+                    hot = reply.hot
+                    self.store.updateRecentSearches(reply.recent)
+                }
+                self.hotLoading.remove(mode)
+                self.hotByMode[mode] = hot
+                if self.currentQuery.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    self.rebuildSections()
+                }
             }
-            guard !Task.isCancelled else { return }
-            self.rebuildSections()
         }
     }
 
@@ -551,8 +646,8 @@ final class SearchViewController: UIViewController {
     private func scheduleSuggestions(for query: String) {
         suggestTask?.cancel()
         suggestions = []
-        guard !query.isEmpty, !store.usesMockData else { return }
-        let mode = store.activeMode
+        guard !query.isEmpty, !store.usesMockData, !usesAISearch else { return }
+        let mode = target.mode ?? store.activeMode
         suggestTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(250))
             guard !Task.isCancelled, let self,
@@ -564,7 +659,7 @@ final class SearchViewController: UIViewController {
         }
     }
 
-    /// Searches every mode, or only the active one (GET /api/v1/search); a newer query or scope cancels it.
+    /// Searches the chosen platform, or every one (GET /api/v1/search); a newer query or target cancels it.
     private func submitSearch(_ query: String) {
         searchTask?.cancel()
         suggestTask?.cancel()
@@ -579,24 +674,21 @@ final class SearchViewController: UIViewController {
             return
         }
         isSearching = true
-        let scope = scope
-        let active = store.activeMode
-        if scope != .aiSearch {
+        let mode = target.mode
+        let asksAI = usesAISearch
+        if !asksAI {
             store.addRecentSearch(query)
         }
         searchTask = Task { [weak self] in
             guard let self else { return }
             do {
-                switch scope {
-                case .aiSearch:
-                    let found = try await self.store.aiSearch(prompt: query, in: active)
+                if asksAI, let mode {
+                    let found = try await self.store.aiSearch(prompt: query, in: mode)
                     guard !Task.isCancelled else { return }
                     self.aiAnswer = found.answer
                     self.results = found.section.items.isEmpty ? [] : [found.section]
-                case .allModes, .activeMode:
-                    let sections = try await self.store.media().search(
-                        query: query, mode: scope == .activeMode ? active : nil, cursor: ""
-                    )
+                } else {
+                    let sections = try await self.store.media().search(query: query, mode: mode, cursor: "")
                     guard !Task.isCancelled else { return }
                     self.results = sections
                 }
@@ -644,7 +736,7 @@ final class SearchViewController: UIViewController {
             loadMore(sectionId: sectionId)
         case .failed(_, let action, let source):
             switch action {
-            case .login: router.openAccounts(highlighting: source ?? store.activeMode, from: self)
+            case .login: router.openAccounts(highlighting: source ?? target.mode ?? store.activeMode, from: self)
             case .proxy: router.openAccounts(highlighting: nil, from: self)
             case .companion: router.openCompanion(from: self)
             default: submitSearch(submittedQuery)
@@ -686,10 +778,9 @@ final class SearchViewController: UIViewController {
         applyQuery("", commitRecent: false)
     }
 
-    @objc private func handleScopeChanged() {
-        let scopes = availableScopes
-        scope = scopes.indices.contains(scopeControl.selectedSegmentIndex) ? scopes[scopeControl.selectedSegmentIndex] : .allModes
-        updateScopeTitles()
+    @objc private func handleAIScopeChanged() {
+        usesAISearch = aiControl.selectedSegmentIndex == 1
+        updateTargetControls()
         if !submittedQuery.isEmpty {
             submitSearch(submittedQuery)
         } else {
@@ -697,21 +788,20 @@ final class SearchViewController: UIViewController {
         }
     }
 
+    /// Switching platform in the app points an unfinished search at the new platform; 全部 stays.
     @objc private func handleModeDidChange() {
-        updateScopeTitles()
         updateSearchPillChrome(focused: searchTextField.isFirstResponder)
-        loadHotAndRecent()
-        if scope != .allModes, !submittedQuery.isEmpty {
-            submitSearch(submittedQuery)
-        } else {
-            rebuildSections()
-        }
+        guard target != .all else { return }
+        selectTarget(.platform(store.activeMode), search: target.mode != store.activeMode)
     }
 
-    /// Installing or uninstalling a plugin reloads the modes, which may add or drop AI 找片.
+    /// Hiding a platform or installing a plugin changes the chips, and may add or drop AI 找片.
     @objc private func handleSettingsDidChange() {
-        guard availableScopes.count != scopeControl.numberOfSegments else { return }
-        updateScopeTitles()
+        let chips = platformStack.arrangedSubviews.count
+        let hadAI = !aiControl.isHidden
+        guard chips != platformModes.count + 1 || hadAI != offersAISearch(target) else { return }
+        updateTargetControls()
+        rebuildSections()
     }
 
     @objc private func handleAudioDidChange() {
@@ -777,7 +867,7 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
                 rank: 0,
                 keyword: words[indexPath.item],
                 platformLabel: indexPath.item == 0 ? "搜索" : "",
-                accent: Theme.accent(for: store.activeMode),
+                accent: Theme.accent(for: target.mode ?? store.activeMode),
                 isFirst: indexPath.item == 0,
                 isLast: indexPath.item == words.count - 1
             )
@@ -796,12 +886,12 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
                 withReuseIdentifier: SearchMessageCell.reuseId,
                 for: indexPath
             ) as? SearchMessageCell else { return UICollectionViewCell() }
-            cell.configure(message: message, accent: Theme.accent(for: store.activeMode)) { [weak self] in
+            cell.configure(message: message, accent: Theme.accent(for: target.mode ?? store.activeMode)) { [weak self] in
                 self?.performMessageAction(message)
             }
             return cell
 
-        case .hotTrends(let trends):
+        case .hotTrends(let mode, let trends, _):
             guard let cell = collectionView.dequeueReusableCell(
                 withReuseIdentifier: HotTrendRowCell.reuseId,
                 for: indexPath
@@ -810,8 +900,8 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             cell.configure(
                 rank: item.rank,
                 keyword: item.keyword,
-                platformLabel: item.platformLabel,
-                accent: Theme.accent(for: store.activeMode),
+                platformLabel: "",
+                accent: Theme.accent(for: mode),
                 isFirst: indexPath.item == 0,
                 isLast: indexPath.item == trends.count - 1
             )
@@ -907,14 +997,19 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             }
             return header
 
-        case .hotTrends:
+        case .hotTrends(let mode, _, let isPreview):
             guard let header = collectionView.dequeueReusableSupplementaryView(
                 ofKind: kind,
                 withReuseIdentifier: ShelfSectionHeaderView.reuseId,
                 for: indexPath
             ) as? ShelfSectionHeaderView else { return UICollectionReusableView() }
-            let subtitle = scope == .allModes ? "全平台实时热搜" : store.activeMode.label
-            header.configure(title: "热搜趋势", subtitle: subtitle)
+            if isPreview {
+                header.configure(title: "\(mode.label)热搜", actionTitle: "查看全部", accent: Theme.accent(for: mode)) { [weak self] in
+                    self?.selectTarget(.platform(mode))
+                }
+            } else {
+                header.configure(title: "热搜榜", subtitle: mode.label)
+            }
             return header
 
         case .results(let data, _):
@@ -938,8 +1033,9 @@ extension SearchViewController: UICollectionViewDataSource, UICollectionViewDele
             guard words.indices.contains(indexPath.item) else { return }
             applyQuery(words[indexPath.item], commitRecent: true)
 
-        case .hotTrends(let trends):
+        case .hotTrends(let mode, let trends, _):
             guard trends.indices.contains(indexPath.item) else { return }
+            selectTarget(.platform(mode), search: false)
             applyQuery(trends[indexPath.item].keyword, commitRecent: true)
 
         case .suggestions(let words):
