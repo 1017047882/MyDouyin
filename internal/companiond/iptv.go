@@ -1,17 +1,20 @@
 package companiond
 
 import (
+	"cmp"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -98,6 +101,43 @@ func (v *iptv) channels() []live.Channel {
 	if store, err := live.NewFollowStore(filepath.Join(v.dir, "live-follows.json")); err == nil {
 		rooms = append(rooms, store.List()...)
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	sources := []func(context.Context) []live.Channel{v.douyinRooms, v.biliRooms,
+		func(ctx context.Context) []live.Channel {
+			return directory(ctx, live.PlatformHuya, "https://www.huya.com/cache.php?m=LiveList&do=getLiveListByPage&page=1")
+		},
+		func(ctx context.Context) []live.Channel {
+			return directory(ctx, live.PlatformDouyu, "https://www.douyu.com/gapi/rkc/directory/mixList/0_0/1")
+		}}
+	type result struct {
+		index    int
+		channels []live.Channel
+	}
+	results := make(chan result, len(sources))
+	batches := make([][]live.Channel, len(sources))
+	for i, source := range sources {
+		go func() { results <- result{i, source(ctx)} }()
+	}
+collect:
+	for range sources {
+		select {
+		case r := <-results:
+			batches[r.index] = r.channels
+		case <-ctx.Done():
+			break collect
+		}
+	}
+	for _, batch := range batches {
+		rooms = append(rooms, batch...)
+	}
+	v.rooms = rooms
+	v.expires = time.Now().Add(time.Minute)
+	return rooms
+}
+
+func (v *iptv) douyinRooms(_ context.Context) []live.Channel {
+	var rooms []live.Channel
 	client, err := dy.NewAt(v.dir, http.DefaultTransport.(*http.Transport).Clone())
 	if err == nil {
 		add := func(videos []dy.Video, group string) {
@@ -116,9 +156,8 @@ func (v *iptv) channels() []live.Channel {
 			add(hot, "抖音热门")
 		}
 	}
-	v.rooms = rooms
-	v.expires = time.Now().Add(time.Minute)
 	return rooms
+
 }
 
 func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
@@ -128,7 +167,7 @@ func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
 	}
 	list := r.PathValue("list")
 	switch list {
-	case "all.m3u", "live.m3u", "douyin.m3u", "follow.m3u":
+	case "all.m3u", "live.m3u", "douyin.m3u", "bilibili.m3u", "huya.m3u", "douyu.m3u", "follow.m3u":
 	default:
 		http.NotFound(w, r)
 		return
@@ -141,9 +180,18 @@ func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
 		if !live.IsLivePlatform(ch.Platform) || !roomPattern.MatchString(ch.RoomID) {
 			continue
 		}
-		if list == "douyin.m3u" && ch.Platform != live.PlatformDouyin || list == "follow.m3u" && ch.Group == "抖音热门" {
-			continue
+		switch list {
+		case "all.m3u", "live.m3u":
+		case "follow.m3u":
+			if hotGroup(ch.Group) {
+				continue
+			}
+		default:
+			if list != string(ch.Platform)+".m3u" {
+				continue
+			}
 		}
+
 		id := string(ch.Platform) + "/" + ch.RoomID
 		if seen[id] {
 			continue
@@ -154,7 +202,7 @@ func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
 			name = id
 		}
 		group := string(ch.Platform)
-		if ch.Group == "抖音热门" || ch.Group == "抖音关注" {
+		if hotGroup(ch.Group) || ch.Group == "抖音关注" || ch.Group == "哔哩哔哩关注" {
 			group = ch.Group
 		}
 		fmt.Fprintf(&out, "#EXTINF:-1 tvg-id=%q group-title=%q,%s\nhttp://%s/iptv/%s/%s\n", id, group, name, r.Host, v.sign(id), id)
@@ -179,7 +227,7 @@ func (v *iptv) play(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "client unavailable", 503)
 		return
 	}
-	hub, err := livehub.New(livehub.Config{Douyin: client, Bili: bili.New(bili.Config{ProfileDir: v.dir, Direct: true})})
+	hub, err := livehub.New(livehub.Config{HuyaCookies: v.cookies("huya"), DouyuCookies: v.cookies("douyu"), Douyin: client, Bili: bili.New(bili.Config{ProfileDir: v.dir, Direct: true})})
 	if err != nil {
 		http.Error(w, "hub unavailable", 503)
 		return
@@ -187,11 +235,113 @@ func (v *iptv) play(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
 	defer cancel()
 	plan, err := hub.ResolveStream(ctx, live.StreamRequest{Platform: platform, RoomID: room})
-	target, e := url.Parse(plan.HlsURL)
+	target, e := url.Parse(cmp.Or(plan.HlsURL, plan.FlvURL))
 	if err != nil || e != nil || target.Hostname() == "" || (target.Scheme != "https" && target.Scheme != "http") {
-		http.Error(w, "no active HLS stream", 503)
+		http.Error(w, "no active stream", 503)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	http.Redirect(w, r, target.String(), http.StatusFound)
+}
+
+func hotGroup(group string) bool {
+	switch group {
+	case "抖音热门", "哔哩哔哩热门", "虎牙热门", "斗鱼热门":
+		return true
+	}
+	return false
+}
+
+func (v *iptv) cookies(platform string) func() string {
+	return func() string {
+		data, err := os.ReadFile(filepath.Join(v.dir, platform+"-cookies.json"))
+		var cookies []dy.Cookie
+		if err != nil || json.Unmarshal(data, &cookies) != nil {
+			return ""
+		}
+		req := http.Request{Header: make(http.Header)}
+		for _, c := range cookies {
+			req.AddCookie(&http.Cookie{Name: c.Name, Value: c.Value})
+		}
+		return req.Header.Get("Cookie")
+	}
+}
+
+func (v *iptv) biliRooms(ctx context.Context) []live.Channel {
+	client := bili.New(bili.Config{ProfileDir: v.dir, Direct: true})
+	var rooms []live.Channel
+	add := func(rows []bili.LiveRoom, group string) {
+		for _, r := range rows {
+			if r.RoomID > 0 {
+				rooms = append(rooms, live.Channel{Platform: live.PlatformBili, RoomID: strconv.FormatInt(r.RoomID, 10), Name: cmp.Or(r.UName, r.Title), Group: group})
+			}
+		}
+	}
+	if _, err := os.Stat(filepath.Join(v.dir, "bilibili-session.json")); err == nil {
+		for page := 1; page <= 10; page++ {
+			rows, more, err := client.LiveFollowing(ctx, page)
+			if err != nil {
+				break
+			}
+			add(rows, "哔哩哔哩关注")
+			if !more {
+				break
+			}
+		}
+	}
+	rows, _, _ := client.LiveRecommend(ctx, 1)
+	add(rows, "哔哩哔哩热门")
+	return rooms
+}
+
+func directory(ctx context.Context, p live.Platform, endpoint string) []live.Channel {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
+	if err != nil {
+		return nil
+	}
+	req.Header.Set("User-Agent", live.DesktopUA)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		return nil
+	}
+	return decodeDirectory(p, io.LimitReader(resp.Body, 4<<20))
+}
+
+func decodeDirectory(p live.Platform, r io.Reader) []live.Channel {
+	var payload struct {
+		Data struct {
+			Datas []struct {
+				ProfileRoom    json.Number
+				Nick, RoomName string
+			}
+			RL []struct {
+				Rid    json.Number
+				NN, RN string
+			}
+		}
+	}
+	if json.NewDecoder(r).Decode(&payload) != nil {
+		return nil
+	}
+	var rooms []live.Channel
+	add := func(id json.Number, name, group string) {
+		if n, err := id.Int64(); err == nil && n > 0 && len(rooms) < 20 {
+			rooms = append(rooms, live.Channel{Platform: p, RoomID: id.String(), Name: name, Group: group})
+		}
+	}
+	switch p {
+	case live.PlatformHuya:
+		for _, row := range payload.Data.Datas {
+			add(row.ProfileRoom, cmp.Or(row.Nick, row.RoomName), "虎牙热门")
+		}
+	case live.PlatformDouyu:
+		for _, row := range payload.Data.RL {
+			add(row.Rid, cmp.Or(row.NN, row.RN), "斗鱼热门")
+		}
+	}
+	return rooms
 }

@@ -26,3 +26,20 @@ func TestIPTV(t *testing.T) {
 		}
 	}
 }
+
+func TestMultiPlatformIPTV(t *testing.T) {
+	rooms := []live.Channel{{Platform: live.PlatformBili, RoomID: "8", Group: "哔哩哔哩关注"}, {Platform: live.PlatformBili, RoomID: "9", Group: "哔哩哔哩热门"}}
+	rooms = append(rooms, decodeDirectory(live.PlatformHuya, strings.NewReader(`{"data":{"datas":[{"profileRoom":"8","nick":"主播"}]}}`))...)
+	rooms = append(rooms, decodeDirectory(live.PlatformDouyu, strings.NewReader(`{"data":{"rl":[{"rid":8,"nn":"主播"},{"rid":0}]}}`))...)
+	v := iptv{key: "test", expires: time.Now().Add(time.Minute), rooms: rooms}
+	for list, want := range map[string]int{"all": 4, "follow": 1, "bilibili": 2, "huya": 1, "douyu": 1} {
+		r := httptest.NewRequest("GET", "http://nas/", nil)
+		r.SetPathValue("list", list+".m3u")
+		r.SetPathValue("key", v.sign("playlist"))
+		w := httptest.NewRecorder()
+		v.playlist(w, r)
+		if w.Code != 200 || strings.Count(w.Body.String(), "#EXTINF:") != want || list == "follow" && strings.Contains(w.Body.String(), "热门") {
+			t.Fatal(list, w.Body.String())
+		}
+	}
+}
