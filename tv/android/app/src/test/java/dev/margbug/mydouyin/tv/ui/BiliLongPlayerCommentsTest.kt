@@ -116,6 +116,14 @@ class BiliLongPlayerCommentsTest {
                     }
                     "/api/v1/play" -> {
                         val req = CoreJson.decodeFromString(PlayRequest.serializer(), request.body.readUtf8())
+                        if (req.routeId == "season") {
+                            val season = PlaySession(
+                                "season", Mode.BILI, req.id, streamUrl = server.url("/video.mp4").toString(),
+                                episodes = listOf(Episode(0, "BVfirst"), Episode(1, req.id, ref = 11)),
+                                currentEpisodeIndex = if (req.episodeId == "11") 1 else 0,
+                            )
+                            return MockResponse().setBody(CoreJson.encodeToString(season))
+                        }
                         val nextSession = PlaySession(
                             sessionId = "s-bili-${req.id}-${req.episodeIndex}",
                             source = Mode.BILI,
@@ -179,6 +187,21 @@ class BiliLongPlayerCommentsTest {
             ShadowLooper.idleMainLooper()
             composeRule.waitForIdle()
         }
+    }
+
+    @Test
+    fun switchingFromPartsToSeasonKeepsVideoAndPosition() {
+        val vm = createReadyVm()
+        val session = PlaySession(
+            "parts", Mode.BILI, "BVsecond", streamUrl = server.url("/video.mp4").toString(),
+            episodes = listOf(Episode(0, "11", ref = 11)),
+        )
+        vm.intent(UiIntent.PlayLong(live = false))
+        vm.playback.applyOpenedState(session, PlayRequest(Mode.BILI, session.id), startAtSec = 48)
+        vm.switchRoute("season")
+        waitForCondition { vm.playback.session?.sessionId == "season" }
+        assertEquals(1, vm.playback.session?.currentEpisodeIndex)
+        assertEquals(48_000L, vm.playback.positionMs())
     }
 
     @Test

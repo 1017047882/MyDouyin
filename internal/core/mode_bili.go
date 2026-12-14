@@ -964,23 +964,37 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 	}
 	episodes := biliPartEpisodes(d)
 	part := min(max(req.EpisodeIndex, 0), max(len(d.Pages)-1, 0))
-	cur := part
+	inSeason := t.collection.ID == 0 && req.RouteID == biliRouteSeason && hasSeason
+	cur := 0
+	cid, _ := strconv.ParseInt(req.EpisodeID, 10, 64)
 	if t.collection.ID > 0 {
 		part = 0
-	} else if req.RouteID == biliRouteSeason && hasSeason {
+	} else if inSeason {
 		episodes = biliSeasonEpisodes(d.Season)
-		idx := min(max(req.EpisodeIndex, 0), len(d.Season.Episodes)-1)
-		if se := d.Season.Episodes[idx]; se.BVID != "" && se.BVID != bvid {
+		// Explicit season picks carry a BVID. Switching from 选集 carries
+		// the playing part's CID, whose index has no meaning in the season.
+		cur = min(max(req.EpisodeIndex, 0), len(episodes)-1)
+		part = 0
+		for i, se := range d.Season.Episodes {
+			picked := req.EpisodeID != "" && se.BVID == req.EpisodeID
+			current := se.BVID == bvid || (d.AID > 0 && se.AID == d.AID)
+			if picked || (cid > 0 && current) {
+				cur = i
+				break
+			}
+		}
+		if se := d.Season.Episodes[cur]; se.BVID != "" && se.BVID != bvid {
 			if d, err = b.detail(ctx, se.BVID); err != nil {
 				return PlaySession{}, err
 			}
 		}
-		part, cur = 0, idx
 		routes[0].Active, routes[1].Active = false, true
-	} else if req.EpisodeID != "" {
+	}
+	if cid > 0 && t.collection.ID == 0 {
 		for i, p := range d.Pages {
-			if strconv.FormatInt(p.CID, 10) == req.EpisodeID {
-				part, cur = i, i
+			if p.CID == cid {
+				part = i
+				break
 			}
 		}
 	}
@@ -988,6 +1002,11 @@ func (b *biliMode) playVideo(ctx context.Context, scope *PlayScope, t biliTarget
 		return PlaySession{}, ErrUpstream(errors.New("这个视频没有可播放的分P"))
 	}
 	pg := d.Pages[part]
+	if inSeason {
+		episodes[cur].ID, episodes[cur].Ref = d.BVID, pg.CID
+	} else {
+		cur = part
+	}
 	b.rememberRef(pg.CID, d.AID, pg.CID)
 
 	var (
