@@ -132,6 +132,8 @@ data class FeedState(
     val load: Load<FeedPage> = Load.Loading,
     val filter: Map<String, String> = emptyMap(),
     val loadingMore: Boolean = false,
+    /** A first page is being re-fetched behind the one on screen. */
+    val refreshing: Boolean = false,
 )
 
 data class CommentsState(
@@ -1427,7 +1429,42 @@ class AppViewModel internal constructor(
 
     fun reloadFeed() {
         val ch = channelId ?: return
-        loadFeed(mode, ch, feeds[feedKey(mode, ch)]?.filter ?: emptyMap())
+        val st = feeds[feedKey(mode, ch)]
+        if (st?.load is Load.Ready) refreshFeed(mode, ch) else loadFeed(mode, ch, st?.filter ?: emptyMap())
+    }
+
+    /** Re-fetches the first page while the current one stays up, so a refresh never blanks the list. */
+    private fun refreshFeed(m: Mode, channel: String) {
+        val c = client ?: return
+        val key = feedKey(m, channel)
+        val st = feeds[key] ?: return
+        if (st.refreshing) return
+        // Dropping loadingMore makes an append still in flight stand down instead of landing on the new page.
+        feeds[key] = st.copy(refreshing = true, loadingMore = false)
+        viewModelScope.launch {
+            val r = runCatching { c.feed(m, channel, "", st.filter) }
+            val now = feeds[key]?.takeIf { it.refreshing } ?: return@launch
+            feeds[key] = r.fold(
+                { FeedState(Load.Ready(it), now.filter) },
+                {
+                    showError(it)
+                    now.copy(refreshing = false)
+                },
+            )
+        }
+    }
+
+    /** Whether the current top tab is re-fetching behind the page on screen. */
+    val browseRefreshing: Boolean
+        get() = currentChannel()?.let { feeds[feedKey(mode, it.id)] }?.refreshing == true
+
+    /** Steps to the neighbouring top tab, [step] -1 for the previous and +1 for the next; false at either end. */
+    fun stepChannel(step: Int): Boolean {
+        val tabs = channels.valueOrNull.orEmpty()
+        val at = tabs.indexOfFirst { it.id == channelId }
+        val next = tabs.getOrNull(at + step)?.takeIf { at >= 0 } ?: return false
+        selectChannel(next)
+        return true
     }
 
     fun setFilter(key: String, value: String) {
@@ -1460,7 +1497,7 @@ class AppViewModel internal constructor(
         val key = feedKey(m, channel)
         val st = feeds[key] ?: return
         val pageNow = st.load.valueOrNull ?: return
-        if (!pageNow.hasMore || st.loadingMore) return
+        if (!pageNow.hasMore || st.loadingMore || st.refreshing) return
         val pending = st.copy(loadingMore = true)
         feeds[key] = pending
         viewModelScope.launch {

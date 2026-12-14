@@ -106,7 +106,15 @@ internal fun PhoneShell(
                     .weight(1f)
                     .fillMaxWidth(),
             ) {
-                CompositionLocalProvider(LocalCompactTouch provides true, content = content)
+                // Always composed, so switching pages keeps ContentPane's saved feed scroll positions.
+                PhoneFeedGestures(
+                    enabled = vm.page == Page.FEED,
+                    refreshing = vm.page == Page.FEED && vm.browseRefreshing,
+                    onRefresh = vm::refreshCurrentBrowseList,
+                    onSwipeTab = { vm.stepChannel(it) },
+                ) {
+                    CompositionLocalProvider(LocalCompactTouch provides true, content = content)
+                }
             }
         }
 
