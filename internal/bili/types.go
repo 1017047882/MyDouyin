@@ -825,6 +825,17 @@ type DynamicCommentInteractions interface {
 	LikeCommentByType(ctx context.Context, commentType int, oid, rpid int64, like bool) error
 }
 
+// SearchOrder is the order parameter for video searches.
+type SearchOrder string
+
+const (
+	SearchDefault   SearchOrder = "totalrank"
+	SearchViews     SearchOrder = "click"
+	SearchNewest    SearchOrder = "pubdate"
+	SearchDanmaku   SearchOrder = "dm"
+	SearchFavorites SearchOrder = "stow"
+)
+
 // Service defines the Bilibili operations consumed by the UI layer.
 type Service interface {
 	// Read feeds & metadata
@@ -834,6 +845,7 @@ type Service interface {
 	Popular(ctx context.Context, page int) ([]Video, bool, error)
 	Ranking(ctx context.Context, rid int) ([]Video, error)
 	Search(ctx context.Context, keyword string, page int) ([]Video, bool, error)
+	SearchWithOrder(ctx context.Context, keyword string, page int, order SearchOrder) ([]Video, bool, error)
 	Suggest(ctx context.Context, term string) ([]string, error)
 	HotSearch(ctx context.Context) ([]HotWord, error)
 	VideoDetail(ctx context.Context, bvid string) (VideoDetail, error)

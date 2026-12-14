@@ -1054,6 +1054,26 @@ func (a *app) biliSearchView(c *ui.Context, b *biliApp, p *biliPage) {
 				a.biliGridDensityBar(c, "search")
 			}
 		})
+		if p.searchTab == biliSearchTabVideo {
+			ui.Row(c.Key("bsrch-order")).Padding(2, inset, 8, inset).Gap(8).Children(func() {
+				for _, opt := range []struct {
+					order bili.SearchOrder
+					label string
+				}{
+					{bili.SearchDefault, "综合排序"},
+					{bili.SearchViews, "最多播放"},
+					{bili.SearchNewest, "最新发布"},
+					{bili.SearchDanmaku, "最多弹幕"},
+					{bili.SearchFavorites, "最多收藏"},
+				} {
+					active := opt.order == p.searchOrder
+					if a.biliPill(c, "bsrch-order:"+string(opt.order), opt.label, active) && !active {
+						p.searchOrder = opt.order
+						a.biliLoadSearch(p, true)
+					}
+				}
+			})
+		}
 		ui.Box(c).FillWidth().Height(1).Background(pal.hairline)
 	})
 

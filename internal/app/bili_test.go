@@ -166,6 +166,10 @@ func (s *stubBiliService) Search(ctx context.Context, keyword string, page int) 
 	return nil, false, nil
 }
 
+func (s *stubBiliService) SearchWithOrder(ctx context.Context, keyword string, page int, order bili.SearchOrder) ([]bili.Video, bool, error) {
+	return s.Search(ctx, keyword, page)
+}
+
 func (s *stubBiliService) Suggest(ctx context.Context, term string) ([]string, error) {
 	s.mu.Lock()
 	fn := s.suggestFn
@@ -904,6 +908,42 @@ func TestBiliModeSwitchLazyInitAndPersistence(t *testing.T) {
 	if reloaded.mode != modeBili {
 		t.Fatalf("reloaded mode = %v, want modeBili", reloaded.mode)
 	}
+}
+
+type orderedBiliSearch struct{ *stubBiliService }
+
+func (s orderedBiliSearch) SearchWithOrder(_ context.Context, keyword string, page int, order bili.SearchOrder) ([]bili.Video, bool, error) {
+	title := fmt.Sprintf("%s-%s-%d", keyword, order, page)
+	return []bili.Video{{BVID: title, Title: title}}, page == 1, nil
+}
+
+func TestBiliVideoSearchSort(t *testing.T) {
+	a, tt, _ := newBiliTestApp(t, orderedBiliSearch{&stubBiliService{}})
+	a.switchMode(modeBili)
+	a.biliSearch("猫")
+	waitUntil(t, a, tt, "default order", func() bool { return tt.HasText("猫-totalrank-1") })
+	for _, tab := range []string{"番剧/影视", "直播", "UP 主", "视频"} {
+		if err := tt.Click(tab); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		if tt.HasText("综合排序") != (tab == "视频") {
+			t.Fatalf("unexpected sort bar on %s: %q", tab, tt.Texts())
+		}
+	}
+	for _, opt := range []struct{ label, order string }{
+		{"最多播放", "click"}, {"最新发布", "pubdate"}, {"最多弹幕", "dm"}, {"最多收藏", "stow"},
+	} {
+		if err := tt.Click(opt.label); err != nil {
+			t.Fatal(err)
+		}
+		waitUntil(t, a, tt, opt.label, func() bool { return tt.HasText("猫-" + opt.order + "-2") })
+		if !tt.HasText("猫-"+opt.order+"-1") || tt.HasText("猫-totalrank-1") {
+			t.Fatalf("stale or missing results for %s: %q", opt.label, tt.Texts())
+		}
+	}
+	a.biliSearch("狗")
+	waitUntil(t, a, tt, "new keyword resets order", func() bool { return tt.HasText("狗-totalrank-1") })
 }
 
 func TestBiliOriginalHomepagePartitionsRefreshPopularRankSearch(t *testing.T) {

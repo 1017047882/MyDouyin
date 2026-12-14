@@ -195,6 +195,7 @@ type biliPage struct {
 	title       string
 	query       string
 	searchTab   int
+	searchOrder bili.SearchOrder
 	results     *biliVideoList
 	pgcResults  *biliPGCList
 	liveResults *biliLiveList
@@ -971,6 +972,9 @@ func (a *app) biliSearch(raw string) {
 		b.stack = b.stack[:len(b.stack)-1]
 	}
 	if top := b.top(); top != nil && top.kind == biliPageSearch {
+		if top.query != q {
+			top.searchOrder = bili.SearchDefault
+		}
 		top.query = q
 		top.title = "搜索 · " + q
 		top.results.reset()
@@ -1013,6 +1017,7 @@ func (a *app) biliSearchWord(q string) {
 func (a *app) biliPushSearch(b *biliApp, q string) {
 	p := &biliPage{
 		kind:        biliPageSearch,
+		searchOrder: bili.SearchDefault,
 		title:       "搜索 · " + q,
 		query:       q,
 		results:     newBiliVideoList(),
@@ -1164,12 +1169,12 @@ func (a *app) biliLoadSearch(p *biliPage, reset bool) {
 	l.err = ""
 	gen := l.gen
 	reqPage := max(1, l.page)
-	q := p.query
+	q, order := p.query, p.searchOrder
 	svc := b.svc
 
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), biliRequestTimeout)
-		items, hasMore, err := svc.Search(ctx, q, reqPage)
+		items, hasMore, err := svc.SearchWithOrder(ctx, q, reqPage, order)
 		cancel()
 		a.post(func() {
 			if a.bili != b || l.gen != gen {
