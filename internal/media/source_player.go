@@ -239,7 +239,7 @@ func (p *SourcePlayer) Draw(c *ui.Context) ui.Element {
 }
 
 func sourceReaderCandidate(vod bool, proxyURL string, opts StreamOptions) bool {
-	if !vod || opts.SourceReader || opts.SABR != nil {
+	if !vod || opts.SourceReader || opts.ManualReaderFallback || opts.SABR != nil {
 		return false
 	}
 	if opts.DASH == nil {

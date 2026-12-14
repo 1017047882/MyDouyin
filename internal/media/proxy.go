@@ -72,6 +72,9 @@ type StreamOptions struct {
 	preloadHead   bool // a background MP4 probe must not download past its cached prefix
 	// SourceReader uses the Windows file decoder for a VOD that Media Engine rejects.
 	SourceReader bool
+	// ManualReaderFallback leaves the retry to a caller that also manages
+	// alternative renditions, so the same MP4 isn't downloaded twice.
+	ManualReaderFallback bool
 	// FastRates plays a split DASH VOD on macOS above 2×, every picture,
 	// from its two tracks joined in a composition (#284). AVFoundation reads
 	// each track whole before that plays, seconds or minutes for a long video
