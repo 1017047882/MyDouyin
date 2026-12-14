@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 
 @MainActor
@@ -17,7 +18,12 @@ final class NovelReaderViewController: UIViewController {
     private let readingColumn = UIStackView()
     private let chapterTitleLabel = UILabel()
     private let chapterMetaLabel = UILabel()
-    private let bodyTextLabel = UILabel()
+    /// A locked chapter's reason, or the core's font notice.
+    private let noticeLabel = UILabel()
+    private let loadingSpinner = UIActivityIndicatorView(style: .medium)
+    /// One label per paragraph, so TTS can highlight one and progress can name the one on screen.
+    private let paragraphStack = UIStackView()
+    private var paragraphLabels: [UILabel] = []
     private let chapterNavRow = UIStackView()
     private let prevChapterButton = UIButton(type: .system)
     private let nextChapterButton = UIButton(type: .system)
@@ -57,6 +63,16 @@ final class NovelReaderViewController: UIViewController {
 
     private nonisolated(unsafe) var autoScrollTimer: Timer?
 
+    /// The book's chapters from the core's detail (`EpisodeItem.id` is the chapter's item id).
+    private var toc: [EpisodeItem] = []
+    private var loadToken = 0
+    private var isChapterLoading = false
+    private let tts = NativeTTSPlayer()
+    private var spokenParagraph: Int?
+    /// Whether TTS should go on reading once the next chapter has loaded.
+    private var continueTTSAfterLoad = false
+    private var usesCore: Bool { store.coreRepository != nil }
+
     private var accentColor: UIColor { Theme.accent(for: .fanqie) }
     private var paperTheme: ReaderPaperTheme { store.settings.readerPaperTheme }
     private var fontSize: CGFloat { store.settings.readerFontSize }
@@ -69,7 +85,12 @@ final class NovelReaderViewController: UIViewController {
         self.book = book
         self.store = store
         self.currentChapterIndex = max(0, chapterIndex)
-        self.chapterData = store.repository.chapter(for: book, chapterIndex: max(0, chapterIndex))
+        self.chapterData = store.coreRepository == nil
+            ? store.repository.chapter(for: book, chapterIndex: max(0, chapterIndex))
+            : ReadChapterData(
+                bookId: book.id, bookTitle: book.title, author: book.author, chapterIndex: max(0, chapterIndex),
+                totalChapters: max(book.totalEpisodes, 1), title: book.title, wordCount: 0, paragraphs: [], tocTitles: []
+            )
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -96,6 +117,10 @@ final class NovelReaderViewController: UIViewController {
         applyPaperTheme()
         renderChapter(scrollToTop: true)
         setHUDVisible(false, animated: false)
+
+        tts.onParagraphChanged = { [weak self] index in self?.highlightSpokenParagraph(index) }
+        tts.onChapterFinished = { [weak self] in self?.ttsFinishedChapter() }
+        if usesCore { openInitialChapter() }
     }
 
     override func viewDidAppear(_ animated: Bool) {
@@ -107,6 +132,8 @@ final class NovelReaderViewController: UIViewController {
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
         stopAutoScrollTimer()
+        saveProgress()
+        if isBeingDismissed { tts.stop() }
     }
 
     // MARK: - Layout Setup
@@ -122,6 +149,7 @@ final class NovelReaderViewController: UIViewController {
         let tapGesture = UITapGestureRecognizer(target: self, action: #selector(handleCanvasTap(_:)))
         tapGesture.delegate = self
         scrollView.addGestureRecognizer(tapGesture)
+        scrollView.delegate = self
 
         readingColumn.axis = .vertical
         readingColumn.spacing = 18
@@ -135,7 +163,13 @@ final class NovelReaderViewController: UIViewController {
         headerStack.axis = .vertical
         headerStack.spacing = 6
 
-        bodyTextLabel.numberOfLines = 0
+        noticeLabel.numberOfLines = 0
+        noticeLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        noticeLabel.textColor = accentColor
+        noticeLabel.isHidden = true
+
+        paragraphStack.axis = .vertical
+        loadingSpinner.hidesWhenStopped = true
 
         chapterNavRow.axis = .horizontal
         chapterNavRow.distribution = .fillEqually
@@ -151,7 +185,9 @@ final class NovelReaderViewController: UIViewController {
         navSpacer.heightAnchor.constraint(equalToConstant: 12).isActive = true
 
         readingColumn.addArrangedSubview(headerStack)
-        readingColumn.addArrangedSubview(bodyTextLabel)
+        readingColumn.addArrangedSubview(loadingSpinner)
+        readingColumn.addArrangedSubview(noticeLabel)
+        readingColumn.addArrangedSubview(paragraphStack)
         readingColumn.addArrangedSubview(navSpacer)
         readingColumn.addArrangedSubview(chapterNavRow)
 
@@ -249,7 +285,8 @@ final class NovelReaderViewController: UIViewController {
         ttsBanner.translatesAutoresizingMaskIntoConstraints = false
         ttsBannerLabel.font = Theme.Font.tabularMeta(size: 12, weight: .semibold)
         ttsBannerLabel.textColor = .white
-        ttsBannerLabel.text = "♪ 番茄听书中 · 点击右上角停止"
+        ttsBannerLabel.text = ttsBannerText
+        ttsBanner.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(didTapTTSBanner)))
         ttsBannerLabel.translatesAutoresizingMaskIntoConstraints = false
         ttsBanner.addSubview(ttsBannerLabel)
         view.addSubview(ttsBanner)
@@ -511,34 +548,207 @@ final class NovelReaderViewController: UIViewController {
         renderBodyTypography()
     }
 
-    private func renderChapter(scrollToTop: Bool) {
-        chapterData = store.repository.chapter(for: book, chapterIndex: currentChapterIndex)
+    /// Chapter titles for the slider and TOC: the core's episode list, else the catalogue's.
+    private var chapterTitles: [String] {
+        toc.isEmpty ? chapterData.tocTitles : toc.map(\.title)
+    }
 
+    private var chapterCount: Int {
+        max(chapterData.totalChapters, chapterTitles.count, 1)
+    }
+
+    private var hasPrevChapter: Bool {
+        usesCore ? !chapterData.prevItemId.isEmpty : currentChapterIndex > 0
+    }
+
+    private var hasNextChapter: Bool {
+        usesCore ? !chapterData.nextItemId.isEmpty : currentChapterIndex + 1 < chapterTitles.count
+    }
+
+    /// Shows `chapterData`; `scrollToParagraph` lands on a resume point instead of the top.
+    private func renderChapter(scrollToTop: Bool, scrollToParagraph: Int? = nil) {
         chapterTitleLabel.text = chapterData.title
         chapterTitleLabel.font = .systemFont(ofSize: min(fontSize + 6, 30), weight: .bold)
-        chapterMetaLabel.text = "\(chapterData.author) · 本章约 \(chapterData.wordCount) 字"
+        let author = chapterData.author.isEmpty ? book.author : chapterData.author
+        chapterMetaLabel.text = [author, chapterData.wordCount > 0 ? "本章约 \(chapterData.wordCount) 字" : ""]
+            .filter { !$0.isEmpty }.joined(separator: " · ")
+
+        let notice = chapterData.locked && chapterData.notice.isEmpty ? "本章为付费章节，暂时无法阅读" : chapterData.notice
+        noticeLabel.text = notice
+        noticeLabel.isHidden = notice.isEmpty
 
         renderBodyTypography()
 
-        let pct = max(1, Int(round(Double(currentChapterIndex + 1) / Double(max(chapterData.totalChapters, 1)) * 100.0)))
+        let pct = max(1, Int(round(Double(currentChapterIndex + 1) / Double(chapterCount) * 100.0)))
         footerChapterLabel.text = chapterData.title
-        footerProgressLabel.text = "第 \(currentChapterIndex + 1) / \(chapterData.totalChapters) 章 · \(pct)%"
+        footerProgressLabel.text = "第 \(currentChapterIndex + 1) / \(chapterCount) 章 · \(pct)%"
 
-        let maxTocIdx = max(1, chapterData.tocTitles.count - 1)
+        let maxTocIdx = max(1, chapterCount - 1)
         chapterSlider.minimumValue = 0
         chapterSlider.maximumValue = Float(maxTocIdx)
         chapterSlider.value = Float(min(currentChapterIndex, maxTocIdx))
-        sliderPreviewLabel.text = "\(chapterData.title)  (\(currentChapterIndex + 1)/\(chapterData.tocTitles.count))"
+        chapterSlider.isEnabled = !usesCore || !toc.isEmpty
+        sliderPreviewLabel.text = "\(chapterData.title)  (\(currentChapterIndex + 1)/\(chapterCount))"
 
-        prevChapterButton.isEnabled = currentChapterIndex > 0
+        prevChapterButton.isEnabled = hasPrevChapter
         prevChapterButton.alpha = prevChapterButton.isEnabled ? 1 : 0.4
-        nextChapterButton.isEnabled = currentChapterIndex + 1 < chapterData.tocTitles.count
+        nextChapterButton.isEnabled = hasNextChapter
         nextChapterButton.alpha = nextChapterButton.isEnabled ? 1 : 0.4
 
         refreshBookmarkVisual()
 
-        if scrollToTop {
-            scrollView.setContentOffset(.zero, animated: false)
+        if let paragraph = scrollToParagraph, paragraph > 0 {
+            view.layoutIfNeeded()
+            scrollToParagraphLabel(paragraph, animated: false)
+        } else if scrollToTop {
+            scrollView.setContentOffset(CGPoint(x: 0, y: -scrollView.contentInset.top), animated: false)
+        }
+    }
+
+    // MARK: - Core chapters
+
+    /// The chapter the reader opened with: where the book was left (an empty item id lets the core
+    /// resume, paragraph included) unless another chapter was asked for, which maps through the TOC.
+    private func openInitialChapter() {
+        guard let repository = store.coreRepository else { return }
+        let requested = currentChapterIndex
+        let resumes = requested == 0 || requested == max(0, book.episode - 1)
+        if resumes { loadChapter(itemId: "", direction: 0) }
+        let book = book
+        Task { [weak self] in
+            let detail = try? await repository.detail(for: book)
+            guard let self else { return }
+            self.toc = detail?.routes.first?.episodes ?? []
+            if !resumes {
+                let itemId = self.toc.indices.contains(requested) ? self.toc[requested].id : ""
+                self.loadChapter(itemId: itemId, direction: 0)
+            } else if !self.isChapterLoading {
+                self.renderChapter(scrollToTop: false)
+            }
+        }
+    }
+
+    /// Fetches chapter `itemId` ("" for where the book was left) and shows it.
+    private func loadChapter(itemId: String, direction: CGFloat) {
+        guard let repository = store.coreRepository else { return }
+        saveProgress()
+        loadToken += 1
+        let token = loadToken
+        isChapterLoading = true
+        loadingSpinner.startAnimating()
+        let bookId = book.id
+        Task { [weak self] in
+            do {
+                let chapter = try await repository.chapter(bookId: bookId, itemId: itemId)
+                guard let self, token == self.loadToken else { return }
+                self.finishLoading()
+                self.chapterData = chapter
+                self.currentChapterIndex = chapter.chapterIndex
+                self.animateChapterChange(direction: direction, resumeParagraph: itemId.isEmpty ? chapter.resumeParagraph : nil)
+                self.saveProgress()
+                if self.continueTTSAfterLoad {
+                    self.continueTTSAfterLoad = false
+                    self.tts.speak(self.chapterData.paragraphs, from: 0)
+                }
+            } catch {
+                guard let self, token == self.loadToken else { return }
+                self.finishLoading()
+                self.continueTTSAfterLoad = false
+                ToastPresenter.show("章节加载失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
+    }
+
+    private func finishLoading() {
+        isChapterLoading = false
+        loadingSpinner.stopAnimating()
+    }
+
+    private func animateChapterChange(direction: CGFloat, resumeParagraph: Int?) {
+        if isPagedMode && direction != 0 {
+            readingColumn.alpha = 0.2
+            readingColumn.transform = CGAffineTransform(translationX: direction > 0 ? 28 : -28, y: 0)
+            renderChapter(scrollToTop: true)
+            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
+                self.readingColumn.alpha = 1
+                self.readingColumn.transform = .identity
+            }
+        } else {
+            renderChapter(scrollToTop: true, scrollToParagraph: resumeParagraph)
+        }
+    }
+
+    /// The first paragraph whose bottom is below the top of the visible text.
+    private var visibleParagraph: Int {
+        let top = scrollView.contentOffset.y + scrollView.adjustedContentInset.top
+        let shown = paragraphLabels.prefix(chapterData.locked ? 0 : chapterData.paragraphs.count)
+        for (index, label) in shown.enumerated() {
+            let frame = label.convert(label.bounds, to: scrollView)
+            if frame.maxY > top { return index }
+        }
+        return max(0, shown.count - 1)
+    }
+
+    private func saveProgress() {
+        guard let client = store.coreClient, !chapterData.itemId.isEmpty, !isChapterLoading else { return }
+        let progress = CoreReadProgress(
+            bookId: chapterData.bookId.isEmpty ? book.id : chapterData.bookId,
+            itemId: chapterData.itemId,
+            paragraph: spokenParagraph ?? visibleParagraph
+        )
+        Task { try? await client.saveReadProgress(progress) }
+    }
+
+    private func scrollToParagraphLabel(_ index: Int, animated: Bool) {
+        guard paragraphLabels.indices.contains(index) else { return }
+        let frame = paragraphLabels[index].convert(paragraphLabels[index].bounds, to: scrollView)
+        let maxY = max(-scrollView.adjustedContentInset.top, scrollView.contentSize.height - scrollView.bounds.height + scrollView.adjustedContentInset.bottom)
+        let target = min(max(frame.minY - 24, -scrollView.adjustedContentInset.top), maxY)
+        scrollView.setContentOffset(CGPoint(x: 0, y: target), animated: animated)
+    }
+
+    // MARK: - TTS
+
+    private func highlightSpokenParagraph(_ index: Int) {
+        spokenParagraph = index
+        renderParagraphHighlight()
+        scrollToParagraphLabel(index, animated: true)
+    }
+
+    private func renderParagraphHighlight() {
+        for (index, label) in paragraphLabels.enumerated() {
+            label.backgroundColor = index == spokenParagraph ? accentColor.withAlphaComponent(0.14) : .clear
+        }
+    }
+
+    private func ttsFinishedChapter() {
+        spokenParagraph = nil
+        renderParagraphHighlight()
+        guard hasNextChapter else {
+            setTTSActive(false)
+            ToastPresenter.show("已读完最新章节", in: self)
+            return
+        }
+        if usesCore {
+            continueTTSAfterLoad = true
+            loadChapter(itemId: chapterData.nextItemId, direction: 1)
+        } else {
+            transitionToChapter(currentChapterIndex + 1, direction: 1)
+            tts.speak(chapterData.paragraphs, from: 0)
+        }
+    }
+
+    private func setTTSActive(_ active: Bool) {
+        isTTSActive = active
+        ttsBanner.isHidden = !active
+        ttsButton.tintColor = active ? accentColor : Theme.readerColors(for: paperTheme).ink
+        if active {
+            tts.speak(chapterData.paragraphs, from: visibleParagraph)
+        } else {
+            tts.stop()
+            continueTTSAfterLoad = false
+            spokenParagraph = nil
+            renderParagraphHighlight()
         }
     }
 
@@ -551,15 +761,22 @@ final class NovelReaderViewController: UIViewController {
         style.lineBreakMode = .byWordWrapping
 
         let bodyFont = UIFont(name: "PingFangSC-Regular", size: fontSize) ?? .systemFont(ofSize: fontSize, weight: .regular)
-        let joined = chapterData.paragraphs.joined(separator: "\n")
-        bodyTextLabel.attributedText = NSAttributedString(
-            string: joined,
-            attributes: [
-                .font: bodyFont,
-                .foregroundColor: colors.ink,
-                .paragraphStyle: style,
-            ]
-        )
+        paragraphStack.spacing = fontSize * 0.85
+        let paragraphs = chapterData.locked ? [] : chapterData.paragraphs
+        while paragraphLabels.count < paragraphs.count {
+            let label = UILabel()
+            label.numberOfLines = 0
+            label.applyContinuousCorners(6)
+            paragraphLabels.append(label)
+            paragraphStack.addArrangedSubview(label)
+        }
+        for (index, label) in paragraphLabels.enumerated() {
+            label.isHidden = index >= paragraphs.count
+            label.attributedText = index < paragraphs.count
+                ? NSAttributedString(string: paragraphs[index], attributes: [.font: bodyFont, .foregroundColor: colors.ink, .paragraphStyle: style])
+                : nil
+        }
+        renderParagraphHighlight()
         fontSizeLabel.text = "\(Int(fontSize))"
     }
 
@@ -624,22 +841,26 @@ final class NovelReaderViewController: UIViewController {
     }
 
     private func transitionToChapter(_ index: Int, direction: CGFloat) {
-        let clamped = min(max(0, index), max(0, chapterData.tocTitles.count - 1))
+        let clamped = min(max(0, index), chapterCount - 1)
         guard clamped != currentChapterIndex else { return }
-        currentChapterIndex = clamped
-
-        if isPagedMode && direction != 0 {
-            let offset: CGFloat = direction > 0 ? 28 : -28
-            readingColumn.alpha = 0.2
-            readingColumn.transform = CGAffineTransform(translationX: offset, y: 0)
-            renderChapter(scrollToTop: true)
-            UIView.animate(withDuration: 0.22, delay: 0, options: [.curveEaseOut]) {
-                self.readingColumn.alpha = 1
-                self.readingColumn.transform = .identity
+        if usesCore {
+            let itemId: String
+            if clamped == currentChapterIndex + 1, hasNextChapter {
+                itemId = chapterData.nextItemId
+            } else if clamped == currentChapterIndex - 1, hasPrevChapter {
+                itemId = chapterData.prevItemId
+            } else if toc.indices.contains(clamped) {
+                itemId = toc[clamped].id
+            } else {
+                return
             }
-        } else {
-            renderChapter(scrollToTop: true)
+            if isTTSActive { setTTSActive(false) }
+            loadChapter(itemId: itemId, direction: direction)
+            return
         }
+        currentChapterIndex = clamped
+        chapterData = store.repository.chapter(for: book, chapterIndex: clamped)
+        animateChapterChange(direction: direction, resumeParagraph: nil)
     }
 
     // MARK: - Auto Scroll
@@ -669,7 +890,8 @@ final class NovelReaderViewController: UIViewController {
         let maxY = max(0, scrollView.contentSize.height - scrollView.bounds.height + scrollView.contentInset.bottom)
         let nextY = scrollView.contentOffset.y + delta
         if nextY >= maxY {
-            if currentChapterIndex + 1 < chapterData.tocTitles.count {
+            guard !isChapterLoading else { return }
+            if hasNextChapter {
                 transitionToChapter(currentChapterIndex + 1, direction: 1)
             } else {
                 store.settings.readerAutoScrollWPM = 0
@@ -703,10 +925,32 @@ final class NovelReaderViewController: UIViewController {
         dismiss(animated: true)
     }
 
+    private static let ttsSpeeds: [Float] = [1.0, 1.25, 1.5, 0.8]
+    private var ttsSpeedIndex = 0
+
+    private var ttsBannerText: String {
+        let speed = Self.ttsSpeeds[ttsSpeedIndex]
+        return "♪ 番茄听书中 · \(speed == 1 ? "1.0" : String(format: "%.2g", speed))x · 点此变速"
+    }
+
+    /// Cycles the reading speed; AVSpeech's default rate is 1.0x.
+    @objc private func didTapTTSBanner() {
+        ttsSpeedIndex = (ttsSpeedIndex + 1) % Self.ttsSpeeds.count
+        tts.setRate(AVSpeechUtteranceDefaultSpeechRate * Self.ttsSpeeds[ttsSpeedIndex])
+        ttsBannerLabel.text = ttsBannerText
+    }
+
     @objc private func didTapTTS() {
-        isTTSActive.toggle()
-        ttsBanner.isHidden = !isTTSActive
-        ttsButton.tintColor = isTTSActive ? accentColor : Theme.readerColors(for: paperTheme).ink
+        if isTTSActive, tts.isPaused {
+            tts.resume()
+            ToastPresenter.show("继续朗读", in: self)
+            return
+        }
+        guard isTTSActive || !chapterData.paragraphs.isEmpty else {
+            ToastPresenter.show("本章没有可朗读的正文", in: self)
+            return
+        }
+        setTTSActive(!isTTSActive)
         ToastPresenter.show(isTTSActive ? "已开启番茄听书朗读" : "已停止听书朗读", in: self)
     }
 
@@ -725,7 +969,7 @@ final class NovelReaderViewController: UIViewController {
     }
 
     @objc private func didTapPrevChapter() {
-        guard currentChapterIndex > 0 else {
+        guard hasPrevChapter else {
             ToastPresenter.show("已是第一章", in: self)
             return
         }
@@ -733,7 +977,7 @@ final class NovelReaderViewController: UIViewController {
     }
 
     @objc private func didTapNextChapter() {
-        guard currentChapterIndex + 1 < chapterData.tocTitles.count else {
+        guard hasNextChapter else {
             ToastPresenter.show("已是最新章节", in: self)
             return
         }
@@ -742,8 +986,9 @@ final class NovelReaderViewController: UIViewController {
 
     @objc private func chapterSliderChanged() {
         let idx = Int(round(chapterSlider.value))
-        if chapterData.tocTitles.indices.contains(idx) {
-            sliderPreviewLabel.text = "\(chapterData.tocTitles[idx])  (\(idx + 1)/\(chapterData.tocTitles.count))"
+        let titles = chapterTitles
+        if titles.indices.contains(idx) {
+            sliderPreviewLabel.text = "\(titles[idx])  (\(idx + 1)/\(titles.count))"
         }
     }
 
@@ -776,7 +1021,7 @@ final class NovelReaderViewController: UIViewController {
     @objc private func didTapTOC() {
         let tocVC = ReaderTOCViewController(
             bookTitle: book.title,
-            titles: chapterData.tocTitles,
+            titles: chapterTitles,
             currentIndex: currentChapterIndex,
             paperTheme: paperTheme,
             accent: accentColor
@@ -812,6 +1057,16 @@ final class NovelReaderViewController: UIViewController {
             stopAutoScrollTimer()
             ToastPresenter.show("自动阅读已关闭", in: self)
         }
+    }
+}
+
+extension NovelReaderViewController: UIScrollViewDelegate {
+    func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+        saveProgress()
+    }
+
+    func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+        if !decelerate { saveProgress() }
     }
 }
 

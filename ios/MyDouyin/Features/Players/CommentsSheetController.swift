@@ -8,6 +8,10 @@ final class CommentsSheetController: UIViewController {
 
     private var allComments: [CommentItem]
     private var sortNewestFirst: Bool = false
+    private var nextCursor = ""
+    private var hasMore = false
+    private var isLoading = false
+    private var errorMessage: String?
 
     private let headerContainer = UIView()
     private let headerTitleLabel = UILabel()
@@ -16,15 +20,15 @@ final class CommentsSheetController: UIViewController {
     private let headerHairline = UIView()
 
     private let tableView = UITableView(frame: .zero, style: .plain)
+    private let pagingSpinner = UIActivityIndicatorView(style: .medium)
 
-    private let composerContainer = UIView()
-    private let composerHairline = UIView()
-    private let textField = UITextField()
-    private let sendButton = UIButton(type: .system)
+    private let footerContainer = UIView()
+    private let footerHairline = UIView()
+    private let footerNotice = UILabel()
 
     private var accentColor: UIColor { Theme.accent(for: card.source) }
-    private var accentOnFill: UIColor { Theme.accentOnFillInk(for: card.source) }
 
+    /// "最新" keeps the core's order; "最热" sorts by likes. Pinned comments stay on top.
     private var displayedComments: [CommentItem] {
         let pinned = allComments.filter(\.isPinned)
         let normal = allComments.filter { !$0.isPinned }
@@ -40,7 +44,8 @@ final class CommentsSheetController: UIViewController {
     init(card: MediaCard, store: AppStore) {
         self.card = card
         self.store = store
-        self.allComments = store.repository.comments(for: card)
+        // Without a core the catalogue's sample comments show; with one they load in viewDidLoad.
+        self.allComments = store.coreRepository == nil ? store.repository.comments(for: card) : []
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -56,13 +61,10 @@ final class CommentsSheetController: UIViewController {
 
         setupHeader()
         setupTableView()
-        setupComposer()
+        setupFooter()
         refreshHeaderCount()
-        updateSendButtonState()
-
-        registerForTraitChanges([UITraitUserInterfaceStyle.self]) { (self: CommentsSheetController, _) in
-            self.textField.layer.borderColor = Theme.hairline.resolvedColor(with: self.traitCollection).cgColor
-        }
+        refreshBackground()
+        loadPage(reset: true)
     }
 
     // MARK: - Setup
@@ -121,130 +123,142 @@ final class CommentsSheetController: UIViewController {
         tableView.separatorInset = UIEdgeInsets(top: 0, left: 66, bottom: 0, right: 20)
         tableView.rowHeight = UITableView.automaticDimension
         tableView.estimatedRowHeight = 120
-        tableView.keyboardDismissMode = .interactive
         tableView.translatesAutoresizingMaskIntoConstraints = false
         tableView.dataSource = self
         tableView.delegate = self
         tableView.register(CommentTableViewCell.self, forCellReuseIdentifier: CommentTableViewCell.reuseId)
+        pagingSpinner.frame = CGRect(x: 0, y: 0, width: 0, height: 52)
+        pagingSpinner.hidesWhenStopped = true
+        tableView.tableFooterView = pagingSpinner
         view.addSubview(tableView)
     }
 
-    private func setupComposer() {
-        composerContainer.backgroundColor = Theme.surface
-        composerContainer.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(composerContainer)
+    private func setupFooter() {
+        footerContainer.backgroundColor = Theme.surface
+        footerContainer.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(footerContainer)
 
-        composerHairline.backgroundColor = Theme.hairline
-        composerHairline.translatesAutoresizingMaskIntoConstraints = false
-        composerContainer.addSubview(composerHairline)
+        footerHairline.backgroundColor = Theme.hairline
+        footerHairline.translatesAutoresizingMaskIntoConstraints = false
+        footerContainer.addSubview(footerHairline)
 
-        textField.placeholder = "善语结善缘，说说你的看法..."
-        textField.font = Theme.Font.body()
-        textField.textColor = Theme.textPrimary
-        textField.backgroundColor = Theme.surfaceElevated
-        textField.applyContinuousCorners(20)
-        textField.layer.borderWidth = 1.0 / max(traitCollection.displayScale, 1)
-        textField.layer.borderColor = Theme.hairline.resolvedColor(with: traitCollection).cgColor
-        textField.leftView = UIView(frame: CGRect(x: 0, y: 0, width: 14, height: 40))
-        textField.leftViewMode = .always
-        textField.rightView = UIView(frame: CGRect(x: 0, y: 0, width: 12, height: 40))
-        textField.rightViewMode = .always
-        textField.returnKeyType = .send
-        textField.delegate = self
-        textField.addTarget(self, action: #selector(textDidChange), for: .editingChanged)
-        textField.translatesAutoresizingMaskIntoConstraints = false
-
-        var sendCfg = UIButton.Configuration.filled()
-        sendCfg.baseBackgroundColor = accentColor
-        sendCfg.baseForegroundColor = accentOnFill
-        sendCfg.cornerStyle = .capsule
-        sendCfg.contentInsets = NSDirectionalEdgeInsets(top: 10, leading: 16, bottom: 10, trailing: 16)
-        sendCfg.attributedTitle = AttributedString(
-            "发送",
-            attributes: AttributeContainer([.font: UIFont.systemFont(ofSize: 14, weight: .semibold)])
-        )
-        sendButton.configuration = sendCfg
-        sendButton.translatesAutoresizingMaskIntoConstraints = false
-        sendButton.addTarget(self, action: #selector(didTapSend), for: .touchUpInside)
-
-        composerContainer.addSubview(textField)
-        composerContainer.addSubview(sendButton)
+        footerNotice.text = "评论区当前为只读浏览"
+        footerNotice.font = Theme.Font.meta()
+        footerNotice.textColor = Theme.textTertiary
+        footerNotice.textAlignment = .center
+        footerNotice.translatesAutoresizingMaskIntoConstraints = false
+        footerContainer.addSubview(footerNotice)
 
         NSLayoutConstraint.activate([
             tableView.topAnchor.constraint(equalTo: headerContainer.bottomAnchor),
             tableView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             tableView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            tableView.bottomAnchor.constraint(equalTo: composerContainer.topAnchor),
+            tableView.bottomAnchor.constraint(equalTo: footerContainer.topAnchor),
 
-            composerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            composerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            composerContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            footerContainer.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            footerContainer.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            footerContainer.bottomAnchor.constraint(equalTo: view.bottomAnchor),
 
-            composerHairline.topAnchor.constraint(equalTo: composerContainer.topAnchor),
-            composerHairline.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor),
-            composerHairline.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor),
-            composerHairline.heightAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 1)),
+            footerHairline.topAnchor.constraint(equalTo: footerContainer.topAnchor),
+            footerHairline.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor),
+            footerHairline.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor),
+            footerHairline.heightAnchor.constraint(equalToConstant: 1.0 / max(traitCollection.displayScale, 1)),
 
-            textField.topAnchor.constraint(equalTo: composerContainer.topAnchor, constant: 10),
-            textField.leadingAnchor.constraint(equalTo: composerContainer.leadingAnchor, constant: Theme.Space.lg),
-            textField.bottomAnchor.constraint(equalTo: view.keyboardLayoutGuide.topAnchor, constant: -10),
-            textField.heightAnchor.constraint(equalToConstant: 40),
-
-            sendButton.leadingAnchor.constraint(equalTo: textField.trailingAnchor, constant: Theme.Space.sm),
-            sendButton.trailingAnchor.constraint(equalTo: composerContainer.trailingAnchor, constant: -Theme.Space.lg),
-            sendButton.centerYAnchor.constraint(equalTo: textField.centerYAnchor),
-            sendButton.heightAnchor.constraint(equalToConstant: 40),
+            footerNotice.topAnchor.constraint(equalTo: footerContainer.topAnchor, constant: 12),
+            footerNotice.leadingAnchor.constraint(equalTo: footerContainer.leadingAnchor, constant: Theme.Space.lg),
+            footerNotice.trailingAnchor.constraint(equalTo: footerContainer.trailingAnchor, constant: -Theme.Space.lg),
+            footerNotice.bottomAnchor.constraint(equalTo: view.safeAreaLayoutGuide.bottomAnchor, constant: -12),
         ])
     }
 
-    // MARK: - Helpers
+    // MARK: - Loading
+
+    /// Loads the first page (`reset`) or the next one from the core.
+    private func loadPage(reset: Bool) {
+        guard let repository = store.coreRepository, !isLoading else { return }
+        if !reset, !hasMore { return }
+        isLoading = true
+        errorMessage = nil
+        let cursor = reset ? "" : nextCursor
+        if reset || allComments.isEmpty {
+            refreshBackground()
+        } else {
+            pagingSpinner.startAnimating()
+        }
+        let card = card
+        Task { [weak self] in
+            do {
+                let page = try await repository.comments(for: card, cursor: cursor)
+                guard let self, !Task.isCancelled else { return }
+                let known = Set(self.allComments.map(\.id))
+                self.allComments = reset ? page.items : self.allComments + page.items.filter { !known.contains($0.id) }
+                self.nextCursor = page.nextCursor
+                self.hasMore = page.hasMore && !page.nextCursor.isEmpty
+            } catch {
+                guard let self, !(error is CancellationError) else { return }
+                self.errorMessage = PlaybackEngine.message(for: error)
+            }
+            guard let self else { return }
+            self.isLoading = false
+            self.pagingSpinner.stopAnimating()
+            self.refreshHeaderCount()
+            self.refreshBackground()
+            self.tableView.reloadData()
+        }
+    }
+
+    /// Spinner, empty state or error with Retry when there are no rows to show.
+    private func refreshBackground() {
+        guard allComments.isEmpty else {
+            tableView.backgroundView = nil
+            if let errorMessage, !isLoading {
+                ToastPresenter.show("加载更多评论失败：\(errorMessage)", in: self)
+                self.errorMessage = nil
+            }
+            return
+        }
+        let container = UIView()
+        let stack = UIStackView()
+        stack.axis = .vertical
+        stack.alignment = .center
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        container.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: container.centerYAnchor, constant: -30),
+            stack.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: 32),
+            stack.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -32),
+        ])
+        if isLoading {
+            let spinner = UIActivityIndicatorView(style: .medium)
+            spinner.startAnimating()
+            stack.addArrangedSubview(spinner)
+        } else {
+            let label = UILabel()
+            label.text = errorMessage.map { "评论加载失败：\($0)" } ?? "还没有评论"
+            label.font = Theme.Font.body()
+            label.textColor = Theme.textTertiary
+            label.textAlignment = .center
+            label.numberOfLines = 0
+            stack.addArrangedSubview(label)
+            if errorMessage != nil {
+                var cfg = UIButton.Configuration.filled()
+                cfg.baseBackgroundColor = accentColor
+                cfg.baseForegroundColor = Theme.accentOnFillInk(for: card.source)
+                cfg.cornerStyle = .capsule
+                cfg.title = "重试"
+                let retry = UIButton(configuration: cfg)
+                retry.addAction(UIAction { [weak self] _ in self?.loadPage(reset: true) }, for: .touchUpInside)
+                stack.addArrangedSubview(retry)
+            }
+        }
+        tableView.backgroundView = container
+    }
 
     private func refreshHeaderCount() {
         let label = card.commentCountText.isEmpty ? "\(allComments.count)" : "\(allComments.count) · \(card.commentCountText)"
         countBadge.configure(text: label, fill: Theme.surfaceElevated, ink: Theme.textSecondary)
-    }
-
-    private func updateSendButtonState() {
-        let hasText = !(textField.text?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true)
-        sendButton.isEnabled = hasText
-        sendButton.alpha = hasText ? 1.0 : 0.45
-    }
-
-    private func submitComment() {
-        let trimmed = (textField.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-
-        let created = CommentItem(
-            id: "local-\(UUID().uuidString.prefix(8))",
-            author: "我",
-            location: "本地",
-            text: trimmed,
-            timeText: "刚刚",
-            likeCount: 0,
-            liked: false,
-            isPinned: false,
-            replies: [],
-            avatarMood: card.artworkMood
-        )
-
-        if let firstNonPinned = allComments.firstIndex(where: { !$0.isPinned }) {
-            allComments.insert(created, at: firstNonPinned)
-        } else {
-            allComments.append(created)
-        }
-
-        sortNewestFirst = true
-        sortSegmented.selectedSegmentIndex = 1
-        textField.text = ""
-        textField.resignFirstResponder()
-        updateSendButtonState()
-        refreshHeaderCount()
-        tableView.reloadData()
-
-        if !displayedComments.isEmpty {
-            tableView.scrollToRow(at: IndexPath(row: 0, section: 0), at: .top, animated: true)
-        }
-        ToastPresenter.show("评论已发送", in: self)
     }
 
     // MARK: - Actions
@@ -252,30 +266,6 @@ final class CommentsSheetController: UIViewController {
     @objc private func didChangeSort() {
         sortNewestFirst = sortSegmented.selectedSegmentIndex == 1
         tableView.reloadData()
-    }
-
-    @objc private func textDidChange() {
-        updateSendButtonState()
-    }
-
-    @objc private func didTapSend() {
-        submitComment()
-    }
-
-    private func toggleLike(for commentId: String) {
-        guard let idx = allComments.firstIndex(where: { $0.id == commentId }) else { return }
-        allComments[idx].liked.toggle()
-        allComments[idx].likeCount = max(0, allComments[idx].likeCount + (allComments[idx].liked ? 1 : -1))
-        tableView.reloadData()
-    }
-}
-
-// MARK: - UITextFieldDelegate
-
-extension CommentsSheetController: UITextFieldDelegate {
-    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
-        submitComment()
-        return true
     }
 }
 
@@ -292,11 +282,14 @@ extension CommentsSheetController: UITableViewDataSource, UITableViewDelegate {
             withIdentifier: CommentTableViewCell.reuseId,
             for: indexPath
         ) as! CommentTableViewCell
-        let item = displayedComments[indexPath.row]
-        cell.configure(item: item, accent: accentColor) { [weak self] in
-            self?.toggleLike(for: item.id)
-        }
+        cell.configure(item: displayedComments[indexPath.row], accent: accentColor)
         return cell
+    }
+
+    func tableView(_ tableView: UITableView, willDisplay cell: UITableViewCell, forRowAt indexPath: IndexPath) {
+        if indexPath.row >= allComments.count - 4 {
+            loadPage(reset: false)
+        }
     }
 }
 
@@ -311,11 +304,12 @@ private final class CommentTableViewCell: UITableViewCell {
     private let pinnedBadge = PillBadgeView()
     private let metaLabel = UILabel()
     private let bodyLabel = UILabel()
+    private let imageStrip = UIStackView()
+    private var imageViews: [UIImageView] = []
+    private var imageLoaders: [RemoteImageLoader] = []
     private let repliesWell = UIView()
     private let repliesStack = UIStackView()
-    private let likeButton = UIButton(type: .system)
-
-    private var onToggleLike: (() -> Void)?
+    private let likeLabel = UILabel()
 
     override init(style: UITableViewCell.CellStyle, reuseIdentifier: String?) {
         super.init(style: style, reuseIdentifier: reuseIdentifier)
@@ -326,6 +320,12 @@ private final class CommentTableViewCell: UITableViewCell {
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    override func prepareForReuse() {
+        super.prepareForReuse()
+        avatarView.prepareForReuse()
+        imageLoaders.forEach { $0.cancel() }
     }
 
     private func setup() {
@@ -368,20 +368,37 @@ private final class CommentTableViewCell: UITableViewCell {
         nameMetaStack.addArrangedSubview(authorRow)
         nameMetaStack.addArrangedSubview(metaLabel)
 
-        likeButton.translatesAutoresizingMaskIntoConstraints = false
-        likeButton.addTarget(self, action: #selector(handleLike), for: .touchUpInside)
-        likeButton.setContentCompressionResistancePriority(.required, for: .horizontal)
-        NSLayoutConstraint.activate([
-            likeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 44),
-            likeButton.widthAnchor.constraint(greaterThanOrEqualToConstant: 44),
-        ])
+        likeLabel.font = Theme.Font.tabularMeta(size: 12, weight: .medium)
+        likeLabel.textColor = Theme.textTertiary
+        likeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+        likeLabel.setContentHuggingPriority(.required, for: .horizontal)
 
         topRow.addArrangedSubview(nameMetaStack)
-        topRow.addArrangedSubview(likeButton)
+        topRow.addArrangedSubview(likeLabel)
 
         bodyLabel.font = Theme.Font.body()
         bodyLabel.textColor = Theme.textPrimary
         bodyLabel.numberOfLines = 0
+
+        imageStrip.axis = .horizontal
+        imageStrip.spacing = 6
+        imageStrip.alignment = .leading
+        for _ in 0..<3 {
+            let imageView = UIImageView()
+            imageView.contentMode = .scaleAspectFill
+            imageView.clipsToBounds = true
+            imageView.backgroundColor = Theme.surfaceElevated
+            imageView.applyContinuousCorners(8)
+            imageView.translatesAutoresizingMaskIntoConstraints = false
+            NSLayoutConstraint.activate([
+                imageView.widthAnchor.constraint(equalToConstant: 84),
+                imageView.heightAnchor.constraint(equalToConstant: 84),
+            ])
+            imageViews.append(imageView)
+            imageLoaders.append(RemoteImageLoader())
+            imageStrip.addArrangedSubview(imageView)
+        }
+        imageStrip.addArrangedSubview(UIView())
 
         repliesWell.backgroundColor = Theme.surfaceElevated
         repliesWell.applyContinuousCorners(10)
@@ -400,6 +417,7 @@ private final class CommentTableViewCell: UITableViewCell {
 
         mainStack.addArrangedSubview(topRow)
         mainStack.addArrangedSubview(bodyLabel)
+        mainStack.addArrangedSubview(imageStrip)
         mainStack.addArrangedSubview(repliesWell)
 
         NSLayoutConstraint.activate([
@@ -415,12 +433,10 @@ private final class CommentTableViewCell: UITableViewCell {
         ])
     }
 
-    func configure(item: CommentItem, accent: UIColor, onToggleLike: @escaping () -> Void) {
-        self.onToggleLike = onToggleLike
-
-        avatarView.configure(name: item.author, mood: item.avatarMood, fontSize: 14)
+    func configure(item: CommentItem, accent: UIColor) {
+        avatarView.configure(name: item.author, mood: item.avatarMood, fontSize: 14, avatarURL: item.avatarURL)
         authorLabel.text = item.author
-        metaLabel.text = "\(item.location) · \(item.timeText)"
+        metaLabel.text = [item.location, item.timeText].filter { !$0.isEmpty }.joined(separator: " · ")
 
         if item.isPinned {
             pinnedBadge.isHidden = false
@@ -440,22 +456,24 @@ private final class CommentTableViewCell: UITableViewCell {
             ]
         )
 
-        var lCfg = UIButton.Configuration.plain()
-        lCfg.image = UIImage(
-            systemName: item.liked ? "heart.fill" : "heart",
-            withConfiguration: UIImage.SymbolConfiguration(pointSize: 14, weight: .medium)
-        )
-        lCfg.imagePadding = 4
-        lCfg.baseForegroundColor = item.liked ? UIColor(hex: 0xE61F47) : Theme.textTertiary
-        lCfg.contentInsets = NSDirectionalEdgeInsets(top: 6, leading: 6, bottom: 6, trailing: 2)
-        lCfg.attributedTitle = AttributedString(
-            MediaFormat.compactCount(item.likeCount),
-            attributes: AttributeContainer([.font: Theme.Font.tabularMeta(size: 12, weight: .medium)])
-        )
-        likeButton.configuration = lCfg
+        let likeIcon = NSTextAttachment(image: UIImage(
+            systemName: "heart",
+            withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .medium)
+        )?.withTintColor(Theme.textTertiary, renderingMode: .alwaysOriginal) ?? UIImage())
+        let likeText = NSMutableAttributedString(attachment: likeIcon)
+        likeText.append(NSAttributedString(string: " \(MediaFormat.compactCount(item.likeCount))"))
+        likeLabel.attributedText = likeText
+
+        imageStrip.isHidden = item.imageURLs.isEmpty
+        for (index, imageView) in imageViews.enumerated() {
+            let url = item.imageURLs.indices.contains(index) ? item.imageURLs[index] : nil
+            imageView.isHidden = url == nil
+            imageLoaders[index].load(url) { image, _ in imageView.image = image }
+        }
 
         repliesStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        repliesWell.isHidden = item.replies.isEmpty
+        let moreReplies = item.replyCount - item.replies.count
+        repliesWell.isHidden = item.replies.isEmpty && moreReplies <= 0
         for reply in item.replies {
             let rLabel = UILabel()
             rLabel.numberOfLines = 0
@@ -473,26 +491,24 @@ private final class CommentTableViewCell: UITableViewCell {
                     .foregroundColor: Theme.textSecondary,
                 ]
             ))
-            attr.append(NSAttributedString(
-                string: "  \(reply.timeText)",
-                attributes: [
-                    .font: Theme.Font.meta(),
-                    .foregroundColor: Theme.textTertiary,
-                ]
-            ))
+            if !reply.timeText.isEmpty {
+                attr.append(NSAttributedString(
+                    string: "  \(reply.timeText)",
+                    attributes: [
+                        .font: Theme.Font.meta(),
+                        .foregroundColor: Theme.textTertiary,
+                    ]
+                ))
+            }
             rLabel.attributedText = attr
             repliesStack.addArrangedSubview(rLabel)
         }
-    }
-
-    @objc private func handleLike() {
-        UIView.animate(withDuration: 0.12, animations: {
-            self.likeButton.transform = CGAffineTransform(scaleX: 1.2, y: 1.2)
-        }, completion: { _ in
-            UIView.animate(withDuration: 0.15) {
-                self.likeButton.transform = .identity
-            }
-        })
-        onToggleLike?()
+        if moreReplies > 0 {
+            let more = UILabel()
+            more.text = "共 \(item.replyCount) 条回复"
+            more.font = .systemFont(ofSize: 12.5, weight: .medium)
+            more.textColor = accent
+            repliesStack.addArrangedSubview(more)
+        }
     }
 }

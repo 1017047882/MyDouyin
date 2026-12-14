@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 
 @MainActor
@@ -55,6 +56,10 @@ final class ShortFeedViewController: UIViewController {
 
     private(set) var isCleanScreen: Bool = false
 
+    /// Called when the user is within two pages of the end of a short-video or drama feed;
+    /// the owner fetches the next page and hands it to `appendItems`.
+    var onNeedMoreItems: (() -> Void)?
+
     // MARK: - Dependencies & State
 
     private let embedded: Bool
@@ -86,7 +91,23 @@ final class ShortFeedViewController: UIViewController {
     private var pausedByIndex: [Int: Bool] = [:]
     private var elapsedByIndex: [Int: Int] = [:]
 
-    private nonisolated(unsafe) var playbackTimer: Timer?
+    // Playback: one engine, mounted in the cell of the page being watched.
+    private lazy var engine: PlaybackEngine = {
+        let engine = PlaybackEngine(store: store)
+        engine.onStateChange = { [weak self] state in self?.playbackStateChanged(state) }
+        engine.onEnded = { [weak self] in self?.playbackEnded() }
+        return engine
+    }()
+    private var playingIndex: Int?
+    private var isVisible = false
+    /// The core's like / collect / follow state per card, from its play session or an interaction.
+    private var actionsById: [String: PlayActionState] = [:]
+    private var subtitleTrack: SubtitleTrack?
+    private var subtitleTask: Task<Void, Never>?
+    private var loadedSubtitleSession = ""
+    /// A binge feed waits for the core's detail before playing, so it never plays a catalogue episode id.
+    private var isAwaitingBingeDetail = false
+    private var requestedMoreAtCount = -1
 
     // MARK: - Init
 
@@ -110,10 +131,6 @@ final class ShortFeedViewController: UIViewController {
         fatalError("init(coder:) has not been implemented")
     }
 
-    deinit {
-        playbackTimer?.invalidate()
-    }
-
     override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
 
     // MARK: - Public API
@@ -122,7 +139,13 @@ final class ShortFeedViewController: UIViewController {
         self.kind = kind
         pausedByIndex.removeAll()
         elapsedByIndex.removeAll()
+        requestedMoreAtCount = -1
         configureData(items: items, kind: kind, startIndex: startIndex)
+        if isViewLoaded {
+            engine.close()
+            playingIndex = nil
+            loadBingeDetailIfNeeded()
+        }
 
         guard isViewLoaded else { return }
         collectionView.reloadData()
@@ -139,6 +162,27 @@ final class ShortFeedViewController: UIViewController {
         if view.window != nil, pages.indices.contains(currentIndex) {
             store.recordHistory(pages[currentIndex].card)
         }
+        startPlaybackIfVisible()
+    }
+
+    /// Adds the next page of a short-video or drama feed below the current pages.
+    func appendItems(_ newItems: [MediaCard]) {
+        let known = Set(pages.map { $0.card.source.rawValue + "/" + $0.card.id })
+        let fresh = newItems.filter { !known.contains($0.source.rawValue + "/" + $0.id) }
+        let added: [PageItem]
+        switch kind {
+        case .shortVideo: added = fresh.map { .shortVideo($0) }
+        case .dramaRecommend: added = fresh.map { .dramaRecommend($0) }
+        case .dramaBinge: return
+        }
+        guard !added.isEmpty else { return }
+        let start = pages.count
+        pages.append(contentsOf: added)
+        for (offset, page) in added.enumerated() {
+            elapsedByIndex[start + offset] = page.initialElapsedSec
+        }
+        guard isViewLoaded else { return }
+        collectionView.insertItems(at: (start..<pages.count).map { IndexPath(item: $0, section: 0) })
     }
 
     func toggleCleanScreen() {
@@ -174,20 +218,42 @@ final class ShortFeedViewController: UIViewController {
             name: .myDouyinAudioDidChange,
             object: store
         )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(handleSettingsDidChange),
+            name: .myDouyinSettingsDidChange,
+            object: store
+        )
+        applyVideoGravity()
+        loadBingeDetailIfNeeded()
     }
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
-        startTimer()
+        isVisible = true
         applyLayoutInsetsToVisibleCells()
         if pages.indices.contains(currentIndex) {
             store.recordHistory(pages[currentIndex].card)
+        }
+        if playingIndex == currentIndex {
+            if pausedByIndex[currentIndex] != true { engine.play() }
+        } else {
+            startPlaybackIfVisible()
         }
     }
 
     override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
-        stopTimer()
+        isVisible = false
+        engine.pause()
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        // Leaving for good (dismissed, or an embedded feed removed from its page): release the core session.
+        if isBeingDismissed || isMovingFromParent || parent == nil && presentingViewController == nil {
+            closePlayback()
+        }
     }
 
     override func viewSafeAreaInsetsDidChange() {
@@ -472,39 +538,126 @@ final class ShortFeedViewController: UIViewController {
         }
     }
 
-    // MARK: - Playback Timer & Page Navigation
+    // MARK: - Playback
 
-    private func startTimer() {
-        stopTimer()
-        playbackTimer = Timer.scheduledTimer(withTimeInterval: 1.0, repeats: true) { [weak self] _ in
-            Task { @MainActor [weak self] in
-                self?.tickPlayback()
-            }
+    private var activeCell: ShortFeedCell? {
+        collectionView.cellForItem(at: IndexPath(item: currentIndex, section: 0)) as? ShortFeedCell
+    }
+
+    private func playbackRequest(for page: PageItem) -> PlaybackRequest {
+        switch page {
+        case .shortVideo(let card), .dramaRecommend(let card):
+            return PlaybackRequest(card: card)
+        case .dramaBingeEpisode(let card, let detail, let episode, _, _):
+            return PlaybackRequest(card: card, routeId: detail.routes.first?.id ?? "", episodeIndex: episode.index, episodeId: episode.id)
         }
     }
 
-    private func stopTimer() {
-        playbackTimer?.invalidate()
-        playbackTimer = nil
+    /// Plays the current page when the feed is on screen and that page is not already playing.
+    private func startPlaybackIfVisible() {
+        guard isViewLoaded, isVisible, !isAwaitingBingeDetail, pages.indices.contains(currentIndex) else { return }
+        guard playingIndex != currentIndex else { return }
+        playingIndex = currentIndex
+        subtitleTask?.cancel()
+        subtitleTrack = nil
+        loadedSubtitleSession = ""
+        let page = pages[currentIndex]
+        let resume = page.initialElapsedSec > 0 ? page.initialElapsedSec : nil
+        pausedByIndex[currentIndex] = false
+        engine.open(playbackRequest(for: page), startAt: resume)
+        mountPlayerInActiveCell()
+        requestMoreIfNeeded()
     }
 
-    private func tickPlayback() {
-        guard pages.indices.contains(currentIndex) else { return }
-        if pausedByIndex[currentIndex] == true { return }
+    private func mountPlayerInActiveCell() {
+        guard playingIndex == currentIndex, let cell = activeCell else { return }
+        cell.mountPlayer(engine.videoView)
+        playbackStateChanged(engine.state)
+    }
 
-        let duration = pages[currentIndex].durationSec
-        var nextSec = (elapsedByIndex[currentIndex] ?? 0) + 1
-        if nextSec > duration {
-            if case .dramaBinge = kind, store.settings.autoplayNext, currentIndex + 1 < pages.count {
-                elapsedByIndex[currentIndex] = 0
-                scrollToPage(currentIndex + 1, animated: true)
-                return
-            }
-            nextSec = 0
+    private func closePlayback() {
+        engine.close()
+        playingIndex = nil
+        subtitleTask?.cancel()
+    }
+
+    private func playbackStateChanged(_ state: PlaybackState) {
+        guard let index = playingIndex else { return }
+        if let session = state.session {
+            let card = pages.indices.contains(index) ? pages[index].card : session.card
+            if actionsById[card.id] == nil { actionsById[card.id] = session.actions }
+            loadSubtitlesIfNeeded(session)
         }
-        elapsedByIndex[currentIndex] = nextSec
-        if let cell = collectionView.cellForItem(at: IndexPath(item: currentIndex, section: 0)) as? ShortFeedCell {
-            cell.updatePlaybackTime(elapsed: nextSec, duration: duration)
+        if state.currentSec > 0 { elapsedByIndex[index] = Int(state.currentSec) }
+        guard index == currentIndex, let cell = activeCell else { return }
+        let duration = state.durationSec > 0 ? Int(state.durationSec) : pages[index].durationSec
+        cell.updatePlaybackTime(elapsed: Int(state.currentSec), duration: duration)
+        cell.setVideoReady(state.isReadyForDisplay)
+        cell.setBuffering(state.isLoading || state.isBuffering)
+        cell.showError(state.errorMessage)
+        cell.setPaused(!state.isPlaying && state.errorMessage == nil && !state.isLoading)
+        let cue = store.settings.subtitlesEnabled ? subtitleTrack?.cue(at: state.currentSec) : nil
+        cell.showSubtitle(primary: cue?.primaryText, secondary: store.settings.subtitlesBilingual ? cue?.secondaryText : nil)
+    }
+
+    private func loadSubtitlesIfNeeded(_ session: PlaySessionData) {
+        guard loadedSubtitleSession != session.sessionId else { return }
+        loadedSubtitleSession = session.sessionId
+        guard store.settings.subtitlesEnabled, let client = store.coreClient,
+              let item = SubtitleLoader.preferredTrack(in: session.subtitles, bilingual: store.settings.subtitlesBilingual) else { return }
+        subtitleTask = Task { [weak self] in
+            let track = try? await SubtitleLoader.load(item, client: client)
+            guard let self, self.loadedSubtitleSession == session.sessionId else { return }
+            self.subtitleTrack = track
+        }
+    }
+
+    private func playbackEnded() {
+        if case .dramaBinge = kind, store.settings.autoplayNext, currentIndex + 1 < pages.count {
+            scrollToPage(currentIndex + 1, animated: true)
+            return
+        }
+        // Short videos and the drama recommend feed loop like the apps they come from.
+        engine.seek(to: 0)
+        engine.play()
+    }
+
+    /// Asks the owner for more once the user is within two pages of the end.
+    private func requestMoreIfNeeded() {
+        if case .dramaBinge = kind { return }
+        guard currentIndex >= pages.count - 2, requestedMoreAtCount != pages.count else { return }
+        requestedMoreAtCount = pages.count
+        onNeedMoreItems?()
+    }
+
+    /// A binge from the catalogue has sample episodes: with a core, fetch the real ones first.
+    private func loadBingeDetailIfNeeded() {
+        guard case .dramaBinge(let card, let detail, let startEpisode) = kind,
+              let repository = store.coreRepository,
+              detail.routes.isEmpty || card.rawSourceID != nil else { return }
+        isAwaitingBingeDetail = true
+        Task { [weak self] in
+            let real = try? await repository.detail(for: card)
+            guard let self, case .dramaBinge(let current, _, _) = self.kind, current == card else { return }
+            self.isAwaitingBingeDetail = false
+            if let real, !(real.routes.first?.episodes.isEmpty ?? true) {
+                let episode = startEpisode == 0 && real.resumeEpisodeIndex > 0 ? real.resumeEpisodeIndex : startEpisode
+                self.kind = .dramaBinge(card: card, detail: real, startEpisode: episode)
+                self.configureData(items: [card], kind: self.kind, startIndex: episode)
+                self.collectionView.reloadData()
+                self.needsScrollToCurrentPage = true
+                self.view.setNeedsLayout()
+                self.updateTopHUDForCurrentPage()
+            }
+            self.startPlaybackIfVisible()
+        }
+    }
+
+    private func applyVideoGravity() {
+        switch store.settings.shortVideoScale {
+        case .fitCenter, .fitTop: engine.setVideoGravity(.resizeAspect)
+        case .cropZoom: engine.setVideoGravity(.resizeAspectFill)
+        case .stretchFill: engine.setVideoGravity(.resize)
         }
     }
 
@@ -517,19 +670,53 @@ final class ShortFeedViewController: UIViewController {
             updateTopHUDForCurrentPage()
             return
         }
-        currentIndex = clamped
-        pausedByIndex[clamped] = false
         collectionView.setContentOffset(CGPoint(x: 0, y: CGFloat(clamped) * h), animated: animated)
+        activatePage(clamped)
+    }
+
+    /// Makes `index` the watched page: its card goes into history and its stream starts.
+    private func activatePage(_ index: Int) {
+        guard index != currentIndex || playingIndex != index else { return }
+        currentIndex = index
+        pausedByIndex[index] = false
         updateTopHUDForCurrentPage()
-        if pages.indices.contains(clamped) {
-            store.recordHistory(pages[clamped].card)
+        if pages.indices.contains(index) {
+            store.recordHistory(pages[index].card)
+        }
+        startPlaybackIfVisible()
+    }
+
+    // MARK: - Interactions
+
+    /// Sends `action` to the core; without a session for this card the local fallback runs instead.
+    private func interact(_ action: String, card: MediaCard, fallback: () -> Void, apply: @escaping (PlayActionState) -> Void) {
+        guard let client = store.coreClient, let actions = actionsById[card.id] else {
+            fallback()
+            return
+        }
+        let on: Bool
+        switch action {
+        case "like": on = !actions.liked
+        case "collect": on = !actions.collected
+        default: on = !actions.followed
+        }
+        Task { [weak self] in
+            do {
+                let updated = try await PlaybackEngine.interact(action, on: on, card: card, client: client)
+                guard let self else { return }
+                self.actionsById[card.id] = updated
+                apply(updated)
+            } catch {
+                guard let self else { return }
+                ToastPresenter.show(PlaybackEngine.interactionFailure(error, source: card.source), in: self)
+            }
         }
     }
 
     // MARK: - Actions
 
     @objc private func didTapBack() {
-        stopTimer()
+        closePlayback()
         if let nav = navigationController, nav.viewControllers.first !== self {
             nav.popViewController(animated: true)
         } else {
@@ -558,6 +745,11 @@ final class ShortFeedViewController: UIViewController {
 
     @objc private func handleAudioDidChange() {
         applyLayoutInsetsToVisibleCells()
+    }
+
+    @objc private func handleSettingsDidChange() {
+        applyVideoGravity()
+        engine.applyVolume()
     }
 
     private func sharePage(_ page: PageItem, from sourceView: UIView) {
@@ -621,18 +813,21 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             trailing: view.safeAreaInsets.right
         )
 
+        let actions = actionsById[card.id]
         switch page {
         case .shortVideo:
-            let liked = likedStateById[card.id] ?? false
-            let likeDelta = likeDeltaById[card.id] ?? 0
-            let collected = store.isCollected(card)
-            let followed = followedAuthors.contains(card.authorId)
+            let liked = actions?.liked ?? likedStateById[card.id] ?? false
+            let likeDelta = actions == nil ? likeDeltaById[card.id] ?? 0 : 0
+            let likeText = actions.map { MediaFormat.compactCount($0.likeCount) } ?? card.likeCountText
+            let collected = actions?.canCollect == true ? actions!.collected : store.isCollected(card)
+            let followed = actions?.canFollow == true ? actions!.followed : followedAuthors.contains(card.authorId)
             let showBilingual = card.source == .tiktok && store.settings.subtitlesEnabled
 
             cell.configureShortVideo(
                 card: card,
                 liked: liked,
                 likeDelta: likeDelta,
+                likeText: likeText,
                 collected: collected,
                 followed: followed,
                 isPaused: paused,
@@ -643,13 +838,18 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
 
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
                 guard let self else { return }
-                let current = self.likedStateById[card.id] ?? false
-                let next = forcedLike ?? !current
-                if next != current {
-                    self.likedStateById[card.id] = next
-                    self.likeDeltaById[card.id] = (self.likeDeltaById[card.id] ?? 0) + (next ? 1 : -1)
-                }
-                cell?.updateLike(liked: next, baseText: card.likeCountText, delta: self.likeDeltaById[card.id] ?? 0)
+                if let actions = self.actionsById[card.id], forcedLike == true, actions.liked { return }
+                self.interact("like", card: card, fallback: {
+                    let current = self.likedStateById[card.id] ?? false
+                    let next = forcedLike ?? !current
+                    if next != current {
+                        self.likedStateById[card.id] = next
+                        self.likeDeltaById[card.id] = (self.likeDeltaById[card.id] ?? 0) + (next ? 1 : -1)
+                    }
+                    cell?.updateLike(liked: next, baseText: card.likeCountText, delta: self.likeDeltaById[card.id] ?? 0)
+                }, apply: { state in
+                    cell?.updateLike(liked: state.liked, baseText: MediaFormat.compactCount(state.likeCount), delta: 0)
+                })
             }
             cell.onOpenCreator = { [weak self] in
                 guard let self else { return }
@@ -657,28 +857,36 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             }
             cell.onToggleFollow = { [weak self, weak cell] in
                 guard let self else { return }
-                if self.followedAuthors.contains(card.authorId) {
-                    self.followedAuthors.remove(card.authorId)
-                    cell?.updateFollowed(false)
-                    ToastPresenter.show("已取消关注 \(card.author)", in: self)
-                } else {
-                    self.followedAuthors.insert(card.authorId)
-                    cell?.updateFollowed(true)
-                    ToastPresenter.show("已关注 \(card.author)", in: self)
+                let localFollow = {
+                    if self.followedAuthors.contains(card.authorId) {
+                        self.followedAuthors.remove(card.authorId)
+                        cell?.updateFollowed(false)
+                        ToastPresenter.show("已取消关注 \(card.author)", in: self)
+                    } else {
+                        self.followedAuthors.insert(card.authorId)
+                        cell?.updateFollowed(true)
+                        ToastPresenter.show("已关注 \(card.author)", in: self)
+                    }
+                }
+                guard self.actionsById[card.id]?.canFollow != false else {
+                    localFollow()
+                    return
+                }
+                self.interact("follow", card: card, fallback: localFollow) { [weak self] state in
+                    cell?.updateFollowed(state.followed)
+                    ToastPresenter.show(state.followed ? "已关注 \(card.author)" : "已取消关注 \(card.author)", in: self)
                 }
             }
             cell.onToggleCollect = { [weak self, weak cell] in
                 guard let self else { return }
-                let now = self.store.toggleCollection(card)
-                cell?.updateCollected(now)
-                ToastPresenter.show(now ? "已加入收藏" : "已取消收藏", in: self)
+                self.toggleCollect(card: card, tracking: false) { cell?.updateCollected($0) }
             }
             cell.onOpenEpisodes = nil
             cell.onTapDramaBarPrimary = nil
             cell.onOpenDetail = nil
 
         case .dramaRecommend:
-            let tracked = store.isCollected(card)
+            let tracked = actions?.canCollect == true ? actions!.collected : store.isCollected(card)
             cell.configureDramaRecommend(
                 card: card,
                 tracked: tracked,
@@ -689,24 +897,23 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
 
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
                 guard let self else { return }
-                let currentlyTracked = self.store.isCollected(card)
-                if forcedLike == true && currentlyTracked {
+                if forcedLike == true, self.isTracked(card) {
                     cell?.updateDramaTracked(true)
                     return
                 }
-                let now = self.store.toggleCollection(card)
-                cell?.updateDramaTracked(now)
-                ToastPresenter.show(now ? "已加入追剧" : "已取消追剧", in: self)
+                self.toggleCollect(card: card, tracking: true) { cell?.updateDramaTracked($0) }
             }
             cell.onOpenCreator = nil
             cell.onToggleFollow = nil
             cell.onToggleCollect = nil
             cell.onOpenEpisodes = { [weak self] in
                 guard let self else { return }
-                let detail = self.store.repository.detail(for: card)
-                self.presentEpisodeSheet(for: card, detail: detail, activeEpisodeIndex: 0) { [weak self] pickedEpisode in
+                self.withDetail(for: card) { [weak self] detail in
                     guard let self else { return }
-                    self.router.openDramaBinge(card: card, episodeIndex: pickedEpisode, from: self)
+                    self.presentEpisodeSheet(for: card, detail: detail, activeEpisodeIndex: 0) { [weak self] pickedEpisode in
+                        guard let self else { return }
+                        self.router.openDramaBinge(card: card, episodeIndex: pickedEpisode, from: self)
+                    }
                 }
             }
             cell.onTapDramaBarPrimary = { [weak self] in
@@ -720,7 +927,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             }
 
         case .dramaBingeEpisode(_, let detail, let episode, let totalEpisodes, let routeQuality):
-            let tracked = store.isCollected(card)
+            let tracked = actions?.canCollect == true ? actions!.collected : store.isCollected(card)
             cell.configureDramaBinge(
                 card: card,
                 episode: episode,
@@ -734,14 +941,11 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
 
             cell.onToggleLike = { [weak self, weak cell] forcedLike in
                 guard let self else { return }
-                let currentlyTracked = self.store.isCollected(card)
-                if forcedLike == true && currentlyTracked {
+                if forcedLike == true, self.isTracked(card) {
                     cell?.updateDramaTracked(true)
                     return
                 }
-                let now = self.store.toggleCollection(card)
-                cell?.updateDramaTracked(now)
-                ToastPresenter.show(now ? "已加入追剧" : "已取消追剧", in: self)
+                self.toggleCollect(card: card, tracking: true) { cell?.updateDramaTracked($0) }
             }
             cell.onOpenCreator = nil
             cell.onToggleFollow = nil
@@ -761,7 +965,14 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         }
 
         cell.onTogglePause = { [weak self] nowPaused in
-            self?.pausedByIndex[index] = nowPaused
+            guard let self else { return }
+            self.pausedByIndex[index] = nowPaused
+            guard index == self.playingIndex else { return }
+            nowPaused ? self.engine.pause() : self.engine.play()
+        }
+        cell.onRetry = { [weak self] in
+            guard let self, index == self.playingIndex else { return }
+            self.engine.retry()
         }
         cell.onOpenComments = { [weak self] in
             guard let self else { return }
@@ -771,10 +982,55 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
             self?.sharePage(page, from: anchorView)
         }
         cell.onSeek = { [weak self] newSeconds in
-            self?.elapsedByIndex[index] = newSeconds
+            guard let self else { return }
+            self.elapsedByIndex[index] = newSeconds
+            if index == self.playingIndex { self.engine.seek(to: Double(newSeconds)) }
         }
 
+        if index == playingIndex {
+            cell.mountPlayer(engine.videoView)
+        }
         return cell
+    }
+
+    private func isTracked(_ card: MediaCard) -> Bool {
+        if let actions = actionsById[card.id], actions.canCollect { return actions.collected }
+        return store.isCollected(card)
+    }
+
+    /// Collect (or 追剧 when `tracking`) through the core when the session allows it, else the local library.
+    private func toggleCollect(card: MediaCard, tracking: Bool, update: @escaping (Bool) -> Void) {
+        let onText = tracking ? "已加入追剧" : "已加入收藏"
+        let offText = tracking ? "已取消追剧" : "已取消收藏"
+        let local = {
+            let now = self.store.toggleCollection(card)
+            update(now)
+            ToastPresenter.show(now ? onText : offText, in: self)
+        }
+        guard actionsById[card.id]?.canCollect == true else {
+            local()
+            return
+        }
+        interact("collect", card: card, fallback: local) { [weak self] state in
+            update(state.collected)
+            ToastPresenter.show(state.collected ? onText : offText, in: self)
+        }
+    }
+
+    /// The card's episodes: the core's detail when it is running, else the catalogue's.
+    private func withDetail(for card: MediaCard, then present: @escaping (MediaDetailData) -> Void) {
+        guard let repository = store.coreRepository else {
+            present(store.repository.detail(for: card))
+            return
+        }
+        Task { [weak self] in
+            do {
+                present(try await repository.detail(for: card))
+            } catch {
+                guard let self else { return }
+                ToastPresenter.show("选集加载失败：\(PlaybackEngine.message(for: error))", in: self)
+            }
+        }
     }
 
     func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
@@ -797,11 +1053,7 @@ extension ShortFeedViewController: UICollectionViewDataSource, UICollectionViewD
         let page = Int(round(collectionView.contentOffset.y / h))
         let clamped = min(max(0, page), max(0, pages.count - 1))
         if clamped != currentIndex {
-            currentIndex = clamped
-            updateTopHUDForCurrentPage()
-            if pages.indices.contains(currentIndex) {
-                store.recordHistory(pages[currentIndex].card)
-            }
+            activatePage(clamped)
         }
     }
 }
@@ -823,9 +1075,15 @@ private final class ShortFeedCell: UICollectionViewCell {
     var onOpenDetail: (() -> Void)?
     var onShare: ((UIView) -> Void)?
     var onSeek: ((Int) -> Void)?
+    var onRetry: (() -> Void)?
 
     // Stage
     private let stageArtwork = MediaArtworkView()
+    /// Holds the feed's `PlayerVideoView` while this cell is the page being watched.
+    private let playerHost = UIView()
+    private let bufferingSpinner = UIActivityIndicatorView(style: .large)
+    private let errorStack = UIStackView()
+    private let errorLabel = UILabel()
     private let ambientPulseView = UIView()
     private let topVignette = CAGradientLayer()
     private let bottomVignette = CAGradientLayer()
@@ -929,6 +1187,58 @@ private final class ShortFeedCell: UICollectionViewCell {
         isCaptionExpanded = false
         captionLabel.numberOfLines = 2
         ambientPulseView.layer.removeAllAnimations()
+        playerHost.subviews.forEach { $0.removeFromSuperview() }
+        setVideoReady(false)
+        setBuffering(false)
+        showError(nil)
+        showSubtitle(primary: nil, secondary: nil)
+    }
+
+    // MARK: - Player
+
+    func mountPlayer(_ videoView: UIView) {
+        guard videoView.superview !== playerHost else { return }
+        videoView.removeFromSuperview()
+        videoView.frame = playerHost.bounds
+        videoView.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        playerHost.addSubview(videoView)
+    }
+
+    /// The cover stays up until the first video frame is on screen.
+    func setVideoReady(_ ready: Bool) {
+        let coverAlpha: CGFloat = ready && !playerHost.subviews.isEmpty ? 0 : 1
+        guard stageArtwork.alpha != coverAlpha else { return }
+        UIView.animate(withDuration: 0.2) {
+            self.stageArtwork.alpha = coverAlpha
+            self.ambientPulseView.alpha = coverAlpha
+        }
+    }
+
+    func setBuffering(_ buffering: Bool) {
+        buffering ? bufferingSpinner.startAnimating() : bufferingSpinner.stopAnimating()
+    }
+
+    func showError(_ message: String?) {
+        errorStack.isHidden = message == nil
+        errorLabel.text = message
+    }
+
+    /// Mirrors the player's state when it pauses or resumes on its own.
+    func setPaused(_ paused: Bool) {
+        guard paused != isPaused else { return }
+        isPaused = paused
+        updatePauseVisual(animated: true)
+    }
+
+    func showSubtitle(primary: String?, secondary: String?) {
+        subtitleContainer.isHidden = primary == nil
+        subtitleZhLabel.text = primary
+        subtitleEnLabel.text = secondary
+        subtitleEnLabel.isHidden = secondary == nil
+    }
+
+    @objc private func didTapRetry() {
+        onRetry?()
     }
 
     // MARK: - Setup
@@ -939,6 +1249,34 @@ private final class ShortFeedCell: UICollectionViewCell {
         stageArtwork.applyContinuousCorners(0)
         stageArtwork.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(stageArtwork)
+
+        playerHost.isUserInteractionEnabled = false
+        playerHost.frame = contentView.bounds
+        playerHost.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        contentView.insertSubview(playerHost, belowSubview: stageArtwork)
+
+        bufferingSpinner.color = UIColor(white: 1, alpha: 0.85)
+        bufferingSpinner.hidesWhenStopped = true
+        bufferingSpinner.translatesAutoresizingMaskIntoConstraints = false
+
+        errorLabel.font = .systemFont(ofSize: 14, weight: .medium)
+        errorLabel.textColor = .white
+        errorLabel.textAlignment = .center
+        errorLabel.numberOfLines = 3
+        var retryConfig = UIButton.Configuration.filled()
+        retryConfig.baseBackgroundColor = UIColor(white: 1, alpha: 0.18)
+        retryConfig.baseForegroundColor = .white
+        retryConfig.cornerStyle = .capsule
+        retryConfig.title = "重试"
+        let retryButton = UIButton(configuration: retryConfig)
+        retryButton.addTarget(self, action: #selector(didTapRetry), for: .touchUpInside)
+        errorStack.axis = .vertical
+        errorStack.alignment = .center
+        errorStack.spacing = 12
+        errorStack.isHidden = true
+        errorStack.addArrangedSubview(errorLabel)
+        errorStack.addArrangedSubview(retryButton)
+        errorStack.translatesAutoresizingMaskIntoConstraints = false
 
         ambientPulseView.isUserInteractionEnabled = false
         ambientPulseView.backgroundColor = UIColor(white: 1.0, alpha: 0.035)
@@ -986,6 +1324,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         pauseIndicator.layer.shadowOffset = .zero
         pauseIndicator.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(pauseIndicator)
+        contentView.addSubview(bufferingSpinner)
 
         // Bilingual subtitle overlay (TikTok)
         subtitleContainer.backgroundColor = UIColor(white: 0.0, alpha: 0.48)
@@ -1013,6 +1352,7 @@ private final class ShortFeedCell: UICollectionViewCell {
 
         overlayContainer.translatesAutoresizingMaskIntoConstraints = false
         contentView.addSubview(overlayContainer)
+        contentView.addSubview(errorStack)
 
         setupScrubber()
         setupDramaBar()
@@ -1037,6 +1377,14 @@ private final class ShortFeedCell: UICollectionViewCell {
 
             pauseIndicator.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
             pauseIndicator.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+
+            bufferingSpinner.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            bufferingSpinner.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+
+            errorStack.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
+            errorStack.centerYAnchor.constraint(equalTo: contentView.centerYAnchor),
+            errorStack.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 40),
+            errorStack.trailingAnchor.constraint(lessThanOrEqualTo: contentView.trailingAnchor, constant: -40),
 
             subStack.topAnchor.constraint(equalTo: subtitleContainer.topAnchor, constant: 6),
             subStack.bottomAnchor.constraint(equalTo: subtitleContainer.bottomAnchor, constant: -6),
@@ -1380,6 +1728,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         card: MediaCard,
         liked: Bool,
         likeDelta: Int,
+        likeText: String,
         collected: Bool,
         followed: Bool,
         isPaused: Bool,
@@ -1393,7 +1742,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         self.collapsedCaptionLines = 2
         self.isCaptionExpanded = false
 
-        stageArtwork.configure(mood: card.artworkMood, monogram: card.artworkMonogram, showBottomScrim: false)
+        stageArtwork.configure(mood: card.artworkMood, monogram: card.artworkMonogram, showBottomScrim: false, coverURL: card.coverURL)
 
         // Rail visibility
         avatarContainer.isHidden = false
@@ -1402,9 +1751,9 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaBar.isHidden = true
         setBottomAnchors(usesDramaBar: false)
 
-        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 18)
+        avatarView.configure(name: card.author, mood: card.artworkMood, fontSize: 18, avatarURL: card.authorAvatarURL)
         updateFollowed(followed)
-        updateLike(liked: liked, baseText: card.likeCountText, delta: likeDelta)
+        updateLike(liked: liked, baseText: likeText, delta: likeDelta)
         commentCountLabel.text = card.commentCountText.isEmpty ? "评论" : card.commentCountText
         updateCollected(collected)
         shareCountLabel.text = "分享"
@@ -1449,12 +1798,6 @@ private final class ShortFeedCell: UICollectionViewCell {
             audioMetaLabel.text = "♪ 原声 · \(card.author)"
         }
 
-        subtitleContainer.isHidden = !showBilingualCaption
-        if showBilingualCaption {
-            subtitleZhLabel.text = "清晨五点的京都雨巷，原生 4K 硬解"
-            subtitleEnLabel.text = "Silent Kyoto alleyways at 5 AM in crisp 4K 60fps"
-        }
-
         updatePlaybackTime(elapsed: elapsedSec, duration: totalDurationSec)
         updatePauseVisual(animated: false)
         setCleanScreen(isCleanScreen, animated: false)
@@ -1474,7 +1817,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         self.collapsedCaptionLines = 1
         self.isCaptionExpanded = false
 
-        stageArtwork.configure(mood: card.artworkMood, monogram: card.artworkMonogram, showBottomScrim: false)
+        stageArtwork.configure(mood: card.artworkMood, monogram: card.artworkMonogram, showBottomScrim: false, coverURL: card.coverURL)
 
         // Rail visibility (Heart 追剧, Comment, Episodes, Share)
         avatarContainer.isHidden = true
@@ -1494,7 +1837,6 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaTitleLabel.isHidden = false
         captionLabel.isHidden = card.subtitle.isEmpty
         audioMetaLabel.isHidden = true
-        subtitleContainer.isHidden = true
 
         let total = max(card.totalEpisodes, 1)
         let tag = card.categoryTag.isEmpty ? "短剧" : card.categoryTag
@@ -1537,7 +1879,7 @@ private final class ShortFeedCell: UICollectionViewCell {
         self.isCaptionExpanded = false
 
         let epNum = episode.index + 1
-        stageArtwork.configure(mood: card.artworkMood, monogram: "第\(epNum)集", showBottomScrim: false)
+        stageArtwork.configure(mood: card.artworkMood, monogram: "第\(epNum)集", showBottomScrim: false, coverURL: card.coverURL)
 
         // Rail visibility
         avatarContainer.isHidden = true
@@ -1557,7 +1899,6 @@ private final class ShortFeedCell: UICollectionViewCell {
         dramaTitleLabel.isHidden = false
         captionLabel.isHidden = false
         audioMetaLabel.isHidden = true
-        subtitleContainer.isHidden = true
 
         let tag = card.categoryTag.isEmpty ? "连刷" : card.categoryTag
         dramaBadgeDot.backgroundColor = currentAccent
