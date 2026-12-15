@@ -977,7 +977,7 @@ private fun TouchLongControls(vm: AppViewModel, s: PlaySession, seekPreview: Mut
             if (s.isLive && vm.liveList != null) {
                 item { PillButton("频道列表", { vm.onKey(KeyInput(RemoteKey.LEFT)) }, Modifier.heightIn(min = 48.dp)) }
             }
-            items(drawerTabs(s)) { tab ->
+            items(drawerTabs(s, touch = true)) { tab ->
                 val tabLabel = tab.labelFor(s.source)
                 val text = when (tab) {
                     DrawerTab.ROUTES -> s.routes.firstOrNull { it.active }?.let { "$tabLabel ${it.name}" } ?: tabLabel
@@ -1082,7 +1082,7 @@ private fun PlayerChrome(vm: AppViewModel, s: PlaySession, state: RemoteState.Lo
 }
 
 internal enum class DrawerTab(val label: String) {
-    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), AUDIO_TRACK("音轨"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
+    EPISODES("选集"), COLLECTION("合集"), ROUTES("线路"), CHAPTERS("章节"), QUALITY("画质"), AUDIO_QUALITY("音质"), AUDIO_TRACK("音轨"), SPEED("倍速"), SUBTITLES("字幕"), DANMAKU("弹幕"), SKIP("片头片尾"), INTRO("简介"), COMMENTS("评论"), INTERACT("互动"), SLEEP("定时");
 
     fun labelFor(source: Mode): String = when {
         source == Mode.XIMALAYA && this == ROUTES -> "选集区间"
@@ -1140,7 +1140,8 @@ internal fun drawerEpisodes(s: PlaySession, tab: DrawerTab): DrawerEpisodes {
     return DrawerEpisodes(route.episodes, current, route.id)
 }
 
-internal fun drawerTabs(s: PlaySession) = buildList {
+/** [touch] adds the phone-only tabs: 简介 is read and copied by hand, not with a remote. */
+internal fun drawerTabs(s: PlaySession, touch: Boolean = false) = buildList {
     if (hasBiliCollectionTab(s)) {
         if (drawerEpisodes(s, DrawerTab.EPISODES).episodes.size > 1) add(DrawerTab.EPISODES)
         add(DrawerTab.COLLECTION)
@@ -1156,6 +1157,7 @@ internal fun drawerTabs(s: PlaySession) = buildList {
     if (s.subtitles.isNotEmpty()) add(DrawerTab.SUBTITLES)
     if (s.danmaku.supported) add(DrawerTab.DANMAKU)
     if (s.skipIntroSec > 0 || s.skipOutroSec > 0) add(DrawerTab.SKIP)
+    if (touch && s.description.isNotBlank()) add(DrawerTab.INTRO)
     if (canShowLongComments(s)) add(DrawerTab.COMMENTS)
     if (s.cover.isNotBlank() || s.actions.canLike || s.actions.canCollect || s.actions.canFollow ||
         (s.source == Mode.DOUYIN && s.authorId.isNotEmpty()) ||
@@ -1231,7 +1233,7 @@ internal fun currentEpisodeListIndex(episodes: List<Episode>, currentEpisodeInde
 private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, initialTab: DrawerTab? = null) {
     val isTv = LocalIsTv.current
     val pb = vm.playback
-    val tabs = drawerTabs(s)
+    val tabs = drawerTabs(s, touch = !isTv)
     var tab by rememberSaveable { mutableStateOf(initialTab ?: tabs.firstOrNull() ?: DrawerTab.SPEED) }
     val activeTab = tab.takeIf { it in tabs } ?: tabs.firstOrNull() ?: DrawerTab.SPEED
     val first = remember { FocusRequester() }
@@ -1363,10 +1365,15 @@ private fun BottomDrawer(vm: AppViewModel, s: PlaySession, modifier: Modifier, i
                 firstFocus = if (isTv) commentsFocus else null,
                 focusFirstTick = commentsFocusTick,
             )
+        } else if (activeTab == DrawerTab.INTRO) {
+            VideoDescription(
+                s.description,
+                Modifier.fillMaxWidth().heightIn(max = (LocalConfiguration.current.screenHeightDp * 0.46f).dp),
+            )
         } else {
             LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(4.dp), modifier = if (isTv) Modifier.focusRestorer() else Modifier) {
                 when (activeTab) {
-                    DrawerTab.EPISODES, DrawerTab.COLLECTION, DrawerTab.CHAPTERS, DrawerTab.COMMENTS -> Unit
+                    DrawerTab.EPISODES, DrawerTab.COLLECTION, DrawerTab.CHAPTERS, DrawerTab.COMMENTS, DrawerTab.INTRO -> Unit
                     DrawerTab.ROUTES -> itemsIndexed(s.routes, key = { i, r -> "${r.id}:$i" }) { _, r -> PillButton(r.name, { vm.switchRoute(r.id); picked() }, selected = r.active) }
                     DrawerTab.QUALITY -> itemsIndexed(s.qualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { vm.switchQuality(q.id); picked() }, selected = q.active) }
                     DrawerTab.AUDIO_QUALITY -> itemsIndexed(s.audioQualities, key = { i, q -> "${q.id}:$i" }) { _, q -> PillButton(q.label, { if (!q.active) vm.switchAudioQuality(q.id); picked() }, selected = q.active) }
@@ -1799,6 +1806,25 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     onOpenCreator = if (canOpenCreator) vm::openCurrentPlayerCreator else null,
                     onFollowToggle = { vm.interact(InteractAction.FOLLOW) },
                 )
+                if (!clean && session != null && session.description.isNotBlank()) {
+                    var introOpen by rememberSaveable(session.sessionId) { mutableStateOf(false) }
+                    if (introOpen) {
+                        VideoDescription(
+                            session.description,
+                            Modifier.fillMaxWidth().heightIn(max = 240.dp)
+                                .background(Color(0x99000000), RoundedCornerShape(12.dp)).padding(start = 12.dp, bottom = 10.dp),
+                            onCollapse = { introOpen = false },
+                        )
+                    } else {
+                        Text(
+                            "简介 ▾",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color(0xD9FFFFFF),
+                            modifier = Modifier.clip(CircleShape).background(Color(0x55000000))
+                                .clickable { introOpen = true }.padding(horizontal = 10.dp, vertical = 5.dp),
+                        )
+                    }
+                }
                 if (compactPhoneShort && session != null && !clean) {
                     val optionsLabel = playbackOptionsText(session, pb.speed, vm.settings.shortVideoScale)
                     if (optionsLabel != null) {
@@ -2681,6 +2707,28 @@ private fun CommentAvatar(url: String, name: String, size: Dp, modifier: Modifie
             Text(name.trim().take(1).ifEmpty { "?" }, style = MaterialTheme.typography.labelMedium, color = TvColors.textDim)
         } else {
             Cover(url, Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** The uploader's description: drag to select any part, or copy it whole (#811). */
+@Composable
+private fun VideoDescription(text: String, modifier: Modifier = Modifier, onCollapse: (() -> Unit)? = null) {
+    val context = LocalContext.current
+    Column(modifier) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("简介", style = MaterialTheme.typography.titleSmall, color = TvColors.text, modifier = Modifier.weight(1f))
+            Text(
+                "全部复制", style = MaterialTheme.typography.labelMedium, color = LocalAccent.current,
+                modifier = Modifier.clickable { copyComment(context, text, "已复制简介") }.padding(10.dp),
+            )
+            if (onCollapse != null) Text(
+                "收起", style = MaterialTheme.typography.labelMedium, color = TvColors.textDim,
+                modifier = Modifier.clickable(onClick = onCollapse).padding(10.dp),
+            )
+        }
+        SelectionContainer(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+            Text(text, style = MaterialTheme.typography.bodyMedium, color = TvColors.text, modifier = Modifier.padding(end = 10.dp))
         }
     }
 }

@@ -421,6 +421,8 @@ data class PlaySession(
     val authorId: String = "",
     val authorAvatar: String = "",
     val cover: String = "",
+    /** The uploader's description (Bili videos, #811). */
+    val description: String = "",
     val isLive: Boolean = false,
     val isVertical: Boolean = false,
     val aspectRatio: Float = 16f / 9f,
