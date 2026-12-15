@@ -96,6 +96,7 @@ type slot struct {
 	descShowTrans   bool
 	descTranslating bool
 	descOpen        bool
+	coCreatorsOpen  bool // its 共创 listed over the author's line (#760)
 	descScroll      ui.ScrollState
 	descMeasured    string
 }
@@ -263,9 +264,11 @@ type page struct {
 // caption, rail, top back button) and cursor. Overlays show once when the
 // stage first opens (unless 清屏 is active); after that, switching videos does
 // not wake the HUD in 沉浸播放 so manual switches and auto-next stay
-// unobstructed until the pointer moves or the HUD is pinned (#247, #544).
+// unobstructed until the pointer moves or the HUD is pinned (#247, #544),
+// unless 切换视频时显示文案 asks for the new caption (#765).
 type stageHUD struct {
 	opened         bool
+	wake           bool // the next frame shows the HUD from its own clock: a switch with 切换视频时显示文案 on (#765)
 	activeAt       time.Time
 	pointerX       float32
 	pointerY       float32
@@ -278,6 +281,12 @@ type stageHUD struct {
 func (h *stageHUD) want(now time.Time, px, py float32, over, pinned, clear bool) (show bool, hideIn time.Duration) {
 	if !h.opened {
 		h.opened = true
+		if !clear {
+			h.activeAt = now
+		}
+	}
+	if h.wake {
+		h.wake = false
 		if !clear {
 			h.activeAt = now
 		}
@@ -475,9 +484,11 @@ type app struct {
 	blurPip        bool               // 小窗 opened as the app was left, closed as it comes back
 	skipLive       bool               // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
 	skipAds        bool               // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
+	quietLikes     bool               // 点赞不计入通知红点: the bell counts no likes (#766)
 	loudnessNorm   bool               // 音量均衡: level every stream's loudness
 	comp           companionSvc       // 客厅伴侣服务 (companion.go)
-	dmOff          bool               // bullet comments hidden
+	dmOff          bool               // bullet comments hidden in a mode whose 弹 was never toggled: the one 弹 of before #771
+	dmOffBy        map[string]bool    // each mode's own 弹, by appMode.String (#771)
 	dmStyle        danmakuStyle       // bullet-comment speed, font size, stroke, opacity
 	dmMergeOff     bool               // repeats each shown, rather than folded into one as 来了×12
 	dmMergeText    bool               // a folded one's count as 来了(12) in its own white, not a pill (#349)
@@ -497,6 +508,7 @@ type app struct {
 	muted          bool
 	clear          bool    // 清屏: the video alone, without its text, rail or bullet comments
 	keepOverlay    bool    // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
+	revealOnSwitch bool    // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
 	dockLabels     bool    // 侧栏显示文字: the dock's names stay under its icons (#151)
 	theater        bool    // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev    bool    // theater as it was when full screen came on, which leaving it by toggle restores (#24)
@@ -854,6 +866,7 @@ type app struct {
 // notes is the notifications, loaded a page at a time.
 type notes struct {
 	items     []dy.Notice
+	kind      dy.NoticeKind // the tab shown, 0 for 全部 (#766)
 	next      dy.Pager[dy.Notice]
 	firstPage bool
 	fetching  bool
@@ -2057,7 +2070,8 @@ func (a *app) sendBullet(s *slot) {
 	i := sort.Search(len(s.danmaku), func(i int) bool { return s.danmaku[i].At > d.At })
 	s.danmaku = slices.Insert(s.danmaku, i, d)
 	s.dm.own = d
-	a.dmText, a.dmOff = "", false
+	a.dmText = ""
+	a.setDanmakuHidden(a.shortMode(), false)
 	id := s.v.ID
 	go func() {
 		err := a.sendDanmaku(id, at, text)
@@ -2454,7 +2468,7 @@ func (a *app) loadDanmaku(s *slot, at time.Duration) {
 			s.dmFrom, s.dmTo = next, next
 		}
 	}
-	if a.dmOff || a.c == nil || s.dmLoading || isLocalVideo(s.v) || s.dmTo >= s.v.Duration || at+5*time.Second < s.dmTo {
+	if a.dmHidden(a.shortMode()) || a.c == nil || s.dmLoading || isLocalVideo(s.v) || s.dmTo >= s.v.Duration || at+5*time.Second < s.dmTo {
 		return
 	}
 	s.dmLoading = true
@@ -4183,6 +4197,7 @@ func (a *app) play(p *page, i int) {
 func (a *app) loadAccount() {
 	gen := a.acctGen
 	seenSnap := maps.Clone(a.ensureNoticeSeen())
+	quietLikes := a.quietLikes
 	go func() {
 		me, err := a.c.Self()
 		if err != nil {
@@ -4193,7 +4208,8 @@ func (a *app) loadAccount() {
 		rawUnread, unreadErr := a.c.Unread()
 		var topNotices []dy.Notice
 		if unreadErr == nil && me.ID != "" && rawUnread > 0 {
-			if entry, ok := seenSnap[me.ID]; ok && entry.Seen && rawUnread <= entry.UnreadBaseline && (entry.LatestTime > 0 || entry.LatestID != "") {
+			entry, ok := seenSnap[me.ID]
+			if quietLikes || ok && entry.Seen && rawUnread <= entry.UnreadBaseline && (entry.LatestTime > 0 || entry.LatestID != "") {
 				topNotices, _ = a.c.Notices()()
 			}
 		}
@@ -4251,6 +4267,9 @@ func (a *app) loadAccount() {
 				}
 			} else if unreadErr == nil {
 				a.unread = a.applyLoadedUnread(me.ID, rawUnread, topNotices)
+				if quietLikes {
+					a.unread = unreadBesidesLikes(topNotices, a.unread)
+				}
 			}
 			if me.ID != "" {
 				a.resumeWatched(me.ID)
@@ -5149,6 +5168,7 @@ func (a *app) stepLocatedWorks(p *page, d int, now time.Time) bool {
 	}
 	a.lastNav = now
 	a.open(wp)
+	a.stageHUD.wake = a.revealOnSwitch
 	f.page = wp
 	a.slides++
 	a.slide = &slide{n: a.slides, from: fromPoster, to: wp.list[target], dir: d}
@@ -5190,6 +5210,7 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 		a.slide = &slide{n: a.slides, from: p.list[p.idx].v.Poster, to: p.list[i], dir: d}
 	}
 	p.idx, p.emptyBatches, a.paused = i, 0, false
+	a.stageHUD.wake = a.revealOnSwitch && i < len(p.list)
 	if a.mode == modeDouyin {
 		a.resetModeSpeedToDefault(modeDouyin)
 	}

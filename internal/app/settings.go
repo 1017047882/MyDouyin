@@ -40,6 +40,7 @@ type settings struct {
 	SearchVideos          bool          `json:"searchVideos,omitempty"` // 抖音 searches 视频 only, not 综合 (#358)
 	SkipLive              bool          `json:"skipLive,omitempty"`
 	SkipAds               bool          `json:"skipAds,omitempty"`      // 推荐 skips what Douyin marks an ad, 带货 among them (#183)
+	QuietLikes            bool          `json:"quietLikes,omitempty"`   // 点赞不计入通知红点 (#766)
 	LoudnessNorm          bool          `json:"loudnessNorm,omitempty"` // 音量均衡
 	Danmaku               bool          `json:"danmaku"`
 	DanmakuSpeed          float64       `json:"danmakuSpeed,omitempty"`
@@ -103,6 +104,7 @@ type settings struct {
 	TrayKeepsPlaying      bool          `json:"trayPlaying,omitempty"`           // 缩到托盘时继续播放 rather than pause (#362)
 	BlurAction            string        `json:"blurAction,omitempty"`            // 切走窗口时: "", "pause" or "pip" (#220)
 	KeepOverlays          bool          `json:"keepOverlays,omitempty"`          // 沉浸播放 off: Douyin's overlays stay while it plays (#143)
+	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight        float32       `json:"commentsHeight,omitempty"`        // their height there, as the divider left it; 0 for the default
@@ -124,6 +126,10 @@ type settings struct {
 	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
 
 	IsolatedSearch map[hub.Source]bool `json:"isolatedSearch,omitempty"`
+
+	// DanmakuByMode is each mode's own 弹 by appMode.String; a mode left out
+	// keeps Danmaku, the one 弹 all modes shared before (#771).
+	DanmakuByMode map[string]bool `json:"danmakuByMode,omitempty"`
 
 	BiliGridDensity        string `json:"biliGridDensity,omitempty"`        // default large
 	BiliDynamicGridDensity string `json:"biliDynamicGridDensity,omitempty"` // default medium
@@ -221,8 +227,10 @@ func (s settings) equal(other settings) bool {
 		maps.Equal(s.IsolatedSearch, other.IsolatedSearch) &&
 		s.SkipLive == other.SkipLive &&
 		s.SkipAds == other.SkipAds &&
+		s.QuietLikes == other.QuietLikes &&
 		s.LoudnessNorm == other.LoudnessNorm &&
 		s.Danmaku == other.Danmaku &&
+		maps.Equal(s.DanmakuByMode, other.DanmakuByMode) &&
 		s.DanmakuSpeed == other.DanmakuSpeed &&
 		s.DanmakuSize == other.DanmakuSize &&
 		s.DanmakuWeight == other.DanmakuWeight &&
@@ -287,6 +295,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliRightClick == other.BiliRightClick &&
 		s.BiliRightDouble == other.BiliRightDouble &&
 		s.KeepOverlays == other.KeepOverlays &&
+		s.RevealOnSwitch == other.RevealOnSwitch &&
 		s.ClearScreen == other.ClearScreen &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
@@ -339,6 +348,19 @@ func (s settings) equal(other settings) bool {
 // defaultSettings are a first launch's. HGDirect stays nil so unmarshaling
 // cannot mutate a shared pointer and absent values default to true.
 var defaultSettings = settings{Danmaku: true, Volume: 1, PlaybackSpeed: 1, AutoUpdate: true}
+
+// negated flips each value: the app keeps each mode's 弹 as hidden, the file
+// as shown, as danmaku is.
+func negated(m map[string]bool) map[string]bool {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = !v
+	}
+	return out
+}
 
 // settingsFile is where they are kept; "" without a configuration
 // directory, as in a test.
@@ -573,8 +595,10 @@ func (a *app) loadSettings(file string) {
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
+	a.dmOffBy = negated(s.DanmakuByMode)
 	a.setSkipLive(s.SkipLive)
 	a.setSkipAds(s.SkipAds)
+	a.quietLikes = s.QuietLikes
 	a.setDanmakuStyle(danmakuStyle{
 		Speed:   s.DanmakuSpeed,
 		Size:    s.DanmakuSize,
@@ -705,6 +729,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.biliRight = [2]biliRightAction{parseBiliRightAction(s.BiliRightClick), parseBiliRightAction(s.BiliRightDouble)}
 	a.keepOverlay = s.KeepOverlays
+	a.revealOnSwitch = s.RevealOnSwitch
 	a.setClear(s.ClearScreen)
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
@@ -847,8 +872,10 @@ func (a *app) current() settings {
 		IsolatedSearch:        maps.Clone(a.isolatedSearch),
 		SkipLive:              a.skipLive,
 		SkipAds:               a.skipAds,
+		QuietLikes:            a.quietLikes,
 		LoudnessNorm:          a.loudnessNorm,
 		Danmaku:               !a.dmOff,
+		DanmakuByMode:         negated(a.dmOffBy),
 		DanmakuSpeed:          dm.Speed,
 		DanmakuSize:           dm.Size,
 		DanmakuWeight:         dm.Weight,
@@ -913,6 +940,7 @@ func (a *app) current() settings {
 		BiliRightClick:        string(a.biliRight[0]),
 		BiliRightDouble:       string(a.biliRight[1]),
 		KeepOverlays:          a.keepOverlay,
+		RevealOnSwitch:        a.revealOnSwitch,
 		ClearScreen:           a.clear,
 		CommentsBelow:         a.commentsBelow,
 		CommentsHeight:        a.commentsH,
@@ -1936,6 +1964,9 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 		a.settingsModeCard(s, modeDouyin, "抖音（MyDouyin）", isCurrent, collapsible, func() {
 			a.douyinAccountRow(c, s.row)
 			a.dmNotificationRows(s)
+			s.row("点赞不计入通知红点", "通知铃铛的未读数只算评论、回复与关注，下次启动生效", func() {
+				ui.Switch(c.Key("quietLikes"), &a.quietLikes).Label(tl("点赞不计入通知红点开关"))
+			})
 			s.row("抖音启动页", "进入抖音时优先打开的页面，下次启动生效", func() {
 				labels, cur := make([]string, len(launchPages)), ""
 				for i, l := range launchPages {
@@ -2343,6 +2374,11 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				a.keepOverlay = !on
 			}
 		})
+		if !a.keepOverlay {
+			s.row("切换视频时显示文案", "沉浸播放时切到新视频，先显示文案与控制栏，鼠标不动 2.5 秒后再隐藏", func() {
+				ui.Switch(c.Key("revealOnSwitch"), &a.revealOnSwitch).Label(tl("切换视频时显示文案开关"))
+			})
+		}
 		s.row("互动面板位置", "评论区和直播互动展开的位置，下方支持拖动调高", func() {
 			cur := onOff(a.commentsBelow, "下方", "右侧")
 			s.seg("commentsBelow", "互动面板位置选择", cur, []string{"右侧", "下方"}, func(v string) {

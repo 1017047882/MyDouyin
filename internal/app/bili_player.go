@@ -2139,7 +2139,7 @@ func (a *app) biliDanmakuSendBar(c *ui.Context, bp *biliPlayer) {
 		ui.Box(c).Width(1).Height(16).Background(pal.hairline)
 
 		// Danmaku on/off toggle
-		on := !a.dmOff
+		on := !a.dmHidden(modeBili)
 		dmToggle := ui.ButtonBase(c.Key("bili-bar-dm-toggle")).Height(26).PaddingX(8).Radius(6).Center().FocusRing(false).Label(tl("弹幕开关"))
 		if on {
 			dmToggle.Background(pal.accent.Alpha(0.14)).Border(1, pal.accent.Alpha(0.35))
@@ -2151,8 +2151,8 @@ func (a *app) biliDanmakuSendBar(c *ui.Context, bp *biliPlayer) {
 				TextColor(onOff(on, pal.accent, pal.muted)).SingleLine()
 		})
 		if dmToggle.Clicked() {
-			a.dmOff = !a.dmOff
-			if !a.dmOff && !bp.dmLoaded && !bp.dmLoading {
+			a.toggleDanmaku(modeBili)
+			if !a.dmHidden(modeBili) && !bp.dmLoaded && !bp.dmLoading {
 				a.biliLoadDanmaku(bp, bp.currentCID(), bp.duration())
 			}
 		}
@@ -2334,7 +2334,7 @@ func (a *app) biliStage(c *ui.Context, b *biliApp, bp *biliPlayer, attachFooter 
 			c.AnimationFrame()
 		}
 
-		if !clear && !pipActive { // 小窗 flies them meanwhile
+		if !clear && !pipActive && !a.dmHidden(modeBili) { // 小窗 flies them meanwhile
 			top, height := a.danmakuBand(bp.pl.vp, bounds)
 			ui.Box(c.Key("bili-danmaku-band")).Absolute().Top(top).Left(0).Right(0).Height(height).PassThrough().Children(func() {
 				a.danmakuLayer(c, a.biliDanmakuLayerKey(bw), !bp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
@@ -2638,8 +2638,8 @@ func (a *app) biliControls(c *ui.Context, bp *biliPlayer, at, dur time.Duration,
 			}
 			ui.Text(c, tl(biliClock(shown)+" / "+biliClock(dur))).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 4).SingleLine()
 
-			if show[biliBarDanmaku] && chip(c.Key("bili-dm"), "弹", !a.dmOff).Label(tl(onOff(a.dmOff, "开启弹幕", "关闭弹幕"))).Clicked() {
-				a.dmOff = !a.dmOff
+			if show[biliBarDanmaku] && chip(c.Key("bili-dm"), "弹", !a.dmHidden(modeBili)).Label(tl(onOff(a.dmHidden(modeBili), "开启弹幕", "关闭弹幕"))).Clicked() {
+				a.toggleDanmaku(modeBili)
 				a.biliEnsureDanmaku(bp)
 			}
 			if show[biliBarDanmakuSet] {
@@ -2954,7 +2954,7 @@ func (a *app) biliFly(bp *biliPlayer, w, h float32, late time.Duration, pt dmPoi
 // biliEnsureDanmaku loads bp's bullet comments once they are on and not
 // loaded yet.
 func (a *app) biliEnsureDanmaku(bp *biliPlayer) {
-	if !a.dmOff && !bp.dmLoaded && !bp.dmLoading {
+	if !a.dmHidden(modeBili) && !bp.dmLoaded && !bp.dmLoading {
 		a.biliLoadDanmaku(bp, bp.currentCID(), bp.duration())
 	}
 }
@@ -4027,11 +4027,11 @@ func (a *app) biliShortcutFollow() {
 }
 
 func (a *app) biliShortcutDanmaku() {
-	a.dmOff = !a.dmOff
+	a.toggleDanmaku(modeBili)
 	if a.biliPlaying() && a.bili != nil && a.bili.player != nil {
 		a.biliEnsureDanmaku(a.bili.player)
 	}
-	a.indicate(onOff(a.dmOff, "已关闭弹幕", "已开启弹幕"), "")
+	a.indicate(onOff(a.dmHidden(modeBili), "已关闭弹幕", "已开启弹幕"), "")
 }
 
 func (a *app) biliShortcutMute() {
