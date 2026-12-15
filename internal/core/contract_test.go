@@ -157,7 +157,7 @@ func contractFixtures() map[string]any {
 					ID:   "route-0",
 					Name: "主线路",
 					Episodes: []Episode{
-						{Index: 0, ID: "ep1", Title: "第1集", Ref: 1001, DurationSec: 2700, URL: "", Extra: map[string]any{}},
+						{Index: 0, ID: "ep1", Title: "第1集", Ref: 1001, DurationSec: 2700, URL: "", Extra: map[string]any{}, Watched: true},
 					},
 				},
 			},

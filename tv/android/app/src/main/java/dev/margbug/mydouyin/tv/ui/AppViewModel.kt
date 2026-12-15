@@ -77,6 +77,8 @@ import dev.margbug.mydouyin.tv.player.sessionShareUrl
 import dev.margbug.mydouyin.tv.player.shareIntent
 import dev.margbug.mydouyin.tv.player.videoDownloadRefusal
 import dev.margbug.mydouyin.tv.player.videoFileName
+import dev.margbug.mydouyin.tv.player.watchedEpisodeIds
+import dev.margbug.mydouyin.tv.player.withWatched
 import dev.margbug.mydouyin.tv.remote.Effect
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
@@ -1175,6 +1177,7 @@ class AppViewModel internal constructor(
                 audioPlayerMinimized = false
                 resolveJob?.cancel()
                 relatedWorksJob?.cancel()
+                playback.session?.let(::syncDetailWatched)
                 playback.close()
                 playbackQueue = null
                 liveList = null
@@ -1895,6 +1898,17 @@ class AppViewModel internal constructor(
                 { d.copy(load = Load.Failed(errorOf(it))) },
             )
         }
+    }
+
+    /** Marks in the detail page's 选集 the episodes [s] saw played through (#773). */
+    private fun syncDetailWatched(s: PlaySession) {
+        val d = detail ?: return
+        val det = d.load.valueOrNull ?: return
+        val card = det.card ?: d.card
+        if (card.source != s.source || card.id != s.id) return
+        val ids = s.watchedEpisodeIds
+        if (ids.isEmpty()) return
+        detail = d.copy(load = Load.Ready(det.copy(routes = det.routes.map { it.copy(episodes = it.episodes.withWatched(ids)) })))
     }
 
     fun selectRoute(routeId: String) { detail = detail?.copy(routeId = routeId, group = 0) }

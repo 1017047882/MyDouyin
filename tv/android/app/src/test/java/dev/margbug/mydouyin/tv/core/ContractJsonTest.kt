@@ -76,6 +76,7 @@ class ContractJsonTest {
         val detail = fixture("detail", Detail.serializer())
         assertEquals("BV1xx411c7mD", detail.card!!.id)
         assertEquals(2700, detail.routes.single().episodes.single().durationSec)
+        assertTrue(detail.routes.single().episodes.single().watched)
         assertTrue(detail.canCollect)
         assertNull(detail.postBody)
         val article = fixture("dynamicDetail", Detail.serializer()).postBody!!

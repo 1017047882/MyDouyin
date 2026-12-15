@@ -239,6 +239,8 @@ data class Episode(
     val durationSec: Int = 0,
     val url: String = "",
     val extra: JsonObject = EmptyExtra,
+    /** Played through (红果 only, #773). */
+    val watched: Boolean = false,
 )
 
 @Serializable

@@ -286,7 +286,8 @@
             "ref": 1001,
             "durationSec": 2700,
             "url": "",
-            "extra": {}
+            "extra": {},
+            "watched": true
           }
         ]
       }
