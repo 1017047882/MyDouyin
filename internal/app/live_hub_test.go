@@ -122,6 +122,13 @@ type stubLiveBackend struct {
 	sentDanmaku   []string
 	searchResults []livepkg.SearchRoom
 	searchErr     error
+	follows       []livepkg.AccountFollows
+}
+
+func (s *stubLiveBackend) AccountFollows(context.Context) []livepkg.AccountFollows {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.follows)
 }
 
 func newStubLiveBackend() *stubLiveBackend {
