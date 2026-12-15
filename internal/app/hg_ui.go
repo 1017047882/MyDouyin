@@ -714,21 +714,6 @@ type hgTrackVersion struct {
 	fqSignedIn     bool
 }
 
-type hgWaterfallSlabKey struct {
-	version     hgTrackVersion
-	tab         int
-	filter      int
-	cols        int
-	colW        int
-	dense       bool
-	expandedRev uint64
-	count       int
-}
-
-type hgWaterfallSlab struct {
-	buckets [][]int
-}
-
 // hgTrackCache holds 追剧's merged lists, each split under its pills and folded
 // into multi-season series groups (#509).
 type hgTrackCache struct {
@@ -742,10 +727,6 @@ type hgTrackCache struct {
 	resv                [3][]hgReservation
 	resvGroups          [3][]hgSeasonGroup[hgReservation]
 	unread              int
-	trackWFKey          hgWaterfallSlabKey
-	trackWFSlabs        []hgWaterfallSlab
-	resWFKey            hgWaterfallSlabKey
-	resWFSlabs          []hgWaterfallSlab
 }
 
 // hgSplitPills draws 全部 / A / B pills, names, each with its count of split;
