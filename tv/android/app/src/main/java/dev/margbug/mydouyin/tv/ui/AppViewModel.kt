@@ -708,6 +708,12 @@ internal fun phoneCanReach(remoteWebUrl: String): Boolean {
 /** Error code of MyTV calls made before any subscription is added (HTTP 409). */
 const val NEED_SOURCE = "need_source"
 
+/** need_companion for type-3 JAR sites this device could run once 本机解析 T3 is on (#747). */
+const val NEED_LOCAL_T3 = "need_local_t3"
+
+/** What turning 本机解析 T3 on costs, said wherever the app offers it. */
+const val LOCAL_T3_OFFER = "也可以让这台设备自己解析其中含 classes.dex 的 JAR 源（实验）：会下载并运行订阅里的代码，请只对可信订阅开启。Python / JS 源仍要桌面伴侣。"
+
 /** [AppViewModel.restoreFocusKey] value asking the page's first card to take focus once it exists. */
 const val FOCUS_FIRST = "\u0000first"
 
@@ -1329,7 +1335,7 @@ class AppViewModel internal constructor(
         val hint = when (detail?.action) {
             ErrorAction.LOGIN -> "（到 设置 → 平台与账号 扫码登录）"
             ErrorAction.PROXY -> if (detail.code == "youtube_verification") "" else "（需要代理：手机扫码助手里填写）"
-            ErrorAction.COMPANION -> "（需要桌面伴侣在线）"
+            ErrorAction.COMPANION -> if (detail.code == NEED_LOCAL_T3) "（需要桌面伴侣，或在设置开启本机解析 T3）" else "（需要桌面伴侣在线）"
             else -> if (detail?.code == NEED_SOURCE) "（MyTV → 片源，或用手机扫码助手粘贴订阅）" else ""
         }
         showToast((detail?.message ?: e.message ?: "出错了") + hint, ToastLevel.ERROR)
@@ -3256,20 +3262,26 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun updateSettings(transform: (TvSettings) -> TvSettings) {
+    fun updateSettings(transform: (TvSettings) -> TvSettings) = saveSettings(transform) {}
+
+    /** [then] runs once the core has the new settings. */
+    private fun saveSettings(transform: (TvSettings) -> TvSettings, then: () -> Unit) {
         val c = client ?: return
         val prev = settings
         val next = transform(prev)
         settings = next
         viewModelScope.launch {
             runCatching { c.saveSettings(next) }
-                .onSuccess { applySavedSettings(prev, it) }
+                .onSuccess { applySavedSettings(prev, it); then() }
                 .onFailure {
                     if (settings == next) settings = prev
                     showError(it)
                 }
         }
     }
+
+    /** One tap from a type-3 error to the device's own DEX engine, then [retry] what failed (#747). */
+    fun enableLocalT3(retry: () -> Unit) = saveSettings({ it.copy(tvboxLocalT3 = true) }, retry)
 
     private fun applySavedSettings(prev: TvSettings, saved: TvSettings) {
         settings = saved

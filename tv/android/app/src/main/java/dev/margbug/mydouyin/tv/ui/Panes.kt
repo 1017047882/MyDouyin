@@ -371,6 +371,8 @@ private fun LazyListScope.searchResultItems(
                             PillButton("连接桌面伴侣", { vm.showPage(Page.COMPANION) })
                         } else if (section.errorCode == "need_login") {
                             PillButton("登录", { vm.startLogin(section.source, preferWeb = !isTv) })
+                        } else if (section.errorCode == NEED_LOCAL_T3) {
+                            PillButton("本机解析 T3", { vm.enableLocalT3(vm::retrySearch) })
                         }
                         if (loadingMore) {
                             Text("正在加载更多…", color = TvColors.textDim)
