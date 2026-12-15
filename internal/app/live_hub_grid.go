@@ -1475,6 +1475,9 @@ func (a *app) liveSendDanmakuForCell(cell *liveCell) {
 				return
 			}
 			cell.chatDraft = ""
+			if plat == livepkg.PlatformBili && cell.wsOnline {
+				return // B 站回执没有消息 ID，在线时只显示房间推送。
+			}
 			sent.Platform, sent.User, sent.Color, sent.At = plat, firstNonEmptyStr(sent.User, "我"), 0x10b981, a.clockNow()
 			sent.Text = firstNonEmptyStr(sent.Text, txt)
 			a.liveHandleDanmakuForCell(cell, sent)

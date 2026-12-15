@@ -1584,9 +1584,15 @@ func TestBiliPhase3DynamicMineSpacePGCAndLive(t *testing.T) {
 	waitUntil(t, a, tt, "live stream + WS events arrived", func() bool {
 		return a.bili.live != nil && a.bili.live.pl.vp != nil && a.bili.live.wsOnline && tt.HasText("实时弹幕到达") && tt.HasText("给主播加鸡腿")
 	})
-	a.bili.live.chatDraft = "主播666"
+	lp := a.bili.live
+	n := len(lp.messages)
+	lp.chatDraft = "主播666"
 	a.biliSendLiveChat(a.bili.live)
-	waitUntil(t, a, tt, "live chat sent", func() bool { return tt.HasText("主播666") })
+	a.biliHandleLiveEvent(lp, bili.LiveEvent{Kind: bili.LiveEventDanmaku, User: "我", Text: "主播666"})
+	waitUntil(t, a, tt, "live chat sent", func() bool { return !lp.chatSending && lp.chatDraft == "" })
+	if len(lp.messages) != n+1 || !tt.HasText("主播666") {
+		t.Fatalf("push before receipt: %v", lp.messages[n:])
+	}
 
 	tt.Key(0, ui.KeyEscape)
 	tt.Frame()
