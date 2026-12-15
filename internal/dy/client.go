@@ -2719,12 +2719,23 @@ func (c *Client) Danmaku(videoID string, length, from, to time.Duration) ([]Danm
 // replied or followed. Text is what they wrote, or what they liked.
 type Notice struct {
 	ID      string
+	Kind    NoticeKind
 	User    User
+	Others  []User // a like's other likers, as Douyin folds them into one notice
 	Action  string // as Douyin words it: 赞了你的作品, 关注了你…
 	Text    string
 	VideoID string
 	Time    time.Time
 }
+
+// NoticeKind is what a notification is about, by Douyin's notice type.
+type NoticeKind uint8
+
+const (
+	NoticeComment NoticeKind = iota + 1 // a comment on a work or a reply to a comment (type 31)
+	NoticeLike                          // a like of a work or a comment (type 41)
+	NoticeFollow                        // a new follower (type 33)
+)
 
 type noticeUser struct {
 	SecUID   string `json:"sec_uid"`
@@ -2792,21 +2803,27 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 			n := Notice{ID: id, VideoID: x.VideoID, Time: time.Unix(x.Time, 0)}
 			switch x.Type {
 			case 41:
-				if len(x.Digg.From) > 0 {
-					n.User = x.Digg.From[0].user()
+				n.Kind = NoticeLike
+				for i, u := range x.Digg.From {
+					if i == 0 {
+						n.User = u.user()
+					} else {
+						n.Others = append(n.Others, u.user())
+					}
 				}
 				n.Action, n.Text = "赞了你的作品", x.Digg.Aweme.Desc
 				if x.Digg.Type == 3 {
 					n.Action, n.Text = "赞了你的评论", x.Digg.Comment.Text
 				}
 			case 31:
+				n.Kind = NoticeComment
 				n.User, n.Text = x.Comment.Comment.User.user(), x.Comment.Comment.Text
 				n.Action = "评论了你的作品"
 				if x.Comment.Type == 2 {
 					n.Action = "回复了你的评论"
 				}
 			case 33:
-				n.User, n.Action = x.Follow.From.user(), "关注了你"
+				n.Kind, n.User, n.Action = NoticeFollow, x.Follow.From.user(), "关注了你"
 			default: // others (mentions, system notices) wait until a client shows them
 				continue
 			}

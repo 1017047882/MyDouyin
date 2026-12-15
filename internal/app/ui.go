@@ -5910,8 +5910,49 @@ func chip(c *ui.Context, label string, on bool) ui.Element {
 	return b.Children(func() { ui.Text(c, tl(label)).FontSize(12.5).FontWeight(600).TextColor(color) })
 }
 
+// noticeTabs are the notification panel's tabs, 0 for 全部 (#766).
+var noticeTabs = []struct {
+	kind  dy.NoticeKind
+	label string
+}{{0, "全部"}, {dy.NoticeComment, "评论"}, {dy.NoticeLike, "点赞"}, {dy.NoticeFollow, "关注"}}
+
+// noticeRow is a row of the notification panel: a notice, and, for a like,
+// everyone who liked the same thing in it and the likes just after it (#766).
+type noticeRow struct {
+	dy.Notice
+	likers int
+}
+
+// noticeRows are the rows of the notices of kind, 0 for all: a like folds
+// into the row before it when that is a like of the same thing, counting
+// each liker once, as Douyin's own app shows them.
+func noticeRows(ns []dy.Notice, kind dy.NoticeKind) []noticeRow {
+	var rows []noticeRow
+	var seen map[string]bool // the likers of the last row
+	for _, n := range ns {
+		if kind != 0 && n.Kind != kind {
+			continue
+		}
+		last := len(rows) - 1
+		if n.Kind != dy.NoticeLike || last < 0 || rows[last].Kind != dy.NoticeLike ||
+			rows[last].VideoID != n.VideoID || rows[last].Action != n.Action || rows[last].Text != n.Text {
+			rows, seen, last = append(rows, noticeRow{Notice: n}), map[string]bool{}, last+1
+		}
+		if n.Kind != dy.NoticeLike {
+			continue
+		}
+		for _, u := range append([]dy.User{n.User}, n.Others...) {
+			if !seen[u.ID] {
+				seen[u.ID] = true
+				rows[last].likers++
+			}
+		}
+	}
+	return rows
+}
+
 // notePanel is the notifications beside the page, loaded a page at a time:
-// who, what they did, and what it was about.
+// who, what they did, and what it was about, all of them or one kind.
 func (a *app) notePanel(c *ui.Context, n *notes) {
 	ui.Column(c.Key("notes")).Width(360).Radius(12).Clip().Background(pal.raised).Children(func() {
 		listFoot(c) // under the list, the last flow child
@@ -5921,8 +5962,24 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 				a.notes = nil
 			}
 		})
-		ui.Scroll(c.Key("note-list")).Grow(1).Padding(0, 0, listFade, 0).Children(func() {
-			for i, it := range n.items {
+		ui.Row(c.Key("note-tabs")).Padding(0, 16, 6, 16).Gap(14).AlignItems(ui.Center).Children(func() {
+			for _, t := range noticeTabs {
+				on := n.kind == t.kind
+				b := ui.ButtonBase(c.Key(t.label)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Cursor(ui.CursorPointer).
+					AccessSelected(on).Label(tl("通知分类：" + t.label))
+				b.Children(func() {
+					ui.Text(c, tl(t.label)).FontSize(13).FontWeight(onOff(on, 700, 500)).
+						TextColor(onOff(on, pal.strong, onOff(b.Hovered(), pal.text, pal.muted))).SingleLine()
+					ui.Box(c).Width(14).Height(2).Radius(1).Background(onOff(on, pal.accent, ui.Color{}))
+				})
+				if b.Clicked() {
+					n.kind = t.kind
+				}
+			}
+		})
+		rows := noticeRows(n.items, n.kind)
+		ui.Scroll(c.Key(fmt.Sprint("note-list", n.kind))).Grow(1).Padding(0, 0, listFade, 0).Children(func() {
+			for i, it := range rows {
 				ui.Row(c.Key(fmt.Sprint(i))).Padding(10, 16).Gap(10).AlignItems(ui.Start).Children(func() {
 					a.avatar(c, pal, it.User.Avatar, it.User.Name, 34)
 					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
@@ -5933,6 +5990,9 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 							})
 							if b.Clicked() {
 								a.openAuthorHandle(a.cur(), it.User.Name, it.User.ID, it.User.Handle)
+							}
+							if it.likers > 1 {
+								ui.Text(c, tl(fmt.Sprintf("等 %d 人", it.likers))).FontSize(12.5).TextColor(pal.muted).SingleLine().Shrink(0)
 							}
 							ui.Text(c, tl(it.Action)).FontSize(12.5).TextColor(pal.muted).SingleLine()
 						})
@@ -5965,7 +6025,7 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 					if ui.Button(c.Key("more"), tl("更多通知")).Clicked() {
 						a.moreNotes()
 					}
-				case len(n.items) == 0:
+				case len(rows) == 0:
 					ui.Text(c, tl("没有通知")).FontSize(12).TextColor(pal.faint)
 				}
 			})

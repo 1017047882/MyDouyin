@@ -349,6 +349,8 @@ var enTextCore = map[string]string{
 	"查看视频":             "View video",
 	"更多通知":             "More notifications",
 	"没有通知":             "No notifications",
+	"通知分类：%s":          "Notifications: %s",
+	"等 %d 人":           "and %d people",
 	"返回私信列表":           "Back to messages",
 	"关闭私信":             "Close messages",
 	"没有私信":             "No messages",

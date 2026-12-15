@@ -1614,6 +1614,33 @@ func TestNoticesReadMarksFirstPageOnlyAndDecodesID(t *testing.T) {
 	}
 }
 
+// #766: each notice carries its kind by Douyin's type, and a like folding
+// several likers keeps them all.
+func TestNoticesKindAndLikers(t *testing.T) {
+	c, _ := fakeDouyin(func(*http.Request) string {
+		return `{"status_code":0,"has_more":0,"max_time":1,"notice_list_v2":[
+			{"nid_str":"c","type":31,"create_time":5,"aweme_id":"v1","comment":{"comment_type":2,"comment":{"text":"回复内容","user":{"sec_uid":"u1","nickname":"甲"}}}},
+			{"nid_str":"l","type":41,"create_time":4,"aweme_id":"v1","digg":{"digg_type":3,"from_user":[{"sec_uid":"u2","nickname":"乙"},{"sec_uid":"u3","nickname":"丙"},{"sec_uid":"u4","nickname":"丁"}],"comment":{"text":"我的评论"}}},
+			{"nid_str":"f","type":33,"create_time":3,"follow":{"from_user":{"sec_uid":"u5","nickname":"戊"}}},
+			{"nid_str":"x","type":45,"create_time":2}
+		]}`
+	})
+	c.login.Store(&login{cookie: "sessionid=s"})
+	ns, err := c.Notices()()
+	if err != nil || len(ns) != 3 {
+		t.Fatalf("Notices: %+v, %v", ns, err)
+	}
+	if ns[0].Kind != NoticeComment || ns[0].Action != "回复了你的评论" || ns[0].User.Name != "甲" {
+		t.Fatalf("reply: %+v", ns[0])
+	}
+	if l := ns[1]; l.Kind != NoticeLike || l.Action != "赞了你的评论" || l.User.Name != "乙" || len(l.Others) != 2 || l.Others[0].ID != "u3" || l.Others[1].Name != "丁" {
+		t.Fatalf("like: %+v", l)
+	}
+	if ns[2].Kind != NoticeFollow || ns[2].User.ID != "u5" {
+		t.Fatalf("follow: %+v", ns[2])
+	}
+}
+
 func TestPostsNewer(t *testing.T) {
 	type mockPost struct {
 		id     string
