@@ -2588,6 +2588,12 @@ func (c *Client) Emojis() (map[string]string, error) {
 
 // Comments pages through a video's comments, as Douyin orders them.
 func (c *Client) Comments(videoID string) Pager[Comment] {
+	return c.CommentsAt(videoID, "")
+}
+
+// CommentsAt requests a specific comment on the first page. The server may
+// omit it, for example after deletion. Later pages use the usual cursor.
+func (c *Client) CommentsAt(videoID, target string) Pager[Comment] {
 	const path = "/aweme/v1/web/comment/list/"
 	cursor := 0
 	return pager(func() ([]Comment, bool, error) {
@@ -2597,7 +2603,11 @@ func (c *Client) Comments(videoID string) Pager[Comment] {
 			Cursor  int       `json:"cursor"`
 			HasMore int       `json:"has_more"`
 		}
-		q := fmt.Sprintf("aweme_id=%s&cursor=%d&count=20&item_type=0&insert_ids=&whale_cut_token=&cut_version=1&rcFT=", videoID, cursor)
+		id := ""
+		if cursor == 0 {
+			id = target
+		}
+		q := fmt.Sprintf("aweme_id=%s&cursor=%d&count=20&item_type=0&insert_ids=%s&whale_cut_token=&cut_version=1&rcFT=", url.QueryEscape(videoID), cursor, url.QueryEscape(id))
 		if err := c.getJSONOrPage(path, q, &r); err != nil {
 			return nil, false, err
 		}
@@ -2618,10 +2628,18 @@ func (c *Client) Comments(videoID string) Pager[Comment] {
 // to pageGet in the WebView. Held back for verification, it is ErrVerify
 // (onPage).
 func (c *Client) Replies(videoID, commentID string) Pager[Comment] {
+	return c.RepliesAt(videoID, commentID, "")
+}
+
+// RepliesAt asks for target within commentID's thread on the first page.
+func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 	const path = "/aweme/v1/web/comment/list/reply/"
 	cursor := 0
 	return pager(func() ([]Comment, bool, error) {
-		q := fmt.Sprintf("item_id=%s&comment_id=%s&cut_version=1&cursor=%d&count=20&item_type=0", videoID, commentID, cursor)
+		q := fmt.Sprintf("item_id=%s&comment_id=%s&cut_version=1&cursor=%d&count=20&item_type=0", url.QueryEscape(videoID), url.QueryEscape(commentID), cursor)
+		if cursor == 0 && target != "" {
+			q += "&insert_ids=" + url.QueryEscape(target)
+		}
 		var b []byte
 		for try := 0; try < 2 && len(b) == 0; try++ {
 			if c.onPage() {
@@ -2766,14 +2784,16 @@ func (c *Client) Danmaku(videoID string, length, from, to time.Duration) ([]Danm
 // Notice is something someone did to the logged-in user: liked, commented,
 // replied or followed. Text is what they wrote, or what they liked.
 type Notice struct {
-	ID      string
-	Kind    NoticeKind
-	User    User
-	Others  []User // a like's other likers, as Douyin folds them into one notice
-	Action  string // as Douyin words it: 赞了你的作品, 关注了你…
-	Text    string
-	VideoID string
-	Time    time.Time
+	ID            string
+	Kind          NoticeKind
+	User          User
+	Others        []User // a like's other likers, as Douyin folds them into one notice
+	Action        string // as Douyin words it: 赞了你的作品, 关注了你…
+	Text          string
+	VideoID       string
+	CommentID     string
+	RootCommentID string // top-level comment of a reply, empty for a top-level comment
+	Time          time.Time
 }
 
 // NoticeKind is what a notification is about, by Douyin's notice type.
@@ -2789,6 +2809,24 @@ type noticeUser struct {
 	SecUID   string `json:"sec_uid"`
 	Nickname string
 	Avatar   addr `json:"avatar_thumb"`
+}
+
+type noticeComment struct {
+	CID       flexID `json:"cid"`
+	CommentID flexID `json:"comment_id"`
+	ReplyID   flexID `json:"reply_id"`
+	VideoID   flexID `json:"aweme_id"`
+	Text      string
+	User      noticeUser
+}
+
+func noticeID(ids ...flexID) string {
+	for _, id := range ids {
+		if id != "" && id != "0" {
+			return string(id)
+		}
+	}
+	return ""
 }
 
 func (u noticeUser) user() User {
@@ -2809,22 +2847,26 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 		var r struct {
 			status
 			List []struct {
-				NIDStr  string `json:"nid_str"`
-				NID     int64  `json:"nid"`
-				Type    int    `json:"type"`
-				Time    int64  `json:"create_time"`
-				VideoID string `json:"aweme_id"`
-				Digg    struct {
+				NIDStr    string `json:"nid_str"`
+				NID       int64  `json:"nid"`
+				Type      int    `json:"type"`
+				Time      int64  `json:"create_time"`
+				VideoID   flexID `json:"aweme_id"`
+				CommentID flexID `json:"comment_id"`
+				Digg      struct {
 					Type    int          `json:"digg_type"` // 1 a video, 3 a comment
 					From    []noticeUser `json:"from_user"`
 					Comment struct{ Text string }
 					Aweme   struct{ Desc string }
 				}
 				Comment struct {
-					Type    int `json:"comment_type"` // 2 a reply
-					Comment struct {
-						Text string
-						User noticeUser
+					Type      int    `json:"comment_type"` // 2 a reply
+					CommentID flexID `json:"comment_id"`
+					Comment   noticeComment
+					Root      noticeComment `json:"level1_comment"`
+					Reply     noticeComment `json:"reply_comment"`
+					Aweme     struct {
+						ID flexID `json:"aweme_id"`
 					}
 				}
 				Follow struct {
@@ -2848,7 +2890,7 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 			if id == "" && x.NID != 0 {
 				id = strconv.FormatInt(x.NID, 10)
 			}
-			n := Notice{ID: id, VideoID: x.VideoID, Time: time.Unix(x.Time, 0)}
+			n := Notice{ID: id, VideoID: noticeID(x.VideoID), Time: time.Unix(x.Time, 0)}
 			switch x.Type {
 			case 41:
 				n.Kind = NoticeLike
@@ -2865,9 +2907,16 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 				}
 			case 31:
 				n.Kind = NoticeComment
-				n.User, n.Text = x.Comment.Comment.User.user(), x.Comment.Comment.Text
+				cm, root, reply := x.Comment.Comment, x.Comment.Root, x.Comment.Reply
+				n.User, n.Text = cm.User.user(), cm.Text
+				n.VideoID = noticeID(x.VideoID, cm.VideoID, x.Comment.Aweme.ID, root.VideoID, reply.VideoID)
+				n.CommentID = noticeID(cm.CID, cm.CommentID, x.Comment.CommentID, x.CommentID)
+				n.RootCommentID = noticeID(root.CID, root.CommentID, cm.ReplyID, reply.ReplyID, reply.CID, reply.CommentID)
+				if n.RootCommentID == n.CommentID {
+					n.RootCommentID = ""
+				}
 				n.Action = "评论了你的作品"
-				if x.Comment.Type == 2 {
+				if x.Comment.Type == 2 || n.RootCommentID != "" {
 					n.Action = "回复了你的评论"
 				}
 			case 33:

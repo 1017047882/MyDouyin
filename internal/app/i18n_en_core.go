@@ -348,6 +348,7 @@ var enTextCore = map[string]string{
 	"播放中":              "Playing",
 	"关闭通知":             "Close notifications",
 	"查看视频":             "View video",
+	"未找到这条评论":          "Couldn’t find this comment",
 	"更多通知":             "More notifications",
 	"没有通知":             "No notifications",
 	"通知分类：%s":          "Notifications: %s",

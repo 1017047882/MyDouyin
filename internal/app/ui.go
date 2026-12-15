@@ -5071,6 +5071,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 		}
 	}
 	sh.rows = append(sh.rows, commentRow{kind: rowFooter})
+	a.locateNoticeComment(c, sh)
 	sh.list.KeepOffset = true
 	sh.list.NearEnd = 2
 	sh.list.EndReached = func(_ int) {
@@ -5115,7 +5116,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 				if cm.Replies > 0 {
 					padBottom = 4
 				}
-				ui.Row(c).Padding(14, cmPadX, padBottom, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
+				ui.Row(c).Background(sh.commentHighlight(cm.ID)).Padding(14, cmPadX, padBottom, cmPadX).Gap(cmGap).AlignItems(ui.Start).Children(func() {
 					a.commentAvatar(c, cm, cmAvatar)
 					ui.Column(c).Gap(6).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						a.commentText(c, sh, cm, cmText, false, cm.ID)
@@ -5125,7 +5126,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 				cm := sh.items[r.ci]
 				th := sh.threads[cm.ID]
 				rep := th.items[r.ri]
-				ui.Row(c).Padding(8, cmPadX, 0, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
+				ui.Row(c).Background(sh.commentHighlight(rep.ID)).Padding(8, cmPadX, 0, cmReplyIndent).Gap(10).AlignItems(ui.Start).Children(func() {
 					a.commentAvatar(c, rep, cmReplyAvatar)
 					ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
 						a.commentText(c, sh, rep, cmReplyText, true, cm.ID)
@@ -6132,12 +6133,18 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 							if it.VideoID == "" {
 								return
 							}
-							v := ui.ButtonBase(c.Key("video")).FocusRing(false).Cursor(ui.CursorPointer).Label(tl("查看视频"))
+							comment := it.Kind == dy.NoticeComment && it.CommentID != ""
+							label := onOff(comment, "查看评论", "查看视频")
+							v := ui.ButtonBase(c.Key("video")).FocusRing(false).Cursor(ui.CursorPointer).Label(tl(label))
 							v.Children(func() {
-								ui.Text(c, tl("查看视频")).FontSize(11).TextColor(onOff(v.Hovered(), pal.strong, pal.muted))
+								ui.Text(c, tl(label)).FontSize(11).TextColor(onOff(v.Hovered(), pal.strong, pal.muted))
 							})
 							if v.Clicked() {
-								a.openVideoByID(it.VideoID, a.c.Video)
+								var focus *commentFocus
+								if comment {
+									focus = &commentFocus{id: it.CommentID, root: onOff(it.RootCommentID != "", it.RootCommentID, it.CommentID)}
+								}
+								a.openVideoAt(it.VideoID, a.c.Video, focus)
 							}
 						})
 					})
