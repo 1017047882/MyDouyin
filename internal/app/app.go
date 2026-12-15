@@ -582,6 +582,7 @@ type app struct {
 	globalPlayAcc, globalPlayErr       string
 	globalPausedSide, globalPausedBoth bool
 	globalKeys                         globalShortcutHost // nil uses mygo.GlobalShortcut when a.win != nil
+	nowPlaying                         nowPlayingShown    // what the system's media controls show (#786)
 	dmText                             string             // the bullet comment being written
 	dmBox                              ui.Handle
 	later                              map[string]bool // the videos in 稍后再看, by ID, as far as known
@@ -6078,6 +6079,7 @@ func (a *app) shutdownBeforeDestroy() {
 	}
 	a.unregisterGlobalKeys()
 	a.destroyTray()
+	a.syncNowPlaying() // quitting: the media keys go back to other apps
 	a.followAway(false)
 	if a.stopReleases != nil {
 		a.stopReleases()

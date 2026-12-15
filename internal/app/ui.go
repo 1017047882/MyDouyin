@@ -466,6 +466,7 @@ func (a *app) view(c *ui.Context) {
 	}
 	a.syncClip() // as the slideshow moved on, or the mode changed
 	a.syncAwake()
+	a.syncNowPlaying()
 	t.Accent, t.AccentText = pal.accent, white
 	t.Inverse, t.InverseText = onOff(pal.dark, white, ui.Hex("#11141e")), onOff(pal.dark, ui.Hex("#11141e"), white) // toasts': by default the text is the Background, clear here
 	t.Selection = pal.accent.Alpha(0.35)
