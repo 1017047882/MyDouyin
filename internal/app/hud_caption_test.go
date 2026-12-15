@@ -11,6 +11,27 @@ import (
 	"douyin/internal/dy"
 )
 
+func TestBriefCaptionNoScrim(t *testing.T) {
+	p := stub("推荐", 1)
+	s := p.list[0]
+	s.v.Desc = "标题\n完整简介"
+	a := withRoots(&app{pages: []*page{p}})
+	tt := ui.NewTester(func(c *ui.Context) {
+		ui.Box(c).Size(400, 200).Background(white).Children(func() {
+			a.caption(c, p, s, 200, onOff(a.paused, float32(1), 0), a.paused)
+		})
+	}, 400, 200)
+	for _, a.paused = range []bool{false, true} {
+		tt.Frame()
+		if !tt.HasText("@作者  标题") || tt.HasText("完整简介") {
+			t.Fatalf("paused=%v: expected only author and first line", a.paused)
+		}
+		if px := tt.Image().RGBAAt(380, 190); px.R != 255 {
+			t.Fatalf("paused=%v: caption darkened background: %v", a.paused, px)
+		}
+	}
+}
+
 func TestDouyinCaptionClearance(t *testing.T) {
 	for _, tc := range []struct {
 		name           string
@@ -73,8 +94,8 @@ func TestDouyinCaptionClearance(t *testing.T) {
 			tt.Frame()
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
-			if _, ok := tt.Find("@作者"); ok {
-				t.Fatal("idle caption should fade with the controls")
+			if _, ok := tt.Find("@作者"); ok || !tt.HasText("@作者  城市夜景 #旅行 @朋友") {
+				t.Fatal("idle should show only the brief caption")
 			}
 			shot(t, tt, "idle-"+tc.name+".png")
 			if tc.name == "chapters" {

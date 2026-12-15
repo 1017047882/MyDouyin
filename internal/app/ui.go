@@ -2545,11 +2545,21 @@ func (s *slot) clearDanmaku() {
 	s.danmaku, s.dm = nil, dmField{}
 }
 
-// caption is the author, the day and the text over the foot of the video.
-// It fades with the controls; Douyin videos sit it right on the progress bar.
+func (a *app) briefCaption(s *slot, alpha float32, active bool) bool {
+	return a.mode == modeDouyin && !isLocalVideo(s.v) && s.v.Live == nil && !s.v.IsAlbum() &&
+		(a.paused || (!active && alpha <= 0.01))
+}
+
 func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, active bool) bool {
 	if isLocalVideo(s.v) {
 		return a.localCaption(c, s, stageH, alpha, active)
+	}
+	if a.briefCaption(s, alpha, active) {
+		line, _, _ := strings.Cut(strings.TrimSpace(s.v.Desc), "\n")
+		text := strings.TrimSpace("@" + s.v.Author + "  " + line)
+		rawText(c.Key("brief-caption"), text).Absolute().Left(18).Right(48).Bottom(7).PassThrough().
+			SingleLine().FontSize(13).TextColor(ui.RGBA(255, 255, 255, 0.85)).TextShadow(0, 1, 2, ui.RGBA(0, 0, 0, 0.65))
+		return false
 	}
 	if alpha <= 0.01 && !active {
 		return false
@@ -2796,8 +2806,10 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		top = ui.RGBA(0, 0, 0, 0)
 	}
 	col := ui.Column(c.Key("controls")).Bind(handle).Shrink(0).
-		Opacity(alpha).Translate(0, (1-alpha)*8).
-		Gradient(top, ui.RGBA(0, 0, 0, 0.55), 180)
+		Opacity(alpha).Translate(0, (1-alpha)*8)
+	if !a.briefCaption(s, alpha, active) {
+		col.Gradient(top, ui.RGBA(0, 0, 0, 0.55), 180)
+	}
 	if !active {
 		col.PassThrough()
 	}
