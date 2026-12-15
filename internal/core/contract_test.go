@@ -48,7 +48,8 @@ func contractFixtures() map[string]any {
 	settings.BiliAudioQuality = "flac"
 	settings.YouTubeQuality = 1440
 	settings.DefaultSpeed = 2.5
-	settings.HideDouyinPicks = true
+	settings.HiddenDouyinChannels = []string{"picks"}
+	settings.HideDouyinHot = true
 	settings.HiddenModes = []Mode{ModeTikTok}
 	settings.NewModesDisabled = true
 	settings.KnownModes = append([]Mode(nil), AllModes...)
@@ -111,6 +112,11 @@ func contractFixtures() map[string]any {
 		"channelsResponse": map[string]any{
 			"channels": []ChannelTab{
 				{ID: "discover", Title: "发现", Kind: "shelves"},
+				{ID: "live", Title: "直播", Kind: "live"},
+			},
+			"all": []ChannelTab{
+				{ID: "discover", Title: "发现", Kind: "shelves"},
+				{ID: "picks", Title: "精选", Kind: "grid"},
 				{ID: "live", Title: "直播", Kind: "live"},
 			},
 		},

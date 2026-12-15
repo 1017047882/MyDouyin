@@ -104,6 +104,9 @@ class CoreClient(
     suspend fun modes(): List<ModeInfo> = get<ModesResponse>(v1("modes")).modes
     suspend fun channels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).channels
 
+    /** Every tab [mode] has, hidden ones too (#753). */
+    suspend fun allChannels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).all
+
     suspend fun feed(mode: Mode, channel: String, cursor: String = "", filter: Map<String, String> = emptyMap()): FeedPage =
         get(
             v1("modes", mode.id, "feed")

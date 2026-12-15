@@ -475,6 +475,7 @@ type app struct {
 	blurPip        bool               // 小窗 opened as the app was left, closed as it comes back
 	skipLive       bool               // 跳过直播: skip live rooms in mixed feeds (not 直播 tab)
 	skipAds        bool               // 跳过广告带货: skip Douyin's ads in 推荐 (#183)
+	hideDouyinHot  bool               // 隐藏抖音热搜: no 热搜 under the search box (#753)
 	loudnessNorm   bool               // 音量均衡: level every stream's loudness
 	comp           companionSvc       // 客厅伴侣服务 (companion.go)
 	dmOff          bool               // bullet comments hidden
@@ -3608,6 +3609,34 @@ func (a *app) setSkipLive(on bool) {
 	}
 }
 
+// setHideDouyinHot hides or brings back the 热搜 list under the search box
+// and in 引力场's periscope (#753).
+func (a *app) setHideDouyinHot(on bool) {
+	a.hideDouyinHot = on
+	a.loadDouyinHot()
+}
+
+// loadDouyinHot reads the 热搜 list, or drops it while hidden.
+func (a *app) loadDouyinHot() {
+	if a.hideDouyinHot {
+		a.hot = nil
+		a.orbit.hotOpen = false
+		return
+	}
+	if len(a.hot) > 0 || a.c == nil {
+		return
+	}
+	go func() {
+		if hot, err := a.c.HotSearch(); err == nil {
+			a.post(func() {
+				if !a.hideDouyinHot {
+					a.hot = hot
+				}
+			})
+		}
+	}()
+}
+
 // setSkipAds enables or disables skipping the ads in 推荐.
 func (a *app) setSkipAds(on bool) {
 	a.skipAds = on
@@ -5992,11 +6021,7 @@ func (a *app) startDouyinServices() {
 			})
 		}()
 	}
-	go func() {
-		if hot, err := a.c.HotSearch(); err == nil {
-			a.post(func() { a.hot = hot })
-		}
-	}()
+	a.loadDouyinHot()
 }
 
 func (a *app) onMainClose(e *mygo.CloseEvent) {

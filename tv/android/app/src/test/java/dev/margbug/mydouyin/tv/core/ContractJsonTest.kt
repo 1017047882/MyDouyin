@@ -65,8 +65,10 @@ class ContractJsonTest {
         assertEquals(CoverFormat.AUTO, card.coverFormat)
         assertEquals(145, card.progressSec)
 
-        val channels: List<ChannelTab> = fixture("channelsResponse", ChannelsResponse.serializer()).channels
+        val channelsResponse = fixture("channelsResponse", ChannelsResponse.serializer())
+        val channels: List<ChannelTab> = channelsResponse.channels
         assertEquals(listOf(ChannelKind.SHELVES, ChannelKind.LIVE), channels.map { it.kind })
+        assertEquals(listOf("discover", "picks", "live"), channelsResponse.all.map { it.id })
 
         val feed = fixture("feedPage", FeedPage.serializer())
         assertNull(feed.hero)
@@ -321,7 +323,8 @@ class ContractJsonTest {
         assertFalse(CoreJson.decodeFromString(TvSettings.serializer(), "{}").tvboxLocalT3)
         // Settings saved before #748 keep filling the danmaku area.
         assertEquals(0, CoreJson.decodeFromString(TvSettings.serializer(), "{}").danmakuLines)
-        assertTrue(s.hideDouyinPicks)
+        assertEquals(listOf("picks"), s.hiddenDouyinChannels)
+        assertTrue(s.hideDouyinHot)
         assertEquals("1080P", s.preferredQuality)
         assertEquals("flac", s.biliAudioQuality)
         assertEquals(1440, s.youtubeQuality)
@@ -352,7 +355,8 @@ class ContractJsonTest {
         assertEquals(Mode.BILI, legacy.defaultMode)
         assertEquals(VideoScaleMode.FIT_CENTER, legacy.shortVideoScale)
         assertFalse(legacy.tvboxUseProxy)
-        assertFalse(legacy.hideDouyinPicks)
+        assertTrue(legacy.hiddenDouyinChannels.isEmpty())
+        assertFalse(legacy.hideDouyinHot)
         assertTrue(legacy.hiddenModes.isEmpty())
         assertFalse(legacy.newModesDisabled)
         assertTrue(legacy.knownModes.isEmpty())

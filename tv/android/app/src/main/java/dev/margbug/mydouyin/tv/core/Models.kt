@@ -202,7 +202,11 @@ enum class ChannelKind {
 data class ChannelTab(val id: String, val title: String, val kind: ChannelKind = ChannelKind.SHELVES)
 
 @Serializable
-data class ChannelsResponse(val channels: List<ChannelTab> = emptyList())
+data class ChannelsResponse(
+    val channels: List<ChannelTab> = emptyList(),
+    /** Every tab, hidden ones too, for 设置 to offer; only 抖音 sends it (#753). */
+    val all: List<ChannelTab> = emptyList(),
+)
 
 @Serializable
 data class FilterOption(val value: String, val label: String)
@@ -730,7 +734,10 @@ data class TvSettings(
     val tvboxUseProxy: Boolean = false,
     val tvboxLocalT3: Boolean = false,
     val skipLive: Boolean = false,
-    val hideDouyinPicks: Boolean = false,
+    /** 抖音 tabs, by channel id, left out of its top bar; one always stays (#753). */
+    val hiddenDouyinChannels: List<String> = emptyList(),
+    /** 抖音's search shows no 热搜 (#753). */
+    val hideDouyinHot: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,
     @SerialName("danmaku") val danmakuEnabled: Boolean = true,
     val danmakuDensity: Float = 0.6f,

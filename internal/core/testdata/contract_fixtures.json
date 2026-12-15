@@ -95,6 +95,23 @@
     }
   },
   "channelsResponse": {
+    "all": [
+      {
+        "id": "discover",
+        "title": "发现",
+        "kind": "shelves"
+      },
+      {
+        "id": "picks",
+        "title": "精选",
+        "kind": "grid"
+      },
+      {
+        "id": "live",
+        "title": "直播",
+        "kind": "live"
+      }
+    ],
     "channels": [
       {
         "id": "discover",
@@ -858,7 +875,6 @@
     "tvboxUseProxy": false,
     "tvboxLocalT3": false,
     "skipLive": false,
-    "hideDouyinPicks": true,
     "autoNext": true,
     "danmaku": true,
     "danmakuDensity": 1,
@@ -900,6 +916,10 @@
       "ximalaya",
       "dongpian"
     ],
+    "hiddenDouyinChannels": [
+      "picks"
+    ],
+    "hideDouyinHot": true,
     "tapToPause": "single",
     "backgroundPlayback": true
   },

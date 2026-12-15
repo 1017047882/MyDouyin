@@ -743,6 +743,16 @@ internal fun toggleModeVisibility(
     )
 }
 
+/**
+ * [hidden] with tab [id] shown again, or hidden; null when [id] is the last of [all] still shown,
+ * which stays (#753).
+ */
+internal fun toggleHiddenChannel(hidden: List<String>, all: List<String>, id: String): List<String>? = when {
+    id in hidden -> hidden - id
+    all.count { it !in hidden && it != id } == 0 -> null
+    else -> hidden + id
+}
+
 /** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
 internal fun liveListFor(card: MediaCard, list: List<MediaCard>): LiveList {
     val lives = list.filter { it.isLive || it.source == Mode.LIVE }
@@ -3253,18 +3263,32 @@ class AppViewModel internal constructor(
             invalidateMode(Mode.TVBOX)
             refreshSources()
         }
-        if (prev.hideDouyinPicks != saved.hideDouyinPicks) {
-            if (saved.hideDouyinPicks) {
-                feeds.remove(feedKey(Mode.DOUYIN, "picks"))
-            }
-            if (mode == Mode.DOUYIN) {
-                if (saved.hideDouyinPicks && channelId == "picks") {
-                    val fallback = channels.valueOrNull?.firstOrNull { it.id == "recommend" }
-                    if (fallback != null) selectChannel(fallback, showFeed = false) else channelId = "recommend"
-                }
-                loadChannels(Mode.DOUYIN)
-            }
+        if (prev.hiddenDouyinChannels != saved.hiddenDouyinChannels) {
+            saved.hiddenDouyinChannels.forEach { feeds.remove(feedKey(Mode.DOUYIN, it)) }
+            // Reloading moves off a tab just hidden, to the first one shown.
+            if (mode == Mode.DOUYIN) loadChannels(Mode.DOUYIN)
         }
+    }
+
+    /** 抖音's tabs, hidden ones too, for 设置 to show or hide (#753). */
+    var douyinChannelCatalog by mutableStateOf<List<ChannelTab>>(emptyList())
+        private set
+
+    fun loadDouyinChannelCatalog() {
+        val c = client ?: return
+        if (douyinChannelCatalog.isNotEmpty()) return
+        viewModelScope.launch {
+            runCatching { c.allChannels(Mode.DOUYIN) }.onSuccess { douyinChannelCatalog = it }
+        }
+    }
+
+    fun toggleDouyinChannel(id: String) {
+        val next = toggleHiddenChannel(settings.hiddenDouyinChannels, douyinChannelCatalog.map { it.id }, id)
+        if (next == null) {
+            showToast("至少保留一个抖音栏目", ToastLevel.WARN)
+            return
+        }
+        updateSettings { it.copy(hiddenDouyinChannels = next) }
     }
 
     fun toggleModeVisibility(target: Mode) {

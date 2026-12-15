@@ -217,13 +217,17 @@ func (c *Core) listModes(r *http.Request) (any, error) {
 }
 
 func (c *Core) channels(r *http.Request) (any, error) {
-	_, a, err := c.pathMode(r)
+	m, a, err := c.pathMode(r)
 	if err != nil {
 		return nil, err
 	}
 	chs, err := a.Channels(r.Context())
 	if err != nil {
 		return nil, err
+	}
+	if m == ModeDouyin {
+		// Every tab, hidden ones too, for 设置 to offer (#753).
+		return map[string]any{"channels": chs, "all": dyChannels}, nil
 	}
 	return map[string]any{"channels": chs}, nil
 }

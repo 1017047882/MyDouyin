@@ -231,17 +231,41 @@ var dyChannels = []ChannelTab{
 	{ID: "mine", Title: "我的", Kind: "mine"},
 }
 
-func (m *dyMode) Channels(context.Context) ([]ChannelTab, error) {
-	if m.e != nil && m.e.settings != nil && m.e.settings.Get().HideDouyinPicks {
-		out := make([]ChannelTab, 0, len(dyChannels)-1)
-		for _, ch := range dyChannels {
-			if ch.ID != "picks" {
-				out = append(out, ch)
-			}
+// dyHiddenChannels is hidden as dyChannels IDs, once each, in their order. It
+// fails on an ID dyChannels lacks or on hiding them all (#753).
+func dyHiddenChannels(hidden []string) ([]string, error) {
+	var out []string
+	for _, ch := range dyChannels {
+		if slices.Contains(hidden, ch.ID) {
+			out = append(out, ch.ID)
 		}
-		return out, nil
 	}
-	return append([]ChannelTab(nil), dyChannels...), nil
+	var err error
+	for _, id := range hidden {
+		if !slices.ContainsFunc(dyChannels, func(ch ChannelTab) bool { return ch.ID == id }) {
+			err = errBadRequest("未知抖音栏目：" + id)
+			break
+		}
+	}
+	if len(out) == len(dyChannels) {
+		out = out[1:]
+		if err == nil {
+			err = errBadRequest("至少保留一个抖音栏目")
+		}
+	}
+	return out, err
+}
+
+func (m *dyMode) settings() Settings {
+	if m.e == nil || m.e.settings == nil {
+		return defaultSettings
+	}
+	return m.e.settings.Get()
+}
+
+func (m *dyMode) Channels(context.Context) ([]ChannelTab, error) {
+	hidden := m.settings().HiddenDouyinChannels
+	return slices.DeleteFunc(slices.Clone(dyChannels), func(ch ChannelTab) bool { return slices.Contains(hidden, ch.ID) }), nil
 }
 
 func dyPicksFilter() FilterGroup {
@@ -908,6 +932,9 @@ func (m *dyMode) authorFeed(ctx context.Context, secUID, cursor string) (FeedPag
 func (m *dyMode) Suggest(_ context.Context, q string) ([]string, error) { return m.c.Suggest(q) }
 
 func (m *dyMode) Hot(context.Context) ([]string, error) {
+	if m.settings().HideDouyinHot {
+		return nil, nil
+	}
 	hs, err := m.c.HotSearch()
 	if err != nil {
 		return nil, err
