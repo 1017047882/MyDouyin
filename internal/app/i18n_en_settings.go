@@ -2,6 +2,10 @@ package app
 
 // enTextSettings: Settings, shortcuts, backup, update, companion, netproxy, and system diagnostics.
 var enTextSettings = map[string]string{
+	"精选分类管理": "Manage Picks categories",
+	"选择精选页顶部显示的分类，至少保留一个": "Choose which categories appear at the top of Picks. Keep at least one visible.",
+	"显示全部精选分类":            "Show all Picks categories",
+
 	"B 站侧栏": "Bilibili sidebar",
 	"重置侧栏":  "Reset sidebar",
 	"恢复 B 站侧栏的默认顺序并显示所有入口": "Restore the default Bilibili sidebar order and show all entries",

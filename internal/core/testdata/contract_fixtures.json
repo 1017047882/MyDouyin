@@ -995,9 +995,22 @@
     "hiddenDouyinChannels": [
       "picks"
     ],
+    "hiddenDouyinPickTabs": [
+      0
+    ],
     "hideDouyinHot": true,
     "tapToPause": "single",
-    "backgroundPlayback": true
+    "backgroundPlayback": true,
+    "douyinPickTabs": [
+      {
+        "value": "",
+        "label": "全部"
+      },
+      {
+        "value": "100000",
+        "label": "公开课"
+      }
+    ]
   },
   "startCoreConfig": {
     "deviceId": "android-tv-uuid",

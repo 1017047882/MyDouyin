@@ -73,6 +73,7 @@ type settings struct {
 	HiddenModes           []string      `json:"hiddenModes,omitempty"` // the modes the lists leave out
 	DockOrder             []string      `json:"dockOrder,omitempty"`   // Douyin's sidebar order by dyDockID; nil for default (#449)
 	HiddenDock            []string      `json:"hiddenDock,omitempty"`  // Douyin's hidden sidebar entries (#449)
+	HiddenDouyinPickTabs  []int         `json:"hiddenDouyinPickTabs,omitempty"`
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
@@ -267,6 +268,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.HiddenModes, other.HiddenModes) &&
 		slices.Equal(s.DockOrder, other.DockOrder) &&
 		slices.Equal(s.HiddenDock, other.HiddenDock) &&
+		slices.Equal(s.HiddenDouyinPickTabs, other.HiddenDouyinPickTabs) &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
@@ -634,6 +636,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
+	a.setHiddenPickTabs(s.HiddenDouyinPickTabs)
 	a.biliSidebar = biliDockCatalog.parse(s.BiliDockOrder, s.HiddenBiliDock)
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
@@ -917,6 +920,7 @@ func (a *app) current() settings {
 		HiddenModes:           hiddenModes,
 		DockOrder:             dockOrder,
 		HiddenDock:            hiddenDock,
+		HiddenDouyinPickTabs:  slices.Clone(a.hiddenPickTabs),
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
 		EdgeDockOff:           a.dockOff,
@@ -1976,6 +1980,28 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 	case modeDouyin:
 		a.settingsModeCard(s, modeDouyin, "抖音（MyDouyin）", isCurrent, collapsible, func() {
 			a.douyinAccountRow(c, s.row)
+			s.disclosure("pick-tabs", "精选分类管理", "选择精选页顶部显示的分类，至少保留一个", "", false, &a.settingsPickTabsOpen, func() {
+				for _, tab := range dy.Tabs {
+					s.row(tab.Name, "", func() {
+						shown := !slices.Contains(a.hiddenPickTabs, tab.ID)
+						last := shown && len(a.hiddenPickTabs) == len(dy.Tabs)-1
+						if ui.Switch(c.Key(fmt.Sprintf("pick-tab-%d", tab.ID)), &shown).Label(tl("显示 " + tab.Name)).Disabled(last).Changed() {
+							if shown {
+								a.setHiddenPickTabs(slices.DeleteFunc(slices.Clone(a.hiddenPickTabs), func(id int) bool { return id == tab.ID }))
+							} else {
+								a.setHiddenPickTabs(append(a.hiddenPickTabs, tab.ID))
+							}
+						}
+					})
+				}
+				if len(a.hiddenPickTabs) > 0 {
+					s.row("显示全部精选分类", "", func() {
+						if ui.Button(c.Key("pick-tabs-reset"), tl("恢复默认")).Clicked() {
+							a.setHiddenPickTabs(nil)
+						}
+					})
+				}
+			})
 			a.dmNotificationRows(s)
 			s.row("点赞不计入通知红点", "通知铃铛的未读数只算评论、回复与关注，下次启动生效", func() {
 				ui.Switch(c.Key("quietLikes"), &a.quietLikes).Label(tl("点赞不计入通知红点开关"))

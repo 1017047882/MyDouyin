@@ -17,6 +17,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.PlaybackException
 import coil3.ImageLoader
+import dev.margbug.mydouyin.tv.R
 import dev.margbug.mydouyin.tv.core.AddSourceRequest
 import dev.margbug.mydouyin.tv.core.AuthStatus
 import dev.margbug.mydouyin.tv.core.ChannelKind
@@ -74,6 +75,7 @@ import dev.margbug.mydouyin.tv.core.isDouyinShortVideo
 import dev.margbug.mydouyin.tv.core.isDynamicPostCard
 import dev.margbug.mydouyin.tv.core.isHongguoReservation
 import dev.margbug.mydouyin.tv.core.isUserCard
+import dev.margbug.mydouyin.tv.core.pickId
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.player.saveVideo
@@ -770,7 +772,7 @@ internal fun toggleModeVisibility(
  * [hidden] with tab [id] shown again, or hidden; null when [id] is the last of [all] still shown,
  * which stays (#753).
  */
-internal fun toggleHiddenChannel(hidden: List<String>, all: List<String>, id: String): List<String>? = when {
+internal fun <T> toggleHiddenChannel(hidden: List<T>, all: List<T>, id: T): List<T>? = when {
     id in hidden -> hidden - id
     all.count { it !in hidden && it != id } == 0 -> null
     else -> hidden + id
@@ -1566,9 +1568,15 @@ class AppViewModel internal constructor(
         loadFeed(mode, ch, base + (key to value))
     }
 
-    private fun loadFeed(m: Mode, channel: String, filter: Map<String, String>) {
+    private fun loadFeed(m: Mode, channel: String, requested: Map<String, String>) {
         val c = client ?: return
         val key = feedKey(m, channel)
+        val filter = if (m == Mode.DOUYIN && channel == "picks" &&
+            (requested["tab"]?.toIntOrNull() ?: 0) in settings.hiddenDouyinPickTabs
+        ) {
+            val first = settings.douyinPickTabs.firstOrNull { it.pickId !in settings.hiddenDouyinPickTabs }
+            if (first == null || first.value.isEmpty()) requested - "tab" else requested + ("tab" to first.value)
+        } else requested
         val pending = FeedState(Load.Loading, filter)
         if (feeds[key] == pending) return
         feeds[key] = pending
@@ -3337,6 +3345,12 @@ class AppViewModel internal constructor(
             invalidateMode(Mode.TVBOX)
             refreshSources()
         }
+        if (prev.hiddenDouyinPickTabs != saved.hiddenDouyinPickTabs) {
+            val old = feeds.remove(feedKey(Mode.DOUYIN, "picks"))
+            if (mode == Mode.DOUYIN && channelId == "picks" && "picks" !in saved.hiddenDouyinChannels) {
+                loadFeed(Mode.DOUYIN, "picks", old?.filter.orEmpty())
+            }
+        }
         if (prev.hiddenDouyinChannels != saved.hiddenDouyinChannels) {
             saved.hiddenDouyinChannels.forEach { feeds.remove(feedKey(Mode.DOUYIN, it)) }
             // Reloading moves off a tab just hidden, to the first one shown.
@@ -3437,6 +3451,15 @@ class AppViewModel internal constructor(
             return
         }
         updateSettings { it.copy(hiddenDouyinChannels = next) }
+    }
+
+    fun toggleDouyinPickTab(id: Int) {
+        val next = toggleHiddenChannel(settings.hiddenDouyinPickTabs, settings.douyinPickTabs.map { it.pickId }, id)
+        if (next == null) {
+            showToast(getApplication<Application>().getString(R.string.pick_tabs_last), ToastLevel.WARN)
+            return
+        }
+        updateSettings { it.copy(hiddenDouyinPickTabs = next) }
     }
 
     fun toggleModeVisibility(target: Mode) {

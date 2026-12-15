@@ -16,6 +16,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
+	"douyin/internal/dy"
 	"douyin/internal/hub"
 	"douyin/internal/netproxy"
 )
@@ -976,14 +977,24 @@ func (c *Core) changeAccount(r *http.Request, change func(accountSwitcher, conte
 	return accountsResponse{Accounts: as.Accounts(r.Context())}, nil
 }
 
-func (c *Core) getSettings(*http.Request) (any, error) { return c.env.settings.Get(), nil }
+// The category catalog includes hidden tabs so the client can show them again.
+// Keep it out of Settings so a PUT cannot replace or persist the catalog.
+type settingsResponse struct {
+	Settings
+	DouyinPickTabs []FilterOption `json:"douyinPickTabs"`
+}
+
+func (c *Core) getSettings(*http.Request) (any, error) {
+	return settingsResponse{c.env.settings.Get(), dyPicksFilter(dy.Tabs).Options}, nil
+}
 
 func (c *Core) putSettings(r *http.Request) (any, error) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
 	if err != nil {
 		return nil, err
 	}
-	return c.applySettings(raw)
+	s, err := c.applySettings(raw)
+	return settingsResponse{s, dyPicksFilter(dy.Tabs).Options}, err
 }
 
 // applySettings patches the settings and hands a changed proxy to the
