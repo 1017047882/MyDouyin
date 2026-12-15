@@ -19,12 +19,13 @@ import (
 // The official CCTV live streams (the VDN "cdrm" paths) carry H5E-encrypted
 // H.264 slices. The official web player decrypts them in JavaScript with a
 // WASM module; the app's system players cannot. Load the official page in an
-// off-screen WebView, create a private CNTVModule instance for every video
-// session, initialize it with the same media tag the official player uses, and
-// hand it only the slice NALs the media proxy pulls from each segment. The
-// proxy does the TS/PES walk and rebuild (internal/media/h5e_live.go); this
-// file only runs the official module's InitPlayer/UpdatePlayer/jsdecLive
-// sequence and keeps one module state per stream.
+// off-screen WebView, create one CNTVModule for the page as the official
+// player does (each instance holds 16 MB of WASM memory, and its output does
+// not depend on which stream fed it before), initialize it with the official
+// media tag, and hand it only the NALs the media proxy pulls from each
+// segment. The proxy does the TS/PES walk and rebuild
+// (internal/media/h5e_live.go); this file only runs the official module's
+// InitPlayer/UpdatePlayer/jsdecLive sequence.
 type cctvH5EState struct {
 	mu        sync.Mutex
 	a         *app
@@ -46,7 +47,7 @@ func (a *app) installCCTVH5E() {
 }
 
 // cctvH5EInstall is evaluated in the hidden page after the official player's
-// scripts have loaded CNTVModule. It defines window.__h5eDec(session, payload).
+// scripts have loaded CNTVModule. It defines window.__h5eDec(payload).
 // The payload is a sequence of little-endian length-prefixed H.264 NALs. The
 // reply is a JSON array of base64 decrypted NALs in the same order.
 const cctvH5EInstall = `(async () => {
@@ -55,42 +56,28 @@ const cctvH5EInstall = `(async () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
   }
   if (typeof CNTVModule !== 'function') throw new Error('cctv h5e: CNTVModule missing');
-  if (!window.__h5eSessions) window.__h5eSessions = {};
-  window.__h5eDec = async function (session, payloadB64) {
-    let s = window.__h5eSessions[session];
-    if (!s) {
-      s = { mod: null, tagPtr: 0, ready: null };
-      window.__h5eSessions[session] = s;
-    }
-    if (!s.mod) {
-      const m = CNTVModule();
-      s.mod = m;
-      s.ready = new Promise((resolve, reject) => {
-        m.onRuntimeInitialized = resolve;
-        setTimeout(() => reject(new Error('cctv h5e: runtime init timeout')), 20000);
-      });
-      try {
-        await s.ready;
-      } catch (e) {
-        s.mod = null;
-        s.tagPtr = 0;
-        s.ready = null;
-        throw e;
-      }
-      const tag = 'h5player_player';
-      const tp = m._jsmalloc(64);
-      if (!tp) {
-        s.mod = null;
-        s.tagPtr = 0;
-        s.ready = null;
-        throw new Error('cctv h5e: jsmalloc failed');
-      }
-      for (let i = 0; i < tag.length; i++) m.HEAP8[tp + i] = tag.charCodeAt(i);
-      for (let i = tag.length; i < 64; i++) m.HEAP8[tp + i] = 0;
-      m._CNTV_InitPlayer(tp);
-      s.tagPtr = tp;
-    } else {
-      await s.ready;
+  const init = async () => {
+    const m = CNTVModule();
+    await new Promise((resolve, reject) => {
+      m.onRuntimeInitialized = resolve;
+      setTimeout(() => reject(new Error('cctv h5e: runtime init timeout')), 20000);
+    });
+    const tag = '` + media.H5EMediaTag + `';
+    const tp = m._jsmalloc(64);
+    if (!tp) throw new Error('cctv h5e: jsmalloc failed');
+    for (let i = 0; i < tag.length; i++) m.HEAP8[tp + i] = tag.charCodeAt(i);
+    for (let i = tag.length; i < 64; i++) m.HEAP8[tp + i] = 0;
+    m._CNTV_InitPlayer(tp);
+    return { mod: m, tagPtr: tp };
+  };
+  window.__h5eDec = async function (payloadB64) {
+    if (!window.__h5eModule) window.__h5eModule = init();
+    let s;
+    try {
+      s = await window.__h5eModule;
+    } catch (e) {
+      window.__h5eModule = null;
+      throw e;
     }
     const mod = s.mod;
     const tagPtr = s.tagPtr;
@@ -138,7 +125,7 @@ const cctvH5EInstall = `(async () => {
   return 'ok';
 })()`
 
-func (s *cctvH5EState) decrypt(session string, nals [][]byte) ([][]byte, error) {
+func (s *cctvH5EState) decrypt(nals [][]byte) ([][]byte, error) {
 	if len(nals) == 0 {
 		return nil, nil
 	}
@@ -159,11 +146,11 @@ func (s *cctvH5EState) decrypt(session string, nals [][]byte) ([][]byte, error) 
 		payload.Write(n)
 	}
 	enc := base64.StdEncoding.EncodeToString(payload.Bytes())
-	expr := fmt.Sprintf("(async () => await window.__h5eDec(%q, %q))()", session, enc)
+	expr := fmt.Sprintf("(async () => await window.__h5eDec(%q))()", enc)
 	out, err := p.EvalContext(ctx, expr)
 	if err != nil {
-		// A reload of the hidden page drops the helper and its private module
-		// states; let the next call install it again.
+		// A reload of the hidden page drops the helper and its module; let the
+		// next call install it again.
 		s.ready = false
 		return nil, fmt.Errorf("cctv h5e: %w", err)
 	}

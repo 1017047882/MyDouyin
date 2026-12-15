@@ -1,5 +1,13 @@
 # PROGRESS
 
+## 央视官方直播只有声音没画面（2026-12-16）
+
+- 央视 VDN 的 `cdrm` 线路是 H5E 加密 H.264：片数据被加扰，系统播放器解出来是整片灰屏，只有声音。桌面端用隐藏 WebView 加载 tv.cctv.com，跑官方 `CNTVModule`（WASM）解每个片，本地代理把解好的 NAL 塞回 TS（`internal/media/h5e_live.go`、`internal/app/cctv_h5e.go`）。
+- 后处理照官方 `liveplayer_controls.js`：只解大于 128 字节的 1/5 型片（更小的片本来就是明文）；SPS 只喂给模块，保留原字节、清掉保留位；解出的片中点（输出长度 >> 1）的 16 字节还要和 xorshift 密钥流异或（种子是媒体标签 `h5player_player` 的 FNV-1a）；模块输出自带 `00 00 03`，只转义 `00 00 00/01/02`。整页只建一个模块（每个 16 MB），和官方一致，切频道不再泄漏。
+- 插件宿主在装了解密器时给 `host.config().cctvH5E = true`。CCTV 插件 0.1.6 只在有这个标志时把官方线路排在前面，否则明文公共源优先（旧版 app、Android TV、iOS、网页版都没有解密器，插件 0.1.5 在它们上面默认只有声音）。
+- 已知局限：官方对 liveVersion 3（SPS 第 3 字节低 2 位为 3）还会对片头字节做一次查表替换，2026-12-16 所有频道都是 2，没有流可以验证，所以没做；以后出现 3 时画面会花。
+- 验证：抓 CCTV-1/2/5/6/13/14/5+ 的真实切片，用无头 Chrome 跑官方模块、用这里的 Go 代码重建 TS，ffmpeg 解码 14 个切片全是 0 错误（原始切片每个 15–107 条错误）。装好的测试版（11707646）在 macOS 上点开 CCTV-1，默认「腾讯云 · 自适应」加密线路出画、画面在动，诊断日志 36 个切片全部解密、0 失败（首个 2.6 秒含 WebView 冷启动，之后 50–250 ms）。Windows、Linux 没有实测。
+
 ## 手机端同步并切换抖音多账号（2026-12-15，#787）
 
 - 桌面端每个抖音账号的 Cookie 存在各自的 WebView 会话里，以前同步只带走当前账号的 `cookies.json`。现在桌面导出（客厅伴侣与 WebDAV 共用 `companionExportWithPlugins`）额外写 `Douyin/douyin-accounts-cookies.json`（`dy.LoginsFile`）：每个已保存账号的 sec_uid、昵称、头像和它会话里的 Cookie；登录已失效的账号不导出。文件名以 `-cookies.json` 结尾，WebDAV 现有规则直接把它当登录文件。

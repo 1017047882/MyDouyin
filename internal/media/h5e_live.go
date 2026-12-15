@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"time"
 )
 
 // The CCTV live streams that the MyCCTV plugin receives from the VDN API are
@@ -18,29 +19,27 @@ import (
 // decryptor here. Nothing else in media needs to know where it runs.
 var (
 	h5eHookMu sync.RWMutex
-	h5eHook   func(string, [][]byte) ([][]byte, error)
+	h5eHook   func([][]byte) ([][]byte, error)
 )
 
 // SetH5EDecryptNals installs the H5E slice-NAL decryptor. Each NAL is a raw
 // H.264 NAL unit starting with its header byte (start code removed). The
 // returned slice must have the same order; a NAL may shrink when emulation
-// prevention bytes are removed. session identifies the stream the NALs belong
-// to, so the decryptor can keep one decryptor state per channel. Passing nil
-// clears the hook.
-func SetH5EDecryptNals(fn func(string, [][]byte) ([][]byte, error)) {
+// prevention bytes are removed. Passing nil clears the hook.
+func SetH5EDecryptNals(fn func([][]byte) ([][]byte, error)) {
 	h5eHookMu.Lock()
 	h5eHook = fn
 	h5eHookMu.Unlock()
 }
 
-func h5eDecryptNALs(session string, nals [][]byte) ([][]byte, error) {
+func h5eDecryptNALs(nals [][]byte) ([][]byte, error) {
 	h5eHookMu.RLock()
 	fn := h5eHook
 	h5eHookMu.RUnlock()
 	if fn == nil {
 		return nil, errors.New("media: H5E decryptor unavailable")
 	}
-	out, err := fn(session, nals)
+	out, err := fn(nals)
 	if err != nil {
 		return nil, err
 	}
@@ -50,7 +49,9 @@ func h5eDecryptNALs(session string, nals [][]byte) ([][]byte, error) {
 	return out, nil
 }
 
-func h5eAvailable() bool {
+// H5EAvailable reports whether this app can decrypt CCTV H5E live video. The
+// plugin host tells plugins through host.config().cctvH5E.
+func H5EAvailable() bool {
 	h5eHookMu.RLock()
 	defer h5eHookMu.RUnlock()
 	return h5eHook != nil
@@ -101,7 +102,7 @@ func (route *proxyRoute) serveH5ESegment(ctx context.Context, w http.ResponseWri
 		data = data[off:]
 	}
 	route.noteBytes(len(data))
-	dec, ok := decryptH5ELiveTS(data, route.sessionID)
+	dec, ok := decryptH5ELiveTS(data)
 	if ok {
 		data = dec
 	}
@@ -119,7 +120,7 @@ type h5eNAL struct {
 	sc    []byte
 	nal   []byte
 	slice bool // type 1/5, whose bytes can change
-	feed  bool // type 1/5/7: the official player hands only these to the module
+	feed  bool // SPS, and slices over 128 bytes: what the official player hands the module
 	out   []byte
 }
 
@@ -211,7 +212,8 @@ func h5eParsePES(pes []byte, spans []h5eSpan, offs []int) (h5ePESPlan, bool) {
 		if slice {
 			hasSlice = true
 		}
-		plan.nals = append(plan.nals, h5eNAL{sc: append([]byte(nil), es[st.pos:nalStart]...), nal: nal, slice: slice, feed: slice || ntype == 7, out: nal})
+		feed := (slice && len(nal) > 128) || ntype == 7
+		plan.nals = append(plan.nals, h5eNAL{sc: append([]byte(nil), es[st.pos:nalStart]...), nal: nal, slice: slice, feed: feed, out: nal})
 	}
 	if !hasSlice {
 		return plan, false
@@ -219,28 +221,20 @@ func h5eParsePES(pes []byte, spans []h5eSpan, offs []int) (h5ePESPlan, bool) {
 	return plan, true
 }
 
-// h5eUnEPB converts an H.264 EBSP NAL to RBSP, and h5eInsertEPB does the
-// reverse. The official player's final H.264 stream is EBSP; the WASM worker
-// returns RBSP-ish data, so the TS must re-insert emulation-prevention bytes.
-func h5eUnEPB(nal []byte) []byte {
-	out := make([]byte, 0, len(nal))
-	for i := 0; i < len(nal); {
-		if i+2 < len(nal) && nal[i] == 0 && nal[i+1] == 0 && nal[i+2] == 3 {
-			out = append(out, 0, 0)
-			i += 3
-		} else {
-			out = append(out, nal[i])
-			i++
-		}
-	}
-	return out
-}
+// H5EMediaTag is the media tag the module is initialized with. The official
+// player keys both CNTV_InitPlayer and the slice unmasking on it.
+const H5EMediaTag = "h5player_player"
 
-func h5eInsertEPB(nal []byte) []byte {
+// h5eEscapeStartCodes makes a module output safe inside an Annex B stream.
+// The official player puts that output in MP4 samples, where the decoder
+// reads its 00 00 03 as emulation prevention and an in-NAL 00 00 01 as data;
+// only the latter would end the NAL early in a TS, so only 00 00 00-02 gain
+// an 03.
+func h5eEscapeStartCodes(nal []byte) []byte {
 	out := make([]byte, 0, len(nal)+8)
 	zeros := 0
 	for _, b := range nal {
-		if zeros >= 2 && b <= 3 {
+		if zeros >= 2 && b <= 2 {
 			out = append(out, 3)
 			zeros = 0
 		}
@@ -254,18 +248,26 @@ func h5eInsertEPB(nal []byte) []byte {
 	return out
 }
 
-// h5ePostProcessVideoNAL mirrors the official player's last NAL pass: convert
-// the WASM output to RBSP, copy back the 16-byte block at the middle of the
-// NAL (the worker leaves that block as the key material from the source NAL),
-// and turn the result into EBSP for the H.264 decoder.
-func h5ePostProcessVideoNAL(orig, dec []byte) []byte {
-	origRBSP := h5eUnEPB(orig)
-	decRBSP := h5eUnEPB(dec)
-	mid := len(decRBSP) / 2
-	if mid+16 <= len(decRBSP) && mid+16 <= len(origRBSP) {
-		copy(decRBSP[mid:mid+16], origRBSP[mid:mid+16])
+// h5eUnmaskSlice is the official remux pass over a decrypted live slice
+// (liveVersion 2, the version every channel served as of 2026-12-16): the 16
+// bytes at the middle of the module's output are still XOR-masked with an
+// xorshift stream seeded by the FNV-1a hash of the media tag.
+func h5eUnmaskSlice(dec []byte) []byte {
+	out := append([]byte(nil), dec...)
+	tag := []byte(H5EMediaTag)
+	s := uint32(2166136261)
+	for _, b := range tag {
+		s = (s ^ uint32(b)) * 16777619
 	}
-	return h5eInsertEPB(decRBSP)
+	mid := len(out) >> 1
+	for r := 0; r < 16 && mid+r < len(out); r++ {
+		s ^= s << 13
+		s ^= s >> 17
+		s ^= s << 5
+		p := byte(31*(s&255) + uint32(tag[r%len(tag)]))
+		out[mid+r] ^= p
+	}
+	return h5eEscapeStartCodes(out)
 }
 
 func h5eNormalizeSPS(nal []byte) []byte {
@@ -279,15 +281,12 @@ func h5eNormalizeSPS(nal []byte) []byte {
 	return out
 }
 
-// DecryptH5ELiveTS exposes the TS-level decryptor for diagnostics.
-func DecryptH5ELiveTS(data []byte) ([]byte, bool) { return decryptH5ELiveTS(data, "") }
-
 // decryptH5ELiveTS decrypts every H.264 slice NAL of a live TS segment in
 // place and rebuilds each PES with adaptation-field stuffing to absorb the
 // shorter payloads. It reports false when nothing could be decrypted, leaving
 // the caller to serve the original bytes.
-func decryptH5ELiveTS(data []byte, session string) ([]byte, bool) {
-	if len(data) < 188 || !h5eAvailable() {
+func decryptH5ELiveTS(data []byte) ([]byte, bool) {
+	if len(data) < 188 || !H5EAvailable() {
 		return data, false
 	}
 	out := append([]byte(nil), data...)
@@ -342,9 +341,9 @@ func decryptH5ELiveTS(data []byte, session string) ([]byte, bool) {
 		return data, false
 	}
 
-	// Feed the SPS and slice NALs in stream order. The module advances its VMP
-	// tag state on each call; feeding it only slice NALs yields partially
-	// wrong slices. AUD/PPS are kept by the TS rebuild but are not decrypted.
+	// Feed the SPS and the slices over 128 bytes in stream order, as the
+	// official player does; it leaves smaller slices in the clear. The SPS
+	// comes back unchanged and is fed only for the module's state.
 	var all [][]byte
 	for i := range plans {
 		for j := range plans[i].nals {
@@ -353,10 +352,13 @@ func decryptH5ELiveTS(data []byte, session string) ([]byte, bool) {
 			}
 		}
 	}
-	dec, err := h5eDecryptNALs(session, all)
+	started := time.Now()
+	dec, err := h5eDecryptNALs(all)
 	if err != nil {
+		VideoDiagf("h5e decrypt failed nals=%d: %v", len(all), err)
 		return data, false
 	}
+	VideoDiagf("h5e decrypt nals=%d in %s", len(all), time.Since(started).Round(time.Millisecond))
 	k := 0
 	changed := false
 	for i := range plans {
@@ -369,9 +371,9 @@ func decryptH5ELiveTS(data []byte, session string) ([]byte, bool) {
 			k++
 			switch n.nal[0] & 0x1f {
 			case 1, 5:
-				n.out = h5ePostProcessVideoNAL(n.nal, raw)
+				n.out = h5eUnmaskSlice(raw)
 			case 7:
-				n.out = h5eNormalizeSPS(raw)
+				n.out = h5eNormalizeSPS(n.nal)
 			default:
 				n.out = raw
 			}
@@ -399,6 +401,7 @@ func decryptH5ELiveTS(data []byte, session string) ([]byte, bool) {
 		newPES = append(newPES, plan.pesHdr...)
 		newPES = append(newPES, es...)
 		if len(newPES) > capacity {
+			VideoDiagf("h5e pes kept encrypted: %d > %d", len(newPES), capacity)
 			continue
 		}
 		rem := newPES
