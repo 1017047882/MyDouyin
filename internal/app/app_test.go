@@ -2374,7 +2374,8 @@ func TestSharePanel(t *testing.T) {
 	a := withRoots(&app{pages: []*page{p}, posted: make(chan func(), 8),
 		follows: []dy.User{{ID: "z", Name: "只关注没聊过"}}})
 	a.friendsToShare = func() ([]dy.Sharee, error) {
-		return []dy.Sharee{{ID: "a", Name: "甲"}, {ID: "b", Name: "乙 丙"}, {ID: "77", Name: "羽毛球群", Group: true}}, nil
+		return []dy.Sharee{{ID: "a", Name: "甲"}, {ID: "b", Name: "乙 丙"}, {ID: "77", Name: "羽毛球群", Group: true},
+			{ID: "w", Name: "老王", Nickname: "✨Wang_88"}}, nil
 	}
 	answer := make(chan error)
 	var sent []string
@@ -2398,9 +2399,9 @@ func TestSharePanel(t *testing.T) {
 	if !tt.HasText("载入中…") {
 		t.Fatalf("before the friends come: %q", tt.Texts())
 	}
-	waitFor(t, a, tt, func() bool { return len(a.shareFriends) == 3 })
+	waitFor(t, a, tt, func() bool { return len(a.shareFriends) == 4 })
 	tt.Frame()
-	if tt.HasText("只关注没聊过") || !tt.HasText("甲") || !tt.HasText("乙 丙") || !tt.HasText("分享给朋友") || !tt.HasText("羽毛球群") || !tt.HasText("群聊") {
+	if tt.HasText("✨Wang_88") || !tt.HasText("老王") || tt.HasText("只关注没聊过") || !tt.HasText("甲") || !tt.HasText("乙 丙") || !tt.HasText("分享给朋友") || !tt.HasText("羽毛球群") || !tt.HasText("群聊") {
 		t.Fatalf("panel shows %q", tt.Texts())
 	}
 	tt.Click("搜索朋友")
@@ -2438,6 +2439,16 @@ func TestSharePanel(t *testing.T) {
 	waitFor(t, a, tt, func() bool { return a.shared["42|a"] == "done" })
 	if len(sent) != 3 || sent[2] != "42 甲" {
 		t.Fatalf("tried again: sent %q", sent)
+	}
+	// A friend the user gave a remark is found by it or by their nickname,
+	// and shown by the remark (#830).
+	for _, q := range []string{"老王", "wang"} {
+		a.shareQuery = q
+		tt.Frame()
+		_, other := tt.Find("分享给甲")
+		if _, ok := tt.Find("分享给老王"); !ok || other || tt.HasText("✨Wang_88") {
+			t.Fatalf("searching %q: %q", q, tt.Texts())
+		}
 	}
 }
 

@@ -2404,6 +2404,10 @@ type User struct {
 	Handle, Place               string // 抖音号 and IP属地, which the same fill in
 	FollowStatus                int    // 0: not following, 1: following, 2: mutual
 	Live                        *Video // a room the account is broadcasting in now
+
+	// Nickname is, in a chat, the account's own name, where Name is the
+	// user's remark for it if they gave one (#830).
+	Nickname string
 }
 
 // Self returns the logged-in user.

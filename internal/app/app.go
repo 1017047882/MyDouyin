@@ -1855,6 +1855,13 @@ func (a *app) openShare(v dy.Video) {
 	}()
 }
 
+// nameMatches reports whether a search for query finds one of names, as the
+// share panels search a friend by their remark or their own nickname (#830).
+func nameMatches(query string, names ...string) bool {
+	q := strings.ToLower(strings.TrimSpace(query))
+	return q == "" || slices.ContainsFunc(names, func(n string) bool { return strings.Contains(strings.ToLower(n), q) })
+}
+
 func shareKey(v dy.Video, u dy.Sharee) string {
 	id := v.ID
 	if id == "" && v.Live != nil {
