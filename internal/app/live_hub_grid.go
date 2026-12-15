@@ -111,7 +111,7 @@ type liveCell struct {
 	wsOnline    bool
 	wsStatusTxt string
 
-	menuOpen string     // "", "quality", "line", "volume", "dmset"
+	menuOpen string     // "", "quality", "line", "volume", "dmset", "sub"
 	hud      hgStageHUD // its bar's auto-hide, as the other players' bars
 }
 
@@ -737,7 +737,7 @@ func (a *app) liveSetVolumeForCell(cell *liveCell, volume float64) {
 // liveAuthTarget is the platform 账号 opens on: the focused cell's, while it
 // is not signed in, else the first not signed in (liveOpenAuthDialog's "").
 func (a *app) liveAuthTarget(l *liveApp) livepkg.Platform {
-	if cell := l.cells[l.focusedPlaySlot()]; cell.hasRoom() && !a.livePlatformLoggedIn(l, cell.platform) {
+	if cell := l.cells[l.focusedPlaySlot()]; cell.hasRoom() && liveHasAccount(cell.platform) && !a.livePlatformLoggedIn(l, cell.platform) {
 		return cell.platform
 	}
 	return ""
@@ -1006,7 +1006,8 @@ func buildLiveStreamCandidates(plan livepkg.StreamPlan, minStage int, forceFlvFa
 		add(0, "FLV", plan.FlvURL)
 	}
 	add(1, "FLV", plan.FlvFallbackURL)
-	add(2, "HLS", plan.HlsURL)
+	// HLS backs FLV up; a plan with HLS alone (Twitch) plays it first.
+	add(onOff(plan.FlvURL == "" && plan.FlvFallbackURL == "", 0, 2), "HLS", plan.HlsURL)
 	if len(out) == 0 {
 		for _, ln := range plan.Lines {
 			if ln.Active && ln.URL != "" {
@@ -1932,6 +1933,8 @@ func (a *app) liveChatReadOnly(l *liveApp, cell *liveCell) (string, func()) {
 	name := livePlatformLabel(cell.platform)
 	signIn := func() { a.liveCellLogin(cell) }
 	switch {
+	case cell.platform == livepkg.PlatformTwitch:
+		return "Twitch 弹幕只能查看，暂不支持发送", nil
 	case !a.livePlatformLoggedIn(l, cell.platform):
 		return "登录" + name + "账号后可直接发送弹幕", signIn
 	default: // signed in, without what its chat needs
@@ -1969,6 +1972,7 @@ func (a *app) liveCellLogin(cell *liveCell) {
 }
 
 func (a *app) liveGridStage(c *ui.Context, l *liveApp) {
+	a.liveSettleAISub(l)
 	vis := l.layout.visibleCount()
 	l.colPct = clampLivePct(l.colPct)
 	l.rowPct = clampLivePct(l.rowPct)
@@ -2252,7 +2256,7 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 						l.focusCell(cell)
 						a.liveReloadForCell(cell)
 					}
-					if !a.livePlatformLoggedIn(l, cell.platform) {
+					if liveHasAccount(cell.platform) && !a.livePlatformLoggedIn(l, cell.platform) {
 						if ui.Button(c.Key(paneKey+"-err-login"), tl("账号登录")).Clicked() {
 							a.liveCellLogin(cell)
 						}
@@ -2272,6 +2276,10 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 					a.liveTogglePlayForCell(cell)
 				}
 			})
+		}
+
+		if lw == nil {
+			a.liveCellAISub(c, l, cell, paneKey, alpha > 0.01 || wantControls, bounds.H)
 		}
 
 		// Floating cell header in OS fullscreen: auto-hides with the HUD so
@@ -2450,6 +2458,9 @@ func (a *app) liveCellBar(c *ui.Context, l *liveApp, cell *liveCell, paneKey str
 					cell.menuOpen = ""
 				}
 			}
+			if lw == nil && !inPip && w >= 300 {
+				a.liveCellSubtitleMenu(c, l, cell, paneKey)
+			}
 		}
 		ui.Box(c).Grow(1)
 		if live && lw != nil {
@@ -2560,6 +2571,14 @@ func (a *app) liveCellMenu(m *ui.Menu, slotIdx int) {
 	}
 	if m.Item(tl("全部弹幕")).Checked(l.danmakuOn).Chosen() {
 		a.liveSetAllDanmaku(!l.danmakuOn)
+	}
+	// Subtitles follow the focused cell: choosing another cell moves them there.
+	subHere := a.aiSub.on && a.liveSubtitleCell(l) == cell
+	if m.Item(tl("AI 实时字幕")).Checked(subHere).Chosen() {
+		l.focusedSlot = slotIdx
+		if subHere || !a.aiSub.on {
+			a.setAISubEnabled(!subHere)
+		}
 	}
 	if m.Item(tl("互动")).Checked(l.chatOpen && l.focusedPlaySlot() == slotIdx).Shortcut(0, ui.KeyX).Chosen() {
 		a.liveChatFor(slotIdx)

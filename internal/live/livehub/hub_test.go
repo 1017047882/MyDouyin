@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -201,8 +202,12 @@ func TestHubDouyinDanmakuSendsThroughSignedInRoomPage(t *testing.T) {
 }
 
 func TestHubSearchAcrossPlatformsInterleavesLiveFirst(t *testing.T) {
+	var twitchAsked atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
+		case "/gql": // Twitch out of reach
+			twitchAsked.Add(1)
+			http.Error(w, "unreachable", http.StatusBadGateway)
 		case "/huya-search":
 			_, _ = w.Write([]byte(`{"response":{"1":{"docs":[
 				{"room_id":485503,"game_nick":"<em>Doinb</em>","live_intro":"解说杯训练赛","game_name":"英雄联盟","gameLiveOn":true,"game_activityCount":230000},
@@ -232,6 +237,7 @@ func TestHubSearchAcrossPlatformsInterleavesLiveFirst(t *testing.T) {
 	}
 	h.Huya().SetSearchAPIURL(srv.URL + "/huya-search")
 	h.Douyu().WebBaseURL = srv.URL
+	h.Twitch().GQLURL = srv.URL + "/gql"
 
 	rooms, err := h.Search(context.Background(), "LOL", "")
 	if err != nil {
@@ -251,6 +257,14 @@ func TestHubSearchAcrossPlatformsInterleavesLiveFirst(t *testing.T) {
 		t.Fatalf("HTML tags were not stripped: %+v", rooms[:2])
 	}
 
+	// Twitch failed once: the next all-platform search leaves it out; asking
+	// Twitch alone still tries it.
+	if _, err := h.Search(context.Background(), "LOL", ""); err != nil || twitchAsked.Load() != 1 {
+		t.Fatalf("second search: err=%v, Twitch asked %d times", err, twitchAsked.Load())
+	}
+	if _, err := h.Search(context.Background(), "LOL", live.PlatformTwitch); err == nil || twitchAsked.Load() != 2 {
+		t.Fatalf("Twitch alone: err=%v, asked %d times", err, twitchAsked.Load())
+	}
 }
 
 func TestHubLiveNetworkSmoke(t *testing.T) {
@@ -343,7 +357,8 @@ func TestHubLiveNetworkSmoke(t *testing.T) {
 	wg.Wait()
 }
 
-// #750: Huya and Douyu send once their saved cookies carry a chat login.
+// #750 / #797: Huya and Douyu send once their saved cookies carry a chat
+// login; Twitch is a provider that plays and reads chat, never sends.
 func TestHubChatAbilityByPlatform(t *testing.T) {
 	huyaCookie, douyuCookie := "", ""
 	h, err := New(Config{
@@ -353,7 +368,7 @@ func TestHubChatAbilityByPlatform(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []live.Platform{live.PlatformHuya, live.PlatformDouyu} {
+	for _, p := range []live.Platform{live.PlatformHuya, live.PlatformDouyu, live.PlatformTwitch} {
 		if h.CanSendDanmaku(p) {
 			t.Errorf("%s can send signed out", p)
 		}
@@ -372,4 +387,10 @@ func TestHubChatAbilityByPlatform(t *testing.T) {
 		t.Error("Douyu with its chat ticket sends")
 	}
 
+	if pr, ok := h.Provider(live.PlatformTwitch); !ok || pr.Platform() != live.PlatformTwitch {
+		t.Fatal("no Twitch provider")
+	}
+	if _, err := h.SendDanmaku(t.Context(), live.PlatformTwitch, "shroud", "hi"); err == nil {
+		t.Error("Twitch send should be refused")
+	}
 }

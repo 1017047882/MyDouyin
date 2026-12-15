@@ -22,12 +22,13 @@ const (
 	PlatformDouyu  Platform = "douyu"
 	PlatformBili   Platform = "bilibili"
 	PlatformDouyin Platform = "douyin"
+	PlatformTwitch Platform = "twitch"
 	PlatformWeb    Platform = "web"
 )
 
 func IsLivePlatform(p Platform) bool {
 	switch p {
-	case PlatformHuya, PlatformDouyu, PlatformBili, PlatformDouyin:
+	case PlatformHuya, PlatformDouyu, PlatformBili, PlatformDouyin, PlatformTwitch:
 		return true
 	default:
 		return false
@@ -61,6 +62,11 @@ func CanonicalURL(platform Platform, roomID string) string {
 			return "https://live.douyin.com"
 		}
 		return "https://live.douyin.com/" + cleanID
+	case PlatformTwitch:
+		if cleanID == "" {
+			return "https://www.twitch.tv"
+		}
+		return "https://www.twitch.tv/" + strings.ToLower(cleanID)
 	default:
 		return cleanID
 	}
