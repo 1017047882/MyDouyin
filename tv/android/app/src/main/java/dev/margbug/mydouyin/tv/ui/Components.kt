@@ -64,8 +64,12 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextMeasurer
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.coerceAtMost
 import androidx.compose.ui.unit.dp
@@ -482,14 +486,16 @@ fun MediaCardView(
                 )
             }
         }
-        val titleStyle = MaterialTheme.typography.titleSmall
+        val titleStyle = MaterialTheme.typography.titleSmall.let { if (focused) it.copy(fontWeight = FontWeight.Bold) else it }
         val marquee = isTv && focused
         val titleLines = if (isTv) 1 else 2
+        val measurer = rememberTextMeasurer()
+        val title = if (marquee) remember(card.title, titleStyle, measurer) { marqueeText(card.title, titleStyle, measurer) } else card.title
         Text(
-            card.title,
+            title,
             modifier = Modifier.padding(top = 8.dp, start = 2.dp, end = 2.dp)
                 .then(if (marquee) Modifier.basicMarquee(iterations = Int.MAX_VALUE, initialDelayMillis = TvDims.MARQUEE_DELAY_MS) else Modifier),
-            style = if (focused) titleStyle.copy(fontWeight = FontWeight.Bold) else titleStyle,
+            style = titleStyle,
             color = if (focused) TvColors.focusText else TvColors.text,
             minLines = titleLines,
             maxLines = titleLines,
@@ -500,6 +506,21 @@ fun MediaCardView(
             Text(meta, style = MaterialTheme.typography.bodySmall, color = TvColors.textDim, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(horizontal = 2.dp))
         }
     }
+}
+
+/**
+ * Widest line [Modifier.basicMarquee] may scroll. It draws the whole line into one offscreen layer,
+ * and old TV GPUs refuse a layer past their texture limit (4096 px, 2048 px on some boxes): a long
+ * Douyin caption crashed with "Layer exceeds max. dimensions (4136x38)" (#770).
+ */
+internal const val MAX_MARQUEE_WIDTH_PX = 2048
+
+/** [text] cut to fit [MAX_MARQUEE_WIDTH_PX] on one line in [style], ending in "…" when cut. */
+internal fun marqueeText(text: String, style: TextStyle, measurer: TextMeasurer): String {
+    if (measurer.measure(text, style, softWrap = false, maxLines = 1).size.width <= MAX_MARQUEE_WIDTH_PX) return text
+    val room = MAX_MARQUEE_WIDTH_PX - measurer.measure("…", style).size.width
+    val fit = measurer.measure(text, style, maxLines = 1, constraints = Constraints(maxWidth = room))
+    return text.take(fit.getLineEnd(0, visibleEnd = true)).trimEnd() + "…"
 }
 
 /** The badge (duration, 直播), score and watch progress drawn over a card's cover. */
