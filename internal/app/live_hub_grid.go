@@ -2881,6 +2881,7 @@ func (a *app) liveSidePlayback() (sidePlay, bool) {
 	return sidePlay{
 		vp:        cell.pl.vp,
 		title:     cell.displayTitle(),
+		artist:    cell.anchor,
 		err:       errMsg,
 		paused:    cell.paused,
 		loading:   cell.loading,
