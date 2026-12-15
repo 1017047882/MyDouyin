@@ -2694,7 +2694,7 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			if hp.dragging {
 				shown = time.Duration(float64(dur) * float64(hp.dragAt))
 			}
-			ui.Text(c, tl(clock(shown)+" / "+clock(dur))).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 4).SingleLine()
+			playerClock(c, clock(shown), clock(dur)).Margin(0, 6, 0, 4)
 
 			if show[hgBarDanmaku] && chip(c.Key("hg-danmaku"), "弹", !a.dmHidden(modeHongguo)).Label(tl(onOff(a.dmHidden(modeHongguo), "开启弹幕", "关闭弹幕"))).Clicked() {
 				a.toggleDanmaku(modeHongguo)

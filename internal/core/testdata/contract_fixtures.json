@@ -1073,5 +1073,19 @@
       }
     ],
     "tmdbKey": ""
+  },
+  "webdavPatch": {
+    "url": "https://dav.jianguoyun.com/dav/MyDouyin/",
+    "passphrase": "correct horse"
+  },
+  "webdavResult": {
+    "logins": 3
+  },
+  "webdavView": {
+    "url": "https://dav.jianguoyun.com/dav/MyDouyin/",
+    "dir": "home",
+    "user": "me@example.com",
+    "passwordSet": true,
+    "passphraseSet": true
   }
 }

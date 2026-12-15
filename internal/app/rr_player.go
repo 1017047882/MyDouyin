@@ -2089,8 +2089,7 @@ func (a *app) rrControls(c *ui.Context, r *rrApp, rp *rrPlayer, at, dur time.Dur
 			if rp.dragging {
 				shown = time.Duration(float64(dur) * float64(rp.dragAt))
 			}
-			ui.Text(c, tl(biliClock(shown)+" / "+biliClock(dur))).FontSize(12).FontWeight(500).
-				TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 4).SingleLine()
+			playerClock(c, biliClock(shown), biliClock(dur)).Margin(0, 6, 0, 4)
 
 			if !rp.playingTrailer && show[rrPlayerBarDanmaku] && chip(c.Key("rr-dm"), "弹", !a.dmHidden(modeRenren)).Label(tl(onOff(a.dmHidden(modeRenren), "开启弹幕", "关闭弹幕"))).Clicked() {
 				a.toggleDanmaku(modeRenren)

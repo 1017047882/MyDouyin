@@ -902,6 +902,30 @@ data class ActivateCompanionResult(
     val lastSyncAt: String = "",
 )
 
+/** `GET/PUT /api/v1/webdav`: the WebDAV folder logins trade through (#779), secrets told only as set. */
+@Serializable
+data class WebDavView(
+    val url: String = "",
+    val dir: String = "",
+    val user: String = "",
+    val passwordSet: Boolean = false,
+    val passphraseSet: Boolean = false,
+)
+
+/** `PUT /api/v1/webdav`: the fields to change; null leaves one as it is. */
+@Serializable
+data class WebDavPatch(
+    val url: String? = null,
+    val dir: String? = null,
+    val user: String? = null,
+    val password: String? = null,
+    val passphrase: String? = null,
+)
+
+/** `POST /api/v1/webdav/upload` and `/restore`: the login files the folder holds, or this device took in. */
+@Serializable
+data class WebDavResult(val logins: Int = 0)
+
 @Serializable
 data class ProxyUpdate(val proxyUrl: String)
 

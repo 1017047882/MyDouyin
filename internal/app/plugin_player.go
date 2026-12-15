@@ -2980,8 +2980,7 @@ func (a *app) pluginControls(c *ui.Context, p *pluginApp, pl *pluginPlayer, at, 
 				if pl.dragging {
 					shown = time.Duration(float64(dur) * float64(pl.dragAt))
 				}
-				ui.Text(c, tl(biliClock(shown)+" / "+biliClock(dur))).FontSize(12).FontWeight(500).
-					TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 4).SingleLine()
+				playerClock(c, biliClock(shown), biliClock(dur)).Margin(0, 6, 0, 4)
 			}
 
 			if hasDM && show[pluginPlayerBarDanmaku] && chip(c.Key(prefix+"-dm"), "弹", !a.dmHidden(p.mode())).Label(tl(onOff(a.dmHidden(p.mode()), "开启弹幕", "关闭弹幕"))).Clicked() {
