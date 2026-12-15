@@ -3193,11 +3193,12 @@ func (a *app) biliClassicDrawerHead(c *ui.Context, b *biliApp, bp *biliPlayer) {
 	})
 }
 
-// biliDetailDrawerBody is 详情, the immersive side panel's first tab (#295):
-// the whole title, how the video has done, its UP, the actions, the whole
-// synopsis and the tags, one page scrolling as a whole, so that the comments
-// beside it keep the panel's full height.
-func (a *app) biliDetailDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
+// biliDetailDrawerBody is 详情, the side panel's first tab wherever the info
+// under the video is not on screen (#295, #775): the whole title, how the
+// video has done, its UP unless the panel's head shows them, the actions,
+// the whole synopsis and the tags, one page scrolling as a whole, so that
+// the comments beside it keep the panel's full height.
+func (a *app) biliDetailDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer, ownerInHead bool) {
 	ui.Scroll(c.Key("bili-detail:"+bp.video.BVID)).Grow(1).MinHeight(0).FillWidth().
 		AlignItems(ui.Stretch).Padding(12, 14, 16, 14).Gap(12).TrackScroll(&bp.footScroll).Children(func() {
 		ui.Column(c.Key("bili-imm-title-block")).Gap(6).AlignItems(ui.Stretch).Children(func() {
@@ -3249,7 +3250,9 @@ func (a *app) biliDetailDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 			})
 		})
 
-		if bp.pgc != nil {
+		switch {
+		case ownerInHead:
+		case bp.pgc != nil:
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				if bp.pgc.Cover != "" {
 					ui.Box(c).Size(36, 48).Shrink(0).Radius(6).Clip().Background(pal.well).Children(func() {
@@ -3265,7 +3268,7 @@ func (a *app) biliDetailDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 				}
 				a.biliPGCFollowButton(c, bp)
 			})
-		} else {
+		default:
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				upBtn := ui.ButtonBase(c.Key("bili-open-up-space")).Row().Grow(1).Shrink(1).MinWidth(0).Gap(10).
 					AlignItems(ui.Center).Justify(ui.Start).FocusRing(false).Label(tl(biliFirstNonEmpty(bp.video.Owner.Name, "UP主")))
@@ -3299,7 +3302,10 @@ func (a *app) biliDetailDrawerBody(c *ui.Context, b *biliApp, bp *biliPlayer) {
 // biliDrawer is the side panel: classic, who made it over the episodes,
 // comments, related videos and bullet comments; immersive, those tabs after
 // 详情 on one line with its close button, the title in the top bar (#295).
+// 网页全屏 and full screen hide the info under the video, so the classic
+// panel there has 详情 too (#775).
 func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float32, immersive bool) {
+	detail := immersive || a.biliTheater(bp.owner)
 	bp.drawerW = sideW
 	// Detail and comments can arrive in either order. Only a confirmed empty feed defaults to episodes.
 	if f := bp.comments; bp.autoTab && bp.detailLoaded && f != nil && (f.loaded || f.err != "") {
@@ -3309,7 +3315,7 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 			bp.drawerTab = biliDrawerTabParts
 		}
 	}
-	if !immersive && bp.drawerTab == biliDrawerTabDetail {
+	if !detail && bp.drawerTab == biliDrawerTabDetail {
 		bp.drawerTab = biliDrawerTabComments
 	}
 	var drawerTop float32
@@ -3341,7 +3347,7 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				label string
 			}
 			var tabs []tabSpec
-			if immersive {
+			if detail {
 				tabs = append(tabs, tabSpec{idx: biliDrawerTabDetail, key: "detail", label: "详情"})
 			}
 			if bp.hasPlaylist() {
@@ -3366,8 +3372,8 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 			}
 			tabs = append(tabs, tabSpec{idx: biliDrawerTabComments, key: "comments", label: cmLabel})
 			if bp.pgc == nil || strings.HasPrefix(bp.video.BVID, "BV") {
-				// 推荐 in immersive: five tabs and the close button on one line of the panel
-				tabs = append(tabs, tabSpec{idx: biliDrawerTabRelated, key: "related", label: onOff(immersive, "推荐", "相关推荐")})
+				// 推荐 beside 详情: five tabs (and immersive's close button) on one line of the panel
+				tabs = append(tabs, tabSpec{idx: biliDrawerTabRelated, key: "related", label: onOff(detail, "推荐", "相关推荐")})
 			} else if bp.drawerTab == biliDrawerTabRelated {
 				bp.drawerTab = biliDrawerTabParts
 			}
@@ -3406,7 +3412,7 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 
 			switch bp.drawerTab {
 			case biliDrawerTabDetail:
-				a.biliDetailDrawerBody(c, b, bp)
+				a.biliDetailDrawerBody(c, b, bp, !immersive)
 			case biliDrawerTabPlaylist:
 				a.biliPlaylistDrawerBody(c, b, bp)
 			case biliDrawerTabParts:

@@ -2832,7 +2832,7 @@ func (a *app) dmNotificationRows(s *settingsUI) {
 	c, p := s.c, &a.dmPrefs
 	s.row("抖音私信桌面通知", "未在前台查看该会话时，显示新消息预览和托盘未读提示", func() {
 		if ui.Switch(c.Key("dmNotifications"), &p.Enabled).Label(tl("抖音私信桌面通知开关")).Changed() {
-			a.syncDMWatch()
+			a.syncTray()
 		}
 	})
 	if !p.Enabled {

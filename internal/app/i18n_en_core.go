@@ -436,6 +436,11 @@ var enTextCore = map[string]string{
 	"稍后再看: %v":                                      "Watch later: %v",
 	"pick a video neither liked, saved nor in 稍后再看": "pick a video neither liked, saved nor in Watch later",
 	"稍后再看 %v: %v":                                   "Watch later %v: %v",
+
+	// web.go verification panel (#754)
+	"重新载入": "Reload",
+	"验证页没有响应，已重新载入；仍然没有验证码可以点「重新载入」": "The verification page didn't respond, so it was reloaded. If no captcha shows, click Reload",
+	"抖音页面正在登录或验证，请完成后再试":             "Douyin's page is busy signing in or verifying. Finish that, then try again",
 	// ../hub/hub.go
 	"人人视频": "Renren Video",
 	"请求超时": "Request timed out",
