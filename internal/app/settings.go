@@ -2590,7 +2590,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 	})
 
 	s.group("窗口行为", func() {
-		s.row("切走窗口时", "切换到其他程序时的播放行为（小窗仅抖音、TikTok、红果与 B 站支持）", func() {
+		s.row("切走窗口时", "切到其他程序或最小化窗口时的播放行为（小窗仅抖音、TikTok、红果与 B 站支持）", func() {
 			labels, cur := make([]string, len(blurActions)), ""
 			for i, b := range blurActions {
 				labels[i] = b.label
@@ -2602,10 +2602,10 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.blurAction, a.blurResume, a.blurPip = blurActions[slices.Index(labels, v)].value, nil, false
 			})
 		})
-		s.row("关闭窗口时缩到托盘", "保留托盘图标，点图标回到窗口，右键托盘退出", func() {
+		s.row("关闭窗口时缩到托盘", "保留托盘图标，点图标回到窗口，右键托盘退出；关窗后暂停播放，不按「切走窗口时」处理", func() {
 			ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label(tl("关闭窗口时缩到托盘"))
 		})
-		s.row("最小化窗口时缩到托盘", "最小化时也收进托盘；在托盘里不再按「切走窗口时」处理", func() {
+		s.row("最小化窗口时缩到托盘", "最小化时也收进托盘，仍按「切走窗口时」处理：自动暂停的回到窗口接着播，自动小窗则开小窗", func() {
 			ui.Switch(c.Key("minimizeToTray"), &a.minimizeToTray).Label(tl("最小化窗口时缩到托盘"))
 		})
 		s.row("托盘图标常驻", "启动后始终在系统托盘显示图标，关闭或恢复窗口后仍保持常驻", func() {
@@ -2614,7 +2614,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 				a.setAlwaysShowTray(on)
 			}
 		})
-		s.row("缩到托盘时继续播放", "关闭或最小化到托盘后不暂停，适合听音乐", func() {
+		s.row("缩到托盘时继续播放", "关闭或最小化到托盘后都不暂停、不开小窗，优先于「切走窗口时」，适合听音乐", func() {
 			ui.Switch(c.Key("trayKeepsPlaying"), &a.trayKeepsPlaying).Label(tl("缩到托盘时继续播放"))
 		})
 		s.row("小窗方向", "自动跟随视频横竖；固定后换视频不再翻转窗口，画面加黑边完整显示，小窗底栏也能切换", func() {
