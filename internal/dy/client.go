@@ -322,7 +322,7 @@ func (c *Client) cookies() login {
 }
 
 func (c *Client) requestCookies() login {
-	c.ensureAnonymous()
+	c.ensureAnonymous(context.Background())
 	return c.cookies()
 }
 
@@ -908,7 +908,7 @@ func (c *Client) loadCachedDevice() bool {
 
 // ensureAnonymous lazily registers a device cookie (ttwid) on the first
 // request when startup had neither cookies.json nor a cached device.json.
-func (c *Client) ensureAnonymous() {
+func (c *Client) ensureAnonymous(ctx context.Context) {
 	if !c.needAnon.Load() || c.http == nil {
 		return
 	}
@@ -921,7 +921,7 @@ func (c *Client) ensureAnonymous() {
 	if c.loadCachedDevice() {
 		return
 	}
-	c.registerAnonymous(nil)
+	c.registerAnonymous(ctx, nil)
 }
 
 // refreshAnonymous shares a single registration across requests refused on the same device.
@@ -932,11 +932,11 @@ func (c *Client) refreshAnonymous(stale login) {
 	if previous != nil && previous.cookie != stale.cookie {
 		return
 	}
-	c.registerAnonymous(previous)
+	c.registerAnonymous(context.Background(), previous)
 }
 
-func (c *Client) registerAnonymous(previous *login) {
-	ctx, cancel := context.WithTimeout(context.Background(), anonRegisterTimeout)
+func (c *Client) registerAnonymous(parent context.Context, previous *login) {
+	ctx, cancel := context.WithTimeout(parent, anonRegisterTimeout)
 	defer cancel()
 	body := `{"region":"cn","aid":1768,"needFid":false,"service":"www.ixigua.com","migrate_info":{"ticket":"","source":"node"},"cbUrlProtocol":"https","union":true}`
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ttwidRegister, strings.NewReader(body))
@@ -996,7 +996,17 @@ func (c *Client) call(method, path, extra, body string, more ...http.Header) ([]
 	return c.callWithLogin(c.requestCookies(), method, path, extra, body, more...)
 }
 
+func (c *Client) callJSONContext(ctx context.Context, method, path, extra, body string, v interface{ code() int }) error {
+	c.ensureAnonymous(ctx)
+	b, err := c.callWithLoginContext(ctx, c.cookies(), method, path, extra, body)
+	return decodeReply(path, b, err, v)
+}
+
 func (c *Client) callWithLogin(l login, method, path, extra, body string, more ...http.Header) ([]byte, error) {
+	return c.callWithLoginContext(context.Background(), l, method, path, extra, body, more...)
+}
+
+func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path, extra, body string, more ...http.Header) ([]byte, error) {
 	q := baseQuery
 	// The IM sticker and strategy catalogs use the Douyin app ID. Trending GIFs use the web ID.
 	if path == "/aweme/v1/web/im/strategy/config" || path == "/aweme/v1/web/im/resource/list/aggregation/" {
@@ -1019,7 +1029,7 @@ func (c *Client) callWithLogin(l login, method, path, extra, body string, more .
 	}
 	q += "&msToken=" + url.QueryEscape(ms)
 	q += "&a_bogus=" + url.QueryEscape(c.signer.Sign(q, body))
-	req, err := http.NewRequest(method, "https://www.douyin.com"+path+"?"+q, strings.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, method, "https://www.douyin.com"+path+"?"+q, strings.NewReader(body))
 	if err != nil {
 		return nil, err
 	}
@@ -3604,6 +3614,10 @@ func resolveLiveShareWithClient(ctx context.Context, baseHC *http.Client, rawInp
 
 // FollowLive returns the live room previews shown above the followed feed.
 func (c *Client) FollowLive() ([]Video, error) {
+	return c.FollowLiveContext(context.Background())
+}
+
+func (c *Client) FollowLiveContext(ctx context.Context) ([]Video, error) {
 	var r struct {
 		status
 		Data []struct {
@@ -3612,7 +3626,7 @@ func (c *Client) FollowLive() ([]Video, error) {
 		}
 	}
 	const body = "follow_session_id=0&need_pinned_info=0&enter_source=homepage_pc_followtop&source_key=web_homepage_follow_top&need_map=1"
-	if err := c.callJSON("POST", "/webcast/feed/follow_top/", "webcast_sdk_version=170400&webcast_version_code=170400", body, &r); err != nil {
+	if err := c.callJSONContext(ctx, "POST", "/webcast/feed/follow_top/", "webcast_sdk_version=170400&webcast_version_code=170400", body, &r); err != nil {
 		return nil, err
 	}
 	var rooms []Video
@@ -3641,6 +3655,10 @@ func (c *Client) FollowLive() ([]Video, error) {
 // (measured 2026-12-03), so a page of repeats does not end the list: three
 // in a row do.
 func (c *Client) LiveRooms() Pager[Video] {
+	return c.LiveRoomsContext(context.Background())
+}
+
+func (c *Client) LiveRoomsContext(ctx context.Context) Pager[Video] {
 	seen := map[string]bool{}
 	stale := 0
 	return pager(func() ([]Video, bool, error) {
@@ -3654,7 +3672,7 @@ func (c *Client) LiveRooms() Pager[Video] {
 		}
 		q := "app_name=douyin_web&live_id=1&request_tag_from=web&need_map=1&liveid=1&is_draw=1&inner_from_drawer=0&custom_count=30" +
 			"&action=load_more&action_type=loadmore&enter_source=web_homepage_hot_web_live_card&source_key=web_homepage_hot_web_live_card&maxtime=0"
-		if err := c.getJSON("/webcast/feed/", q, &r); err != nil {
+		if err := c.callJSONContext(ctx, "GET", "/webcast/feed/", q, "", &r); err != nil {
 			return nil, false, err
 		}
 		var out []Video
