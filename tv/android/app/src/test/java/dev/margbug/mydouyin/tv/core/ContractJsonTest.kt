@@ -346,6 +346,8 @@ class ContractJsonTest {
         // Settings saved before #748 keep filling the danmaku area.
         assertEquals(0, CoreJson.decodeFromString(TvSettings.serializer(), "{}").danmakuLines)
         assertEquals(listOf("picks"), s.hiddenDouyinChannels)
+        assertEquals(listOf(0), s.hiddenDouyinPickTabs)
+        assertEquals(listOf(0, 100000), s.douyinPickTabs.map { it.pickId })
         assertTrue(s.hideDouyinHot)
         assertEquals("1080P", s.preferredQuality)
         assertEquals("flac", s.biliAudioQuality)
@@ -378,6 +380,7 @@ class ContractJsonTest {
         assertEquals(VideoScaleMode.FIT_CENTER, legacy.shortVideoScale)
         assertFalse(legacy.tvboxUseProxy)
         assertTrue(legacy.hiddenDouyinChannels.isEmpty())
+        assertTrue(legacy.hiddenDouyinPickTabs.isEmpty())
         assertFalse(legacy.hideDouyinHot)
         assertTrue(legacy.hiddenModes.isEmpty())
         assertFalse(legacy.newModesDisabled)

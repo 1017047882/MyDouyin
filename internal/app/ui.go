@@ -1485,7 +1485,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 // where the window is too narrow for them.
 func (a *app) tabsRow(c *ui.Context) {
 	ui.ScrollHorizontal(c.Key("tabs")).Height(40+barGutter).Padding(0, 24, barGutter, 24).Gap(22).AlignItems(ui.Center).Children(func() {
-		for _, t := range dy.Tabs {
+		for _, t := range dy.VisibleTabs(a.hiddenPickTabs) {
 			b := ui.ButtonBase(c.Key(t.Name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(tl(t.Name))
 			on := t.ID == a.tab
 			b.Children(func() {

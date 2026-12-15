@@ -252,6 +252,9 @@ data class ChannelsResponse(
 @Serializable
 data class FilterOption(val value: String, val label: String)
 
+/** The Picks feed represents 全部 with an empty filter value, settings with ID 0. */
+val FilterOption.pickId: Int get() = value.ifEmpty { "0" }.toInt()
+
 @Serializable
 data class FilterGroup(val key: String, val label: String, val options: List<FilterOption> = emptyList())
 
@@ -777,6 +780,8 @@ data class TvSettings(
     val skipLive: Boolean = false,
     /** 抖音 tabs, by channel id, left out of its top bar; one always stays (#753). */
     val hiddenDouyinChannels: List<String> = emptyList(),
+    val hiddenDouyinPickTabs: List<Int> = emptyList(),
+    val douyinPickTabs: List<FilterOption> = emptyList(),
     /** 抖音's search shows no 热搜 (#753). */
     val hideDouyinHot: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,

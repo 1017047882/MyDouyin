@@ -270,9 +270,9 @@ func (m *dyMode) Channels(context.Context) ([]ChannelTab, error) {
 	return slices.DeleteFunc(slices.Clone(dyChannels), func(ch ChannelTab) bool { return slices.Contains(hidden, ch.ID) }), nil
 }
 
-func dyPicksFilter() FilterGroup {
-	opts := make([]FilterOption, 0, len(dy.Tabs))
-	for _, t := range dy.Tabs {
+func dyPicksFilter(tabs []dy.Tab) FilterGroup {
+	opts := make([]FilterOption, 0, len(tabs))
+	for _, t := range tabs {
 		v := ""
 		if t.ID != 0 {
 			v = strconv.Itoa(t.ID)
@@ -282,21 +282,12 @@ func dyPicksFilter() FilterGroup {
 	return FilterGroup{Key: "tab", Label: "分类", Options: opts}
 }
 
-func dyPicksTab(raw string) int {
-	raw = strings.TrimSpace(raw)
-	if raw == "" || raw == "0" {
-		return 0
+func dyPicksTab(tabs []dy.Tab, raw string) int {
+	id, err := strconv.Atoi(strings.TrimSpace(raw))
+	if err == nil && slices.ContainsFunc(tabs, func(tab dy.Tab) bool { return tab.ID == id }) {
+		return id
 	}
-	id, err := strconv.Atoi(raw)
-	if err != nil {
-		return 0
-	}
-	for _, t := range dy.Tabs {
-		if t.ID == id {
-			return id
-		}
-	}
-	return 0
+	return tabs[0].ID
 }
 
 func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
@@ -325,9 +316,13 @@ func (m *dyMode) Feed(ctx context.Context, q FeedQuery) (FeedPage, error) {
 	case "", "recommend":
 		start = func() dy.Pager[dy.Video] { return m.api().Feed }
 	case "picks":
-		tabID := dyPicksTab(q.Filter.Get("tab"))
+		tabs := dy.VisibleTabs(m.settings().HiddenDouyinPickTabs)
+		tabID := dyPicksTab(tabs, q.Filter.Get("tab"))
 		pageKey = fmt.Sprintf("picks:%d", tabID)
-		filters = []FilterGroup{dyPicksFilter()}
+		if strings.HasPrefix(q.Cursor, "picks:") && !strings.HasPrefix(q.Cursor, pageKey+"#") {
+			q.Cursor = "" // A hidden category's pager cannot supply the fallback category.
+		}
+		filters = []FilterGroup{dyPicksFilter(tabs)}
 		start = func() dy.Pager[dy.Video] { return m.api().Picks(tabID) }
 	case "follow":
 		if !m.signedIn() {

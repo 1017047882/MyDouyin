@@ -2730,6 +2730,38 @@ var Tabs = []Tab{{0, "全部"}, {100000, "公开课"}, {300205, "游戏"}, {3002
 	{300207, "体育"}, {300221, "旅行"}, {300217, "亲子"}, {300220, "动物"}, {300219, "三农"},
 	{300218, "汽车"}, {300222, "美妆穿搭"}}
 
+// NormalizeHiddenTabs keeps known IDs in catalog order. A settings file that
+// hides every category still leaves the first one available.
+func NormalizeHiddenTabs(hidden []int) ([]int, error) {
+	var ids []int
+	for _, tab := range Tabs {
+		if slices.Contains(hidden, tab.ID) {
+			ids = append(ids, tab.ID)
+		}
+	}
+	if len(ids) == len(Tabs) {
+		return ids[1:], errors.New("至少保留一个精选分类")
+	}
+	for _, id := range hidden {
+		if !slices.Contains(ids, id) {
+			return ids, fmt.Errorf("未知精选分类：%d", id)
+		}
+	}
+	return ids, nil
+}
+
+// VisibleTabs returns the 精选 categories in display order.
+func VisibleTabs(hidden []int) []Tab {
+	if len(hidden) == 0 {
+		return Tabs
+	}
+	tabs := slices.DeleteFunc(slices.Clone(Tabs), func(t Tab) bool { return slices.Contains(hidden, t.ID) })
+	if len(tabs) == 0 {
+		return Tabs[:1]
+	}
+	return tabs
+}
+
 // Picks pages through 精选's videos of the tab with the given ID, 0 for all.
 func (c *Client) Picks(tab int) Pager[Video] {
 	n := 0
