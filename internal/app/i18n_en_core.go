@@ -305,6 +305,7 @@ var enTextCore = map[string]string{
 	"听音频":          "Listen to audio",
 	"听抖音":          "Listen on Douyin",
 	"更多":           "More",
+	"更多播放选项":       "More playback options",
 	"搜索朋友":         "Search friends",
 	"分享给朋友":        "Share with friends",
 	"群聊":           "Group chat",
