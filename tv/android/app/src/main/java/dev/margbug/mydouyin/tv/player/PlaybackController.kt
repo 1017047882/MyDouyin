@@ -107,6 +107,11 @@ class PlaybackController(
     private val clockMs: () -> Long = { SystemClock.uptimeMillis() },
     /** The notification's 上一个 (-1) / 下一个 (+1) during background video: the owner steps the feed or episodes. */
     private val onSkip: (Int) -> Unit = {},
+    /**
+     * An on-demand stream failed to decode again after a rebuild: return true if the owner switched
+     * to a quality the device can decode (#763).
+     */
+    private val onVodDecodeFailure: () -> Boolean = { false },
 ) {
     var player: ExoPlayer? by mutableStateOf(null)
         private set
@@ -400,9 +405,16 @@ class PlaybackController(
     private var recoveredSessionId: String? = null
 
     private fun onVodCodecOrFreezeError(s: PlaySession, reason: String): Boolean {
-        if (player == null || s.isLive || s.source == Mode.XIMALAYA || recoveredSessionId == s.sessionId) return false
-        recoveredSessionId = s.sessionId
-        return rebuildPlayer(s, "codec_recovery $reason")
+        if (player == null || s.isLive || s.source == Mode.XIMALAYA) return false
+        if (recoveredSessionId != s.sessionId) {
+            recoveredSessionId = s.sessionId
+            return rebuildPlayer(s, "codec_recovery $reason")
+        }
+        // Media3 already tried every decoder for this format, so the rebuild failing too means the
+        // stream is beyond this device, as 1080P High@5.1 AVC on old Amlogic boxes (#763).
+        if (!onVodDecodeFailure()) return false
+        diagnostics.record("quality_fallback $reason")
+        return true
     }
 
     /** Releases the player and its codecs and starts [s] again where it stopped. */
