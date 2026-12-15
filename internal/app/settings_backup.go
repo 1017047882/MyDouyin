@@ -92,6 +92,7 @@ func (s *settings) keepLocal(from settings) {
 		local = *from.AISub
 	}
 	cfg.APIKey, cfg.LLMAPIKey = local.APIKey, local.LLMAPIKey
+	cfg.DownloadDir = local.DownloadDir
 	s.AISub = nil
 	if !cfg.IsZero() {
 		s.AISub = &cfg

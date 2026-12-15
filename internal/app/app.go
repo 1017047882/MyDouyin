@@ -6087,6 +6087,10 @@ func (a *app) shutdownBeforeDestroy() {
 		a.watchTimer.Stop()
 		a.watchTimer = nil
 	}
+	a.aiSub.resetTest()
+	if job := a.aiSub.install; job != nil {
+		job.cancel()
+	}
 	a.closeAISubSession()
 	a.preload.close()
 	a.clipPreload.close()
