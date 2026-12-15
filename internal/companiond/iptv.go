@@ -7,6 +7,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,10 +29,42 @@ import (
 var roomPattern = regexp.MustCompile("^[a-zA-Z0-9_-]{1,64}$")
 
 type iptv struct {
-	dir, key string
-	mu       sync.Mutex
-	expires  time.Time
-	rooms    []live.Channel
+	dir, key, base string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	refreshing     chan struct{}
+	generation     uint64
+	batches        [][]live.Channel
+	sources        []func(context.Context) []live.Channel
+	mu             sync.Mutex
+	expires        time.Time
+	rooms          []live.Channel
+}
+
+func newIPTV(dir string) (*iptv, error) {
+	v := &iptv{dir: filepath.Join(dir, "Douyin")}
+	if raw := os.Getenv("MYDOUYIN_IPTV_BASE_URL"); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || (u.Path != "" && u.Path != "/") {
+			return nil, errors.New("invalid MYDOUYIN_IPTV_BASE_URL: expected HTTPS origin")
+		}
+		v.base = "https://" + u.Host
+	}
+	path := filepath.Join(dir, "iptv-signing-key")
+	key, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		key = []byte(cryptoRandHex(32))
+		err = writeAtomic0600(path, key)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := hex.DecodeString(string(key)); err != nil || len(key) != 64 {
+		return nil, errors.New("invalid IPTV signing key")
+	}
+	v.key = string(key)
+	v.sources = v.defaultSources()
+	return v, nil
 }
 
 func (v *iptv) sign(value string) string {
@@ -41,7 +74,10 @@ func (v *iptv) sign(value string) string {
 }
 
 func (s *Server) registerIPTV(m *http.ServeMux) {
-	v := &iptv{dir: filepath.Join(s.dataDir, "Douyin"), key: s.adminToken}
+	v := s.television
+	if v == nil {
+		return
+	}
 	m.HandleFunc("GET /admin/api/iptv", s.requireAdmin(v.settings))
 	m.HandleFunc("PUT /admin/api/iptv", s.requireAdmin(v.settings))
 	m.HandleFunc("GET /iptv/{key}/{list}", v.playlist)
@@ -73,11 +109,12 @@ func (v *iptv) settings(w http.ResponseWriter, r *http.Request) {
 			channels = append(channels, live.Channel{Platform: live.Platform(f[0]), RoomID: f[1], Name: strings.Join(f[2:], " ")})
 		}
 		data, _ := json.Marshal(channels)
-		if os.WriteFile(file+".tmp", data, 0600) != nil || os.Rename(file+".tmp", file) != nil {
+		if writeAtomic0600(file, data) != nil {
 			writeAdminError(w, 500, "保存失败")
 			return
 		}
 		v.expires = time.Time{}
+		v.generation++
 	} else if data, err := os.ReadFile(file); err == nil {
 		json.Unmarshal(data, &channels)
 	}
@@ -85,15 +122,54 @@ func (v *iptv) settings(w http.ResponseWriter, r *http.Request) {
 	for _, ch := range channels {
 		rows = append(rows, strings.TrimSpace(string(ch.Platform)+" "+ch.RoomID+" "+ch.Name))
 	}
-	writeAdminJSON(w, 200, map[string]string{"path": "/iptv/" + v.sign("playlist") + "/", "rooms": strings.Join(rows, "\n")})
+	paths := map[string]string{}
+	for _, list := range []string{"all.m3u", "live.m3u", "follow.m3u", "douyin.m3u", "bilibili.m3u", "huya.m3u", "douyu.m3u"} {
+		paths[list] = v.base + "/iptv/" + v.sign("playlist/"+list) + "/" + list
+	}
+	writeAdminJSON(w, 200, map[string]any{"paths": paths, "rooms": strings.Join(rows, "\n")})
 }
 
-func (v *iptv) channels() []live.Channel {
+func (v *iptv) close() {
+	v.cancel()
 	v.mu.Lock()
-	defer v.mu.Unlock()
-	if time.Now().Before(v.expires) {
-		return v.rooms
+	wait := v.refreshing
+	v.mu.Unlock()
+	if wait != nil {
+		<-wait
 	}
+}
+
+func (v *iptv) channels(ctx context.Context) []live.Channel {
+	for {
+		v.mu.Lock()
+		if time.Now().Before(v.expires) {
+			rooms := v.rooms
+			v.mu.Unlock()
+			return rooms
+		}
+		if ctx.Err() != nil || v.ctx.Err() != nil {
+			v.mu.Unlock()
+			return nil
+		}
+		if v.refreshing == nil {
+			v.refreshing = make(chan struct{})
+			go v.refresh(v.generation)
+		}
+		wait := v.refreshing
+		v.mu.Unlock()
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-v.ctx.Done():
+			return nil
+		case <-wait:
+		}
+	}
+}
+
+func (v *iptv) refresh(generation uint64) {
+	ctx, cancel := context.WithTimeout(v.ctx, 10*time.Second)
+	defer cancel()
 	var rooms []live.Channel
 	if data, err := os.ReadFile(filepath.Join(v.dir, "iptv-rooms.json")); err == nil {
 		json.Unmarshal(data, &rooms)
@@ -101,15 +177,7 @@ func (v *iptv) channels() []live.Channel {
 	if store, err := live.NewFollowStore(filepath.Join(v.dir, "live-follows.json")); err == nil {
 		rooms = append(rooms, store.List()...)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-	defer cancel()
-	sources := []func(context.Context) []live.Channel{v.douyinRooms, v.biliRooms,
-		func(ctx context.Context) []live.Channel {
-			return directory(ctx, live.PlatformHuya, "https://www.huya.com/cache.php?m=LiveList&do=getLiveListByPage&page=1")
-		},
-		func(ctx context.Context) []live.Channel {
-			return directory(ctx, live.PlatformDouyu, "https://www.douyu.com/gapi/rkc/directory/mixList/0_0/1")
-		}}
+	sources := v.sources
 	type result struct {
 		index    int
 		channels []live.Channel
@@ -119,24 +187,44 @@ func (v *iptv) channels() []live.Channel {
 	for i, source := range sources {
 		go func() { results <- result{i, source(ctx)} }()
 	}
-collect:
 	for range sources {
-		select {
-		case r := <-results:
-			batches[r.index] = r.channels
-		case <-ctx.Done():
-			break collect
+		r := <-results
+		batches[r.index] = r.channels
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	close(v.refreshing)
+	v.refreshing = nil
+	if v.ctx.Err() != nil || generation != v.generation {
+		return
+	}
+	for i, batch := range batches {
+		// Never retain personal follows across logout or a failed account request.
+		if len(batch) == 0 && i < len(v.batches) {
+			for _, ch := range v.batches[i] {
+				if hotGroup(ch.Group) {
+					batches[i] = append(batches[i], ch)
+				}
+			}
 		}
+		rooms = append(rooms, batches[i]...)
 	}
-	for _, batch := range batches {
-		rooms = append(rooms, batch...)
-	}
+	v.batches = batches
 	v.rooms = rooms
 	v.expires = time.Now().Add(time.Minute)
-	return rooms
 }
 
-func (v *iptv) douyinRooms(_ context.Context) []live.Channel {
+func (v *iptv) defaultSources() []func(context.Context) []live.Channel {
+	return []func(context.Context) []live.Channel{v.douyinRooms, v.biliRooms,
+		func(ctx context.Context) []live.Channel {
+			return directory(ctx, live.PlatformHuya, "https://www.huya.com/cache.php?m=LiveList&do=getLiveListByPage&page=1")
+		},
+		func(ctx context.Context) []live.Channel {
+			return directory(ctx, live.PlatformDouyu, "https://www.douyu.com/gapi/rkc/directory/mixList/0_0/1")
+		}}
+}
+
+func (v *iptv) douyinRooms(ctx context.Context) []live.Channel {
 	var rooms []live.Channel
 	client, err := dy.NewAt(v.dir, http.DefaultTransport.(*http.Transport).Clone())
 	if err == nil {
@@ -148,20 +236,19 @@ func (v *iptv) douyinRooms(_ context.Context) []live.Channel {
 			}
 		}
 		if _, err := os.Stat(filepath.Join(v.dir, "cookies.json")); err == nil {
-			if followed, err := client.FollowLive(); err == nil {
+			if followed, err := client.FollowLiveContext(ctx); err == nil {
 				add(followed, "抖音关注")
 			}
 		}
-		if hot, err := client.LiveRooms()(); err == nil {
+		if hot, err := client.LiveRoomsContext(ctx)(); err == nil {
 			add(hot, "抖音热门")
 		}
 	}
 	return rooms
-
 }
 
 func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
-	if !hmac.Equal([]byte(r.PathValue("key")), []byte(v.sign("playlist"))) {
+	if !hmac.Equal([]byte(r.PathValue("key")), []byte(v.sign("playlist/"+r.PathValue("list")))) {
 		http.NotFound(w, r)
 		return
 	}
@@ -172,7 +259,15 @@ func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	rooms := v.channels()
+	rooms := v.channels(r.Context())
+	base := v.base
+	if base == "" {
+		scheme := "http"
+		if r.TLS != nil {
+			scheme = "https"
+		}
+		base = scheme + "://" + r.Host
+	}
 	var out strings.Builder
 	out.WriteString("#EXTM3U\n")
 	seen := map[string]bool{}
@@ -209,7 +304,7 @@ func (v *iptv) playlist(w http.ResponseWriter, r *http.Request) {
 		if ch.Platform == live.PlatformBili {
 			fmt.Fprint(&out, "#EXTVLCOPT:http-referrer=https://live.bilibili.com/\n#EXTVLCOPT:http-user-agent="+live.DesktopUA+"\n")
 		}
-		fmt.Fprintf(&out, "http://%s/iptv/%s/%s\n", r.Host, v.sign(id), id)
+		fmt.Fprintf(&out, "%s/iptv/%s/%s\n", base, v.sign(id), id)
 	}
 	if len(seen) == 0 && list != "follow.m3u" {
 		http.Error(w, "no available rooms", 503)

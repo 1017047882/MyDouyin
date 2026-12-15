@@ -2095,7 +2095,7 @@ dialog[open] {
   function renderIPTV(data) {
     $('iptvRooms').value = data.rooms;
     $('iptvList').onchange = function() {
-      $('iptvURL').value = location.origin + data.path + $('iptvList').value;
+      $('iptvURL').value = new URL(data.paths[$('iptvList').value], location.origin).href;
     };
     $('iptvList').onchange();
   }
