@@ -727,8 +727,9 @@ type app struct {
 	brandHoverAt        time.Time               // last pointer hover over brand-cluster for quick sibling tab linger
 	groupLast           [modeGroupCount]appMode // last active mode remembered per mode group
 	groupLastSet        [modeGroupCount]bool
-	modes               modeLayout    // their order and the ones hidden from the lists (#197)
-	dyDock              dyDockLayout  // Douyin's left sidebar order and hidden entries (#449)
+	modes               modeLayout // their order and the ones hidden from the lists (#197)
+	dyDock              dockLayout
+	biliSidebar         dockLayout
 	edge                modeDock      // the mode switcher out of the window's left edge
 	dockOff             bool          // 边缘浮窗 off: the left edge brings no dock out
 	dragTrack           modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)

@@ -2,6 +2,10 @@ package app
 
 // enTextSettings: Settings, shortcuts, backup, update, companion, netproxy, and system diagnostics.
 var enTextSettings = map[string]string{
+	"B 站侧栏": "Bilibili sidebar",
+	"重置侧栏":  "Reset sidebar",
+	"恢复 B 站侧栏的默认顺序并显示所有入口": "Restore the default Bilibili sidebar order and show all entries",
+
 	// Douyin direct messages
 	"抖音私信桌面通知": "Douyin message notifications",
 	"未在前台查看该会话时，显示新消息预览和托盘未读提示": "Show message previews and a tray badge unless you're reading the conversation",

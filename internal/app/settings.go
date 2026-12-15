@@ -73,6 +73,8 @@ type settings struct {
 	HiddenModes           []string      `json:"hiddenModes,omitempty"` // the modes the lists leave out
 	DockOrder             []string      `json:"dockOrder,omitempty"`   // Douyin's sidebar order by dyDockID; nil for default (#449)
 	HiddenDock            []string      `json:"hiddenDock,omitempty"`  // Douyin's hidden sidebar entries (#449)
+	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
+	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
 	HGDirect              *bool         `json:"hgDirect,omitempty"`
 	HGSignerURL           string        `json:"hgSignerURL,omitempty"`
@@ -265,6 +267,8 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.HiddenModes, other.HiddenModes) &&
 		slices.Equal(s.DockOrder, other.DockOrder) &&
 		slices.Equal(s.HiddenDock, other.HiddenDock) &&
+		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
+		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
 		d1 == d2 &&
 		s.HGSignerURL == other.HGSignerURL &&
@@ -630,6 +634,7 @@ func (a *app) loadSettings(file string) {
 	}
 	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
+	a.biliSidebar = biliDockCatalog.parse(s.BiliDockOrder, s.HiddenBiliDock)
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
 	a.hgSignerToken = strings.TrimSpace(s.HGSignerToken)
@@ -863,6 +868,7 @@ func (a *app) current() settings {
 	boostRate := a.boostRateValue()
 	modeOrder, hiddenModes := a.modes.names()
 	dockOrder, hiddenDock := a.dyDock.names()
+	biliOrder, hiddenBili := a.biliSidebar.names()
 	compMode := a.comp.effectiveMode()
 	playbackSpeed := a.playSpeed()
 	if def := a.defaultSpeedOf(a.mode); def > 0 {
@@ -911,6 +917,8 @@ func (a *app) current() settings {
 		HiddenModes:           hiddenModes,
 		DockOrder:             dockOrder,
 		HiddenDock:            hiddenDock,
+		BiliDockOrder:         biliOrder,
+		HiddenBiliDock:        hiddenBili,
 		EdgeDockOff:           a.dockOff,
 		HGDirect:              &hgDirect,
 		HGSignerURL:           strings.TrimSpace(a.hgSignerURL),
@@ -2184,6 +2192,10 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				a.sponsorRows(c, s.row, s.seg)
 			})
 		})
+
+		if s.searching() || !(collapsible && a.isModeCollapsed(modeBili)) {
+			a.biliLayout().settings(c, s, "bili-dock", "B 站侧栏", "恢复 B 站侧栏的默认顺序并显示所有入口", nil, a.leaveHiddenBiliPage)
+		}
 
 	case modeYouTube:
 		a.settingsModeCard(s, modeYouTube, "YouTube（MyYouTube）", isCurrent, collapsible, func() {
