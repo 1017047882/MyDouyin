@@ -758,6 +758,17 @@ internal fun PhoneSettingsScreen(vm: AppViewModel) {
                         onCheckedChange = { checked -> set { it.copy(skipLive = checked) } },
                     )
                 }
+                if (vis.showShortVideoQuality) {
+                    PhoneHairlineDivider()
+                    SettingsValueRow(
+                        icon = PhoneIcons.Grid,
+                        iconTint = Color(0xFFFE2C55),
+                        title = "短视频封面大小",
+                        subtitle = "手机上浏览抖音等竖版视频列表时",
+                        value = if (vm.shortCoversLarge) "大图（2 列）" else "紧凑（3 列）",
+                        onClick = vm::toggleShortCoversSize,
+                    )
+                }
                 if (vis.showDouyinOptions) {
                     LaunchedEffect(Unit) { vm.loadDouyinChannelCatalog() }
                     PhoneHairlineDivider()
