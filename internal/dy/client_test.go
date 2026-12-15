@@ -1332,6 +1332,39 @@ func feedJSON(n int, withSuggest, withMeta bool) []byte {
 	return []byte(`{"status_code":0,"aweme_list":[` + strings.Join(items, ",") + `]}`)
 }
 
+// #760: a video's 共创 come from cooperation_info as the feed gave them on
+// 2026-12-15, each once with their role, the author and accountless ones
+// left out; a video without any has none.
+func TestVideosCoCreators(t *testing.T) {
+	const play = `"video":{"duration":15000,"play_addr":{"width":1080,"height":1920,"url_list":["https://www.douyin.com/aweme/v1/play/?video_id=v"]}}`
+	body := `{"status_code":0,"aweme_list":[
+		{"aweme_id":"1","author":{"nickname":"主作者","sec_uid":"sec-author"},` + play + `,"cooperation_info":{"co_creators":[
+			{"avatar_thumb":{"url_list":["https://p3.douyinpic.com/a.jpeg"]},"follow_status":1,"index":0,"invite_status":1,"nickname":"出镜者","role_id":13,"role_title":"出镜","sec_uid":"sec-a","uid":"11"},
+			{"nickname":"主作者","role_title":"策划","sec_uid":"sec-author","uid":"10"},
+			{"nickname":"后期者","role_title":" 后期 ","sec_uid":"sec-b","uid":"12"},
+			{"nickname":"出镜者","role_title":"出镜","sec_uid":"sec-a","uid":"11"},
+			{"nickname":"无账号","role_title":"出镜"}
+		],"extra":"{\"is_cooperation\":1}","tag":""}},
+		{"aweme_id":"2","author":{"nickname":"独立作者","sec_uid":"sec-solo"},` + play + `}
+	]}`
+	var r awemeList
+	if err := json.Unmarshal([]byte(body), &r); err != nil {
+		t.Fatal(err)
+	}
+	vs := videos(r.List)
+	if len(vs) != 2 {
+		t.Fatalf("videos: %+v", vs)
+	}
+	cs := vs[0].CoCreators
+	if len(cs) != 2 || cs[0].ID != "sec-a" || cs[0].Name != "出镜者" || cs[0].Role != "出镜" || cs[0].UID != "11" ||
+		cs[0].Avatar != "https://p3.douyinpic.com/a.jpeg" || cs[0].FollowStatus != 1 || cs[1].ID != "sec-b" || cs[1].Role != "后期" {
+		t.Fatalf("co-creators: %+v", cs)
+	}
+	if vs[1].CoCreators != nil {
+		t.Fatalf("a solo video has co-creators: %+v", vs[1].CoCreators)
+	}
+}
+
 // Feed's work after the reply arrives: decoding a 20-video page and videos().
 func BenchmarkParseFeed(b *testing.B) {
 	for _, tc := range []struct{ suggest, meta bool }{{false, false}, {true, false}, {true, true}} {

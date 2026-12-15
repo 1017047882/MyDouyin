@@ -154,10 +154,19 @@ type Video struct {
 
 	Mentions []Mention // the @某人 in Desc that Douyin names, each with their sec_uid
 
+	CoCreators []CoCreator // the 共创 Douyin names beside the author, in its order; nil for most videos
+
 	Chapters []Chapter     // the 章节 Douyin marks on the progress bar, by time; nil for most videos
 	Thumbs   *media.Frames // the frames shown over the progress bar where the pointer is, if Douyin gave them (big_thumbs)
 
 	Loudness media.LoudnessMeta // the integrated loudness and peak the service measured, if it gave them
+}
+
+// CoCreator is a 共创 of a video: someone besides its author that Douyin
+// names as making it, with their part in it (出镜, 后期…).
+type CoCreator struct {
+	User
+	Role string
 }
 
 // Chapter is one 章节 of a video, as chapter_list gives it: where it starts
@@ -1308,6 +1317,35 @@ type aweme struct {
 		Desc      string `json:"desc"`
 		Timestamp int64  `json:"timestamp"` // ms from the start
 	} `json:"chapter_list"` // null on a video without chapters (2026-12-07)
+
+	Cooperation struct { // read 2026-12-15 from the feed: the author is not among them
+		CoCreators []struct {
+			UID          string `json:"uid"`
+			SecUID       string `json:"sec_uid"`
+			Nickname     string
+			Avatar       addr   `json:"avatar_thumb"`
+			Role         string `json:"role_title"`
+			FollowStatus int    `json:"follow_status"`
+		} `json:"co_creators"`
+	} `json:"cooperation_info"`
+}
+
+// coCreators are a's 共创 with an account to open, each once, the author
+// left out should Douyin name them too.
+func (a aweme) coCreators() []CoCreator {
+	var out []CoCreator
+	seen := map[string]bool{a.Author.SecUID: true}
+	for _, x := range a.Cooperation.CoCreators {
+		if x.SecUID == "" || seen[x.SecUID] {
+			continue
+		}
+		seen[x.SecUID] = true
+		out = append(out, CoCreator{
+			User: User{ID: x.SecUID, UID: x.UID, Name: x.Nickname, Avatar: x.Avatar.first(), FollowStatus: x.FollowStatus},
+			Role: strings.TrimSpace(x.Role),
+		})
+	}
+	return out
 }
 
 // chapters is a's chapter_list in order of time, the untitled left out.
@@ -1408,7 +1446,7 @@ func videos(list []aweme) []Video {
 			Cover: a.Video.Cover.first(), Poster: firstNonEmpty(a.Video.Origin.first(), a.Video.Cover.first()), WideCover: a.Video.Wide.first(),
 			Avatar: a.Author.Avatar.first(), Created: time.Unix(a.Created, 0),
 			Liked: a.Digged == 1, Saved: a.Saved == 1, Recommended: a.Recommended == 2, Pinned: a.Top == 1, CommentSearch: a.commentSearchPrompt(),
-			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs)}
+			Mentions: a.mentions(), Chapters: a.chapters(), Thumbs: media.BigThumbFrames(a.Video.Thumbs), CoCreators: a.coCreators()}
 		if album := a.album(); album != nil {
 			first := album.Photos[0]
 			v.Album, v.W, v.H = album, first.W, first.H

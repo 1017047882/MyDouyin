@@ -96,6 +96,7 @@ type slot struct {
 	descShowTrans   bool
 	descTranslating bool
 	descOpen        bool
+	coCreatorsOpen  bool // its 共创 listed over the author's line (#760)
 	descScroll      ui.ScrollState
 	descMeasured    string
 }

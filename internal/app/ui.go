@@ -2574,6 +2574,9 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 	}
 	hovered := false
 	col.Children(func() {
+		if s.coCreatorsOpen && len(s.v.CoCreators) > 0 {
+			hovered = a.coCreatorList(c, p, s.v.CoCreators) || hovered
+		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 			name := "@" + s.v.Author
 			b := ui.ButtonBase(c.Key("author")).Shrink(1).MinWidth(0).FocusRing(false).Label(tl(name))
@@ -2588,6 +2591,18 @@ func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, ac
 			})
 			if b.Clicked() {
 				a.openAuthorHandle(p, s.v.Author, s.v.AuthorID, s.v.AuthorHandle)
+			}
+			if n := len(s.v.CoCreators); n > 0 {
+				cb := ui.ButtonBase(c.Key("co-creators")).Height(22).PaddingX(8).Radius(11).Center().FocusRing(false).Shrink(0).
+					Label(tl(onOff(s.coCreatorsOpen, "收起共创作者", "查看共创作者")))
+				cb.Background(ui.RGBA(255, 255, 255, onOff[float32](cb.Hovered() || s.coCreatorsOpen, 0.28, 0.16)))
+				cb.Children(func() {
+					ui.Text(c, tl(fmt.Sprintf("共创 %d", n))).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				})
+				hovered = hovered || cb.Hovered()
+				if cb.Clicked() {
+					s.coCreatorsOpen = !s.coCreatorsOpen
+				}
 			}
 			when := ago(s.v.Created, time.Now())
 			if s.v.Live != nil {
@@ -5908,6 +5923,31 @@ func chip(c *ui.Context, label string, on bool) ui.Element {
 		color = white
 	}
 	return b.Children(func() { ui.Text(c, tl(label)).FontSize(12.5).FontWeight(600).TextColor(color) })
+}
+
+// coCreatorList shows a video's 共创 over its author's line, each with their
+// part in it, and opens one's works as the author's name does (#760). It
+// reports whether the pointer is over one, which keeps the caption up.
+func (a *app) coCreatorList(c *ui.Context, p *page, cs []dy.CoCreator) (hovered bool) {
+	ui.Row(c.Key("co-creator-list")).Wrap().Gap(6).Children(func() {
+		for _, cc := range cs {
+			b := ui.ButtonBase(c.Key("co:"+cc.ID)).Row().Gap(6).AlignItems(ui.Center).Height(28).Padding(0, 10, 0, 4).Radius(14).
+				FocusRing(false).Cursor(ui.CursorPointer).Label(tl("@" + cc.Name))
+			b.Background(ui.RGBA(0, 0, 0, onOff[float32](b.Hovered(), 0.55, 0.38)))
+			b.Children(func() {
+				a.avatar(c, vid, cc.Avatar, cc.Name, 20)
+				ui.Text(c, tl(cc.Name)).FontSize(12.5).FontWeight(600).TextColor(white).SingleLine()
+				if cc.Role != "" {
+					ui.Text(c, tl(cc.Role)).FontSize(11.5).TextColor(ui.RGBA(255, 255, 255, 0.6)).SingleLine()
+				}
+			})
+			hovered = hovered || b.Hovered()
+			if b.Clicked() {
+				a.openAuthorHandle(p, cc.Name, cc.ID, "")
+			}
+		}
+	})
+	return hovered
 }
 
 // noticeTabs are the notification panel's tabs, 0 for 全部 (#766).
