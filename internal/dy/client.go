@@ -3486,7 +3486,9 @@ func (c *Client) liveWebGet(ctx context.Context, path, encoded, referer string) 
 }
 
 // LiveRoom fetches fresh live room details and H.264 HLS streams for webRID
-// from live.douyin.com/webcast/room/web/enter/.
+// from live.douyin.com/webcast/room/web/enter/. A room the web will not show
+// (viewers on mic, a mode only the app plays) comes back on air with no
+// stream_url; its streams are then read from the app's share page API.
 func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 	if webRID == "" {
 		return Video{}, errors.New("dy: empty live web_rid")
@@ -3501,6 +3503,9 @@ func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 		Data       struct {
 			RoomStatus int               `json:"room_status"`
 			Data       []json.RawMessage `json:"data"`
+			User       struct {
+				SecUID string `json:"sec_uid"`
+			} `json:"user"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(b, &r); err != nil {
@@ -3516,7 +3521,11 @@ func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 		return Video{}, errors.New("dy: /webcast/room/web/enter/: missing room data")
 	}
 	var st struct {
-		Status int `json:"status"`
+		ID     string `json:"id_str"`
+		Status int    `json:"status"`
+		Owner  struct {
+			SecUID string `json:"sec_uid"`
+		} `json:"owner"`
 	}
 	if err := json.Unmarshal(r.Data.Data[0], &st); err != nil {
 		return Video{}, fmt.Errorf("dy: /webcast/room/web/enter/: %w", err)
@@ -3526,10 +3535,63 @@ func (c *Client) LiveRoom(ctx context.Context, webRID string) (Video, error) {
 	}
 	v, ok := room(r.Data.Data[0], true)
 	if !ok {
-		return Video{}, errors.New("dy: /webcast/room/web/enter/: no playable stream")
+		if st.ID == "" {
+			return Video{}, errors.New("dy: /webcast/room/web/enter/: no playable stream")
+		}
+		var err error
+		if v, err = c.liveRoomReflow(ctx, st.ID, cmp.Or(st.Owner.SecUID, r.Data.User.SecUID)); err != nil {
+			return Video{}, fmt.Errorf("dy: room %s has no web stream, app stream failed: %w", webRID, err)
+		}
 	}
 	if v.Live.WebRID == "" {
 		v.Live.WebRID = webRID
+	}
+	return v, nil
+}
+
+// liveReflowURL is the API behind the app's live share page. It answers
+// without a login or a signature and carries the room's app streams.
+var liveReflowURL = "https://webcast.amemv.com/webcast/room/reflow/info/"
+
+func liveReflowAddress(roomID, secUID string) string {
+	q := "type_id=0&live_id=1&version_code=99.99.99&app_id=1128&room_id=" + url.QueryEscape(roomID)
+	if secUID != "" {
+		q += "&sec_user_id=" + url.QueryEscape(secUID)
+	}
+	return liveReflowURL + "?" + q
+}
+
+// liveRoomReflow reads room roomID's streams as the app's share page does.
+// Given the owner's secUID it lists one more quality.
+func (c *Client) liveRoomReflow(ctx context.Context, roomID, secUID string) (Video, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, liveReflowAddress(roomID, secUID), nil)
+	if err != nil {
+		return Video{}, err
+	}
+	req.Header.Set("User-Agent", liveMobileUA)
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return Video{}, err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return Video{}, fmt.Errorf("reflow %s", resp.Status)
+	}
+	var r struct {
+		StatusCode int `json:"status_code"`
+		Data       struct {
+			Room json.RawMessage `json:"room"`
+		} `json:"data"`
+	}
+	if err := json.NewDecoder(io.LimitReader(resp.Body, maxShareBytes)).Decode(&r); err != nil {
+		return Video{}, fmt.Errorf("reflow: %w", err)
+	}
+	if r.StatusCode != 0 || len(r.Data.Room) == 0 {
+		return Video{}, fmt.Errorf("reflow: status %d", r.StatusCode)
+	}
+	v, ok := room(r.Data.Room, true)
+	if !ok {
+		return Video{}, errors.New("reflow: no playable stream")
 	}
 	return v, nil
 }
@@ -3653,8 +3715,7 @@ func resolveLiveShareWithClient(ctx context.Context, baseHC *http.Client, rawInp
 
 	nickname := fallbackNick
 	if roomID != "" {
-		reflowURL := "https://webcast.amemv.com/webcast/room/reflow/info/?type_id=0&live_id=1&room_id=" + url.QueryEscape(roomID) + "&app_id=1128"
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, reflowURL, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, liveReflowAddress(roomID, ""), nil)
 		if err == nil {
 			req.Header.Set("User-Agent", liveMobileUA)
 			if resp, derr := baseHC.Do(req); derr == nil {
