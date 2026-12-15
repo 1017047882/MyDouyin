@@ -512,8 +512,9 @@ type app struct {
 	volume         float64 // 0 to 1
 	muted          bool
 	clear          bool    // 清屏: the video alone, without its text, rail or bullet comments
-	keepOverlay    bool    // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
-	revealOnSwitch bool    // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
+	keepOverlay     bool    // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
+	revealOnSwitch  bool    // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
+	keepIdleCaption bool    // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)
 	dockLabels     bool    // 侧栏显示文字: the dock's names stay under its icons (#151)
 	theater        bool    // 网页全屏: the video fills the window, the dock and bars away
 	theaterPrev    bool    // theater as it was when full screen came on, which leaving it by toggle restores (#24)

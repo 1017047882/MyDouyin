@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -21,14 +22,44 @@ func TestBriefCaptionNoScrim(t *testing.T) {
 			a.caption(c, p, s, 200, onOff(a.paused, float32(1), 0), a.paused)
 		})
 	}, 400, 200)
-	for _, a.paused = range []bool{false, true} {
-		tt.Frame()
-		if !tt.HasText("@作者  标题") || tt.HasText("完整简介") {
-			t.Fatalf("paused=%v: expected only author and first line", a.paused)
-		}
-		if px := tt.Image().RGBAAt(380, 190); px.R != 255 {
-			t.Fatalf("paused=%v: caption darkened background: %v", a.paused, px)
-		}
+
+	// Default off: idle hides everything; paused shows the normal full caption.
+	tt.Frame()
+	if tt.HasText("@作者  标题") || tt.HasText("标题") {
+		t.Fatal("default off: idle should hide caption")
+	}
+	a.paused = true
+	tt.Frame()
+	if _, ok := tt.Find("@作者"); !ok || !tt.HasText("标题") || tt.HasText("@作者  标题") {
+		t.Fatal("default off: paused should show normal caption, not brief caption")
+	}
+
+	// Enabled: idle keeps only unshaded author + first line; paused still keeps normal caption.
+	a.keepIdleCaption = true
+	a.paused = false
+	tt.Frame()
+	if !tt.HasText("@作者  标题") || tt.HasText("完整简介") {
+		t.Fatal("enabled idle: expected only author and first line")
+	}
+	if px := tt.Image().RGBAAt(380, 190); px.R != 255 {
+		t.Fatalf("enabled idle: caption darkened background: %v", px)
+	}
+	a.paused = true
+	tt.Frame()
+	if _, ok := tt.Find("@作者"); !ok || tt.HasText("@作者  标题") {
+		t.Fatal("enabled paused: should match playing bar with normal caption")
+	}
+
+	// Setting persists cleanly across restarts.
+	file := filepath.Join(t.TempDir(), "settings.json")
+	saved := withRoots(&app{pages: []*page{p}})
+	saved.loadSettings(file)
+	saved.keepIdleCaption = true
+	flushTestSettings(t, saved)
+	reloaded := &app{}
+	reloaded.loadSettings(file)
+	if !reloaded.keepIdleCaption {
+		t.Fatal("空闲时保留标题 not persisted")
 	}
 }
 
@@ -94,9 +125,15 @@ func TestDouyinCaptionClearance(t *testing.T) {
 			tt.Frame()
 			tt.Advance(250 * time.Millisecond)
 			tt.Frame()
-			if _, ok := tt.Find("@作者"); ok || !tt.HasText("@作者  城市夜景 #旅行 @朋友") {
-				t.Fatal("idle should show only the brief caption")
+			if _, ok := tt.Find("@作者"); ok || tt.HasText("@作者  城市夜景 #旅行 @朋友") {
+				t.Fatal("default idle should hide caption")
 			}
+			a.keepIdleCaption = true
+			tt.Frame()
+			if _, ok := tt.Find("@作者"); ok || !tt.HasText("@作者  城市夜景 #旅行 @朋友") {
+				t.Fatal("enabled idle should show only the brief caption")
+			}
+			a.keepIdleCaption = false
 			shot(t, tt, "idle-"+tc.name+".png")
 			if tc.name == "chapters" {
 				s.v.Mix.ID, s.v.Mix.Name = "mix", "城市夜景"

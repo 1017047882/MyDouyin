@@ -50,8 +50,8 @@ func TestControlsAutoHideAndHoverReveal(t *testing.T) {
 		if _, ok := tt.Find("@作者"); ok {
 			t.Fatalf("%s: author caption should be hidden", ctx)
 		}
-		if tt.HasText("@作者  "+desc) == a.clear {
-			t.Fatalf("%s: brief caption visibility, clear=%v", ctx, a.clear)
+		if tt.HasText(desc) || tt.HasText("@作者  "+desc) {
+			t.Fatalf("%s: description %q should be hidden", ctx, desc)
 		}
 		if _, ok := tt.Find("听抖音"); ok {
 			t.Fatalf("%s: rail should be hidden", ctx)
@@ -71,7 +71,7 @@ func TestControlsAutoHideAndHoverReveal(t *testing.T) {
 	}
 	assertVisible("initial load", "第一条测试视频")
 
-	// Idle while playing with pointer stationary over the video leaves only the brief caption and mini progress.
+	// Idle while playing with pointer stationary over the video hides controls, caption, rail, and cursor.
 	videoX, videoY := bar.X+bar.W/2, bar.Y-200
 	tt.Move(videoX, videoY)
 	settle(controlsHideAfter + 300*time.Millisecond)
@@ -132,9 +132,7 @@ func TestControlsAutoHideAndHoverReveal(t *testing.T) {
 	tt.Frame()
 	tt.Advance(250 * time.Millisecond)
 	tt.Frame()
-	if _, ok := tt.Find("进度"); !ok || !tt.HasText("@作者  第一条测试视频") {
-		t.Fatal("paused: missing controls or brief caption")
-	}
+	assertVisible("paused", "第一条测试视频")
 
 	// #544: in 沉浸播放, switching videos once idle does not wake the HUD.
 	a.paused = false
@@ -405,8 +403,8 @@ func TestImmersiveVideoSwitchKeepsHUDHidden(t *testing.T) {
 				t.Fatalf("%s: %s should stay hidden", ctx, name)
 			}
 		}
-		if !tt.HasText("@作者  "+desc) {
-			t.Fatalf("%s: missing brief caption for %q", ctx, desc)
+		if tt.HasText(desc) || tt.HasText("@作者  "+desc) {
+			t.Fatalf("%s: description %q should stay hidden", ctx, desc)
 		}
 		if got := tt.Cursor(); got != ui.CursorNone {
 			t.Fatalf("%s: cursor should stay hidden (CursorNone), got %v", ctx, got)

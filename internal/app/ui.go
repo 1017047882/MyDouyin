@@ -2549,8 +2549,8 @@ func (s *slot) clearDanmaku() {
 }
 
 func (a *app) briefCaption(s *slot, alpha float32, active bool) bool {
-	return a.mode == modeDouyin && !isLocalVideo(s.v) && s.v.Live == nil && !s.v.IsAlbum() &&
-		(a.paused || (!active && alpha <= 0.01))
+	return a.keepIdleCaption && a.mode == modeDouyin && !isLocalVideo(s.v) && s.v.Live == nil && !s.v.IsAlbum() &&
+		!active && alpha <= 0.01
 }
 
 func (a *app) caption(c *ui.Context, p *page, s *slot, stageH, alpha float32, active bool) bool {
@@ -2809,10 +2809,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 		top = ui.RGBA(0, 0, 0, 0)
 	}
 	col := ui.Column(c.Key("controls")).Bind(handle).Shrink(0).
-		Opacity(alpha).Translate(0, (1-alpha)*8)
-	if !a.briefCaption(s, alpha, active) {
-		col.Gradient(top, ui.RGBA(0, 0, 0, 0.55), 180)
-	}
+		Opacity(alpha).Translate(0, (1-alpha)*8).
+		Gradient(top, ui.RGBA(0, 0, 0, 0.55), 180)
 	if !active {
 		col.PassThrough()
 	}
