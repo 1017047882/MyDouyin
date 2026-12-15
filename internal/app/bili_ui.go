@@ -873,6 +873,10 @@ func biliWideRow(c *ui.Context, inset float32, cols int, spec biliGridSpec, row,
 	})
 }
 
+func (b *biliApp) gridCover(url string) *ui.Bitmap {
+	return b.img.getSized(bili.ResizeImageURL(url, 672, 378), coverEdge)
+}
+
 // biliWideCard is a video in 排行榜, 观看历史, or 稍后再看: its 16:9 cover with
 // duration and optional overlay badges/progress, title, compact footer lines,
 // and an optional top-right cover action (such as 稍后再看's remove button).
@@ -909,7 +913,7 @@ func (a *app) biliWideCardView(c *ui.Context, b *biliApp, wc biliWideCard) bool 
 			coverBtn := ui.ButtonBase(c.Key("open")).Absolute().Top(0).Left(0).Right(0).Bottom(0).
 				FocusRing(false).Label(tl(wc.title))
 			coverBtn.Children(func() {
-				if bmp := b.img.getSized(bili.ResizeImageURL(wc.cover, 480, 270), thumbEdge); bmp != nil {
+				if bmp := b.gridCover(wc.cover); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
 				}
 				if hov {
@@ -1363,7 +1367,7 @@ func (a *app) biliVideoCardWithOpen(c *ui.Context, b *biliApp, v bili.Video, spe
 					})
 					return
 				}
-				if bmp := b.img.getSized(bili.ResizeImageURL(v.Cover, 672, 378), coverEdge); bmp != nil {
+				if bmp := b.gridCover(v.Cover); bmp != nil {
 					ui.Image(c, bmp).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover).Transition(coverFade)
 				}
 				if v.Invalid {
