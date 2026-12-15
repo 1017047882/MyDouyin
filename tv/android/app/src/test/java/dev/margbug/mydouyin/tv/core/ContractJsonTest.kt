@@ -49,6 +49,13 @@ class ContractJsonTest {
         val e: ErrorDetail = fixture("errorBody", ErrorBody.serializer()).error
         assertEquals("need_login", e.code)
         assertEquals(ErrorAction.LOGIN, e.action)
+        assertNull(e.verify)
+        val v = fixture("errorVerifyBody", ErrorBody.serializer()).error
+        assertEquals("need_verify", v.code)
+        assertEquals(ErrorAction.COMPANION, v.action)
+        val challenge: VerifyChallenge? = v.verify
+        assertEquals("https://www.douyin.com/user/self", challenge?.pageUrl)
+        assertTrue(challenge?.probeUrl.orEmpty().contains("/aweme/v1/web/comment/list/reply/"))
     }
 
     @Test

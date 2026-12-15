@@ -937,7 +937,20 @@ data class WebDavResult(val logins: Int = 0)
 data class ProxyUpdate(val proxyUrl: String)
 
 @Serializable
-data class ErrorDetail(val code: String = "", val message: String = "", val action: ErrorAction = ErrorAction.NONE)
+data class ErrorDetail(
+    val code: String = "",
+    val message: String = "",
+    val action: ErrorAction = ErrorAction.NONE,
+    /** With code `need_verify`: a verification this device can show itself (#761). */
+    val verify: VerifyChallenge? = null,
+)
+
+/**
+ * A read the platform held back for its verification (internal/core/errors.go VerifyChallenge): show [pageUrl],
+ * fetch [probeUrl] from it until the answer is no longer held back, then `POST /auth/{mode}/verified` and retry.
+ */
+@Serializable
+data class VerifyChallenge(val pageUrl: String = "", val probeUrl: String = "")
 
 @Serializable
 data class ErrorBody(val error: ErrorDetail = ErrorDetail())

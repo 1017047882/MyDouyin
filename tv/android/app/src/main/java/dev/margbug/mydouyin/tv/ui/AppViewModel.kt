@@ -63,6 +63,7 @@ import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvboxSources
+import dev.margbug.mydouyin.tv.core.VerifyChallenge
 import dev.margbug.mydouyin.tv.core.WebDavPatch
 import dev.margbug.mydouyin.tv.core.WebDavView
 import dev.margbug.mydouyin.tv.core.WebLoginSite
@@ -179,7 +180,12 @@ data class ReplyThread(
     val page: CommentPage? = null,
     val loading: Boolean = false,
     val error: String? = null,
+    /** Douyin's verification of the failed page, which this device can pass itself (#761). */
+    val verify: VerifyChallenge? = null,
 )
+
+/** A [VerifyChallenge] being shown, and what to run once it is passed. */
+internal data class VerificationUi(val mode: Mode, val challenge: VerifyChallenge, val retry: () -> Unit, val passing: Boolean = false)
 
 /** Reply threads of one comment list, keyed by [replyThreadKey]; a new [sessionKey] starts empty. */
 data class ReplyThreads(val sessionKey: String = "", val threads: Map<String, ReplyThread> = emptyMap())
@@ -2569,7 +2575,7 @@ class AppViewModel internal constructor(
             val t = now.threads[key] ?: return@launch
             val next = result.fold(
                 { page -> t.copy(page = base?.let { mergeCommentPage(it, page) } ?: page, loading = false) },
-                { err -> t.copy(loading = false, error = errorOf(err).message) },
+                { err -> errorOf(err).let { t.copy(loading = false, error = it.message, verify = it.verify) } },
             )
             replyThreads = now.copy(threads = now.threads + (key to next))
         }
@@ -3580,6 +3586,34 @@ class AppViewModel internal constructor(
 
     internal fun prepareDouyinLogin(view: android.webkit.WebView) = bridge?.prepareDouyinLogin(view)
 
+    /** The verification shown over the app, or null. */
+    internal var verification by mutableStateOf<VerificationUi?>(null)
+        private set
+
+    /** Shows [challenge] for the user to pass on this device, then runs [retry] (#761). */
+    fun startVerification(m: Mode, challenge: VerifyChallenge, retry: () -> Unit) {
+        verification = VerificationUi(m, challenge, retry)
+    }
+
+    fun closeVerification() {
+        verification = null
+    }
+
+    /** The page answered the held-back read: the core keeps the page's cookies and reads through it, then [VerificationUi.retry]. */
+    internal fun verificationPassed() {
+        val v = verification?.takeIf { !it.passing } ?: return
+        val c = client ?: return
+        verification = v.copy(passing = true)
+        viewModelScope.launch {
+            runCatching { c.verified(v.mode) }.onFailure {
+                if (it is CancellationException) throw it
+                showError(it)
+            }
+            if (verification?.challenge == v.challenge) verification = null
+            v.retry()
+        }
+    }
+
     internal fun finishWebLogin(cookieHeader: String?, onImported: () -> Unit = {}) {
         val current = webLogin ?: return
         val c = client ?: return
@@ -3634,6 +3668,15 @@ class AppViewModel internal constructor(
     /** Makes a saved login the mode's session; the AuthUpdated event that follows reloads its feeds. */
     fun switchAccount(m: Mode, account: SavedAccount) {
         changeAccount(m, "已切换到 ${account.name}") { it.switchAccount(m, account.id) }
+    }
+
+    /**
+     * Signs another account in beside those kept. Douyin's WebViews forget the login in use first, or its web
+     * login would just show that account again; the core keeps it in the list, one tap away (#787).
+     */
+    fun addAccount(m: Mode, preferWeb: Boolean) {
+        if (m == Mode.DOUYIN) bridge?.forgetDouyinWebLogin()
+        startLogin(m, preferWeb = preferWeb)
     }
 
     fun removeAccount(m: Mode, account: SavedAccount) {
