@@ -318,6 +318,7 @@ func (h *stageHUD) want(now time.Time, px, py float32, over, pinned, clear bool)
 func (a *app) setClear(on bool) {
 	a.clear = on
 	if on {
+		a.barMoreOpen = false
 		a.chaptersOpen = false
 		a.scaleOpen = false
 		a.stageHUD.activeAt = time.Time{}
@@ -525,7 +526,8 @@ type app struct {
 	lastMinW       int     // last modeMinSize width seen by syncMinSize
 	regularSize    [2]int  // the window's size as the regular layout last had it
 	minSize        [2]int  // the least size last given the window
-	qualityOpen    bool    // the bar's menus
+	barMoreOpen    bool    // the bar's menus
+	qualityOpen    bool
 	speedOpen      bool
 	volumeOpen     bool
 	chaptersOpen   bool
@@ -2524,6 +2526,7 @@ type sheet struct {
 	verified  bool // Douyin's verification passed for comments once: not asked again
 	list      ui.ListState
 	rows      []commentRow
+	focus     *commentFocus
 
 	threads map[string]*thread       // the replies of comments, by comment ID, once asked for
 	liking  map[string]bool          // the comments, by ID, whose like is on its way
@@ -3502,7 +3505,8 @@ func (a *app) escape() {
 		a.pluginEscape()
 		return
 	}
-	if a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen {
+	if a.barMoreOpen || a.dmSettingsOpen || a.subtitleOpen || a.qualityOpen || a.speedOpen || a.volumeOpen || a.chaptersOpen || a.scaleOpen || a.moreOpen || a.shareOpen {
+		a.barMoreOpen = false
 		a.dmSettingsOpen, a.subtitleOpen, a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.scaleOpen, a.moreOpen, a.shareOpen = false, false, false, false, false, false, false, false, false
 		return
 	}
@@ -4017,6 +4021,7 @@ func (a *app) open(p *page) {
 	}
 	a.pages = append(a.pages, p)
 	a.sheet = nil
+	a.barMoreOpen = false
 	a.chaptersOpen = false
 	a.scaleOpen = false
 	a.paused = false
@@ -4336,6 +4341,7 @@ func (a *app) loadAccount() {
 // A grid page playing goes back to its covers first.
 func (a *app) back() {
 	a.mentionSeq++
+	a.barMoreOpen = false
 	a.chaptersOpen = false
 	a.scaleOpen = false
 	if p := a.cur(); p.grid && p.playing {
@@ -5225,6 +5231,7 @@ func (a *app) moveVideo(p *page, i, d int, now time.Time) {
 		p.worksFeed.stepUp, p.worksFeed.stepUpPage, p.worksFeed.stepUpFrom = false, nil, ""
 	}
 	a.lastNav = now
+	a.barMoreOpen = false
 	a.chaptersOpen = false
 	a.scaleOpen = false
 	prev := a.sheet
