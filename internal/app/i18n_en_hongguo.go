@@ -32,6 +32,10 @@ var enTextHongguo = map[string]string{
 	"一键安装":   "Install",
 	"打开微软商店": "Open Microsoft Store",
 	// hg_comments.go
+	"评论服务请求失败（HTTP %d）": "Comment request failed (HTTP %d)",
+	"评论服务返回的数据格式异常":     "The comment service returned an invalid response",
+	"评论服务拒绝了请求（错误码 %d）": "The comment service rejected the request (error %d)",
+
 	"评论加载失败，请重试": "Comments failed to load. Please retry",
 	"回复加载失败":     "Replies failed to load",
 	"本集评论":       "Episode comments",
