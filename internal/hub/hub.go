@@ -122,18 +122,19 @@ func (s Source) Label() string {
 // WatchedAt means the time is unknown: never watched, or a site's history
 // that keeps only the order.
 type Item struct {
-	Source    Source        `json:"src"`
-	ID        string        `json:"id"`
-	Episode   int           `json:"ep,omitempty"`  // episode number within a series
-	Ref       int64         `json:"ref,omitempty"` // the site's own id for that episode, as Bilibili's ep id
-	Title     string        `json:"title,omitempty"`
-	Author    string        `json:"author,omitempty"`
-	UID       string        `json:"uid,omitempty"` // Douyin's numeric author id, which its watched report takes
-	Cover     string        `json:"cover,omitempty"`
-	Live      bool          `json:"live,omitempty"`
-	Duration  time.Duration `json:"dur,omitempty"`
-	Progress  time.Duration `json:"pos,omitempty"` // where playback stopped; 0 unknown
-	WatchedAt time.Time     `json:"at,omitempty"`
+	Source      Source        `json:"src"`
+	ID          string        `json:"id"`
+	Episode     int           `json:"ep,omitempty"`  // episode number within a series
+	Ref         int64         `json:"ref,omitempty"` // the site's own id for that episode, as Bilibili's ep id
+	Title       string        `json:"title,omitempty"`
+	Author      string        `json:"author,omitempty"`
+	UID         string        `json:"uid,omitempty"` // Douyin's numeric author id, which its watched report takes
+	Cover       string        `json:"cover,omitempty"`
+	ContentKind string        `json:"contentKind,omitempty"`
+	Live        bool          `json:"live,omitempty"`
+	Duration    time.Duration `json:"dur,omitempty"`
+	Progress    time.Duration `json:"pos,omitempty"` // where playback stopped; 0 unknown
+	WatchedAt   time.Time     `json:"at,omitempty"`
 }
 
 // Key identifies the item across local and server lists.
