@@ -108,7 +108,7 @@ irm https://dl.imclawd.tech/mydouyin/install.ps1 | iex
 curl -fsSL https://dl.imclawd.tech/mydouyin/install.sh | sh
 ```
 
-  Linux 端使用番茄小说离线听书（系统 TTS）需自行安装 [Piper](https://github.com/rhasspy/piper) 及中文语音模型（`.onnx`）。
+  Linux 端使用番茄小说离线听书（系统 TTS）需自行安装 [Piper](https://github.com/rhasspy/piper) 及中文语音模型（`.onnx`）；系统托盘（常驻托盘、关闭 / 最小化缩到托盘、老板键）需安装 `libayatana-appindicator3`（或 `libappindicator3`），缺失时不影响主程序运行，但托盘功能不会生效（Wayland 会话下协议不上报最小化事件，「最小化窗口时缩到托盘」需使用 X11 / XWayland 或改用「关闭窗口时缩到托盘」）。
 
 ### 2. Android 手机 / 平板与 Android TV
 
