@@ -44,6 +44,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.safeDrawing
@@ -77,6 +78,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -132,6 +134,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -203,6 +206,7 @@ import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private val SIDE_PANEL = 320.dp
 private val DOCK_PREFERRED_MAX = 280.dp
@@ -278,6 +282,7 @@ internal fun shortStageLayout(
 }
 
 internal const val SHORT_STAGE_COVER_TAG = "short_stage_cover"
+internal const val SHORT_SLIDE_NEIGHBOR_TAG = "short_slide_neighbor"
 internal const val SEAMLESS_LOADING_PILL_DELAY_MS = 350L
 
 internal enum class ShortStageOverlay {
@@ -1696,8 +1701,17 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
         seekRevision++
     }
     val seekPreview = remember(durationMs) { mutableStateOf<Long?>(null) }
+    val slideScope = rememberCoroutineScope()
+    val slide = remember(vm) {
+        ShortSlide(slideScope, { vm.playbackQueue }) { dir ->
+            (vm.playback.session?.episodes?.size ?: 0) <= 1 &&
+                vm.playbackQueue?.let { it.cards.getOrNull(it.index + dir) } != null
+        }
+    }
+    LaunchedEffect(vm.playbackQueue?.index, card) { slide.follow() }
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).playerWheel(vm) { lock.locked || seekPreview.value != null }) {
         val portrait = maxHeight >= maxWidth
+        slide.height = constraints.maxHeight.toFloat()
         val density = LocalDensity.current
         val topSafeInset = with(density) {
             WindowInsets.statusBars.union(WindowInsets.displayCutout).getTop(this).toDp()
@@ -1713,7 +1727,25 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
             Cover(coverUrl, Modifier.matchParentSize().blur(48.dp), alpha = 0.32f)
             Box(Modifier.matchParentSize().background(Color(0x66000000)))
         }
-        ShortVideoStage(vm, coverUrl, Modifier.matchParentSize(), raisedSubtitles = showControls, touchLayout = touchLayout)
+        if (slide.moving) {
+            val queue = vm.playbackQueue
+            for (side in listOf(-1, 1)) {
+                val neighbor = queue?.cards?.getOrNull(queue.index + side) ?: continue
+                Box(
+                    Modifier.matchParentSize()
+                        .offset { IntOffset(0, (slide.offset + side * slide.height).roundToInt()) }
+                        .testTag(SHORT_SLIDE_NEIGHBOR_TAG)
+                        .background(Color.Black),
+                ) {
+                    Cover(LocalCoverUrl.current(neighbor), Modifier.fillMaxSize(), contentScale = touchLayout.coverScale)
+                }
+            }
+        }
+        ShortVideoStage(
+            vm, coverUrl,
+            Modifier.matchParentSize().offset { IntOffset(0, slide.offset.roundToInt()) },
+            raisedSubtitles = showControls, touchLayout = touchLayout,
+        )
         if (state.phase == ShortPhase.FEED_PLAYING && vm.remote is RemoteState.ShortFeed && !lock.locked) {
             // Keep hold-to-boost. Releasing a hold in the middle opens the menu, the edges only boost.
             val menu = if (session?.isDouyinShortVideo == true) Modifier.pointerInput(session.sessionId) {
@@ -1732,6 +1764,7 @@ private fun TouchShortFeed(vm: AppViewModel, state: RemoteState.ShortFeed) {
                     onTap = { chrome = !chrome },
                     onStep = { step -> vm.onKey(KeyInput(if (step > 0) RemoteKey.DOWN else RemoteKey.UP)) },
                     onSeek = ::seekToPosition,
+                    slide = slide,
                 )
             }
         }
