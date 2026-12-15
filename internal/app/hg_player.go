@@ -120,6 +120,7 @@ type hgPlayer struct {
 	epIdx          int
 	epGroup        int
 	preview        *hgSeasonPreview
+	reservation    *hg.Series // upcoming season shown in the reminder dialog
 	drawerOpen     bool
 	drawerInit     bool
 	drawerFull     theaterDrawer
@@ -940,6 +941,7 @@ func (a *app) hgPlayEpisode(idx int) {
 		return
 	}
 
+	hp.reservation = nil
 	delayLoading := hp.hadEpisode
 	hp.hadEpisode = true
 
@@ -1096,7 +1098,7 @@ func (hp *hgPlayer) clearPreview() {
 func (a *app) hgPreviewSeason(hp *hgPlayer, sn hg.Season) {
 	h := a.hg
 	if sn.IsUpcoming() {
-		a.toast = hgSeasonBaseLabel(sn, 0) + "暂未上线"
+		a.hgOfferReservation(hp, sn)
 		return
 	}
 	if sn.SeriesID == "" || h.svc == nil {
@@ -1139,13 +1141,14 @@ func (a *app) hgPlayerSwitchSeason(sn hg.Season, fromStart bool, eps []hg.Episod
 		return
 	}
 	if sn.IsUpcoming() {
-		a.toast = hgSeasonBaseLabel(sn, 0) + "暂未上线"
+		a.hgOfferReservation(h.player, sn)
 		return
 	}
 	hp := h.player
 	if hp.pl.vp != nil && !hp.finished {
 		a.hgCheckpoint(true)
 	}
+	hp.reservation = nil
 	hp.clearPreview()
 	hp.releasePlayer()
 	h.seenTrackUpdate(sn.SeriesID, sn.EpisodeCount)
@@ -1224,6 +1227,7 @@ func (a *app) hgPlayerSwitchSeries(target hg.Series) {
 	if hp.pl.vp != nil && !hp.finished {
 		a.hgCheckpoint(true)
 	}
+	hp.reservation = nil
 	hp.clearPreview()
 	hp.releasePlayer()
 	hp.series = target
@@ -2083,24 +2087,25 @@ func (a *app) hgFinish(hp *hgPlayer, at, dur time.Duration) {
 				a.hgSyncProgress(hp.series, ep, donePos, dur, true)
 			}
 		}
-		done := "全剧播放完毕"
-		if next, n, ok := hgNextSeason(hp.seasons, hp.series.ID); ok && !hp.feed && !a.hgNextSeasonOff {
+		next, n, ok := hgNextSeason(hp.seasons, hp.series.ID)
+		if ok && !hp.feed && !next.IsUpcoming() && !a.hgNextSeasonOff {
 			label := hgSeasonBaseLabel(next, n)
-			if !next.IsUpcoming() {
-				id := hp.series.ID
-				a.post(func() {
-					if a.hg == h && h.player == hp && hp.series.ID == id {
-						a.hgPlayerSwitchSeason(next, true, nil, 0)
-						a.toast = "已自动连播下一季：" + label
-					}
-				})
-				return
-			}
-			done = "本季播放完毕，" + label + "暂未上线"
+			id := hp.series.ID
+			a.post(func() {
+				if a.hg == h && h.player == hp && hp.series.ID == id {
+					a.hgPlayerSwitchSeason(next, true, nil, 0)
+					a.toast = "已自动连播下一季：" + label
+				}
+			})
+			return
 		}
 		hp.paused = true
 		hp.pauseMedia()
-		a.toast = done
+		if ok && !hp.feed && next.IsUpcoming() && h.player == hp && a.hgPlaying() && !a.hgModalOpen() {
+			a.hgOfferReservation(hp, next)
+			return
+		}
+		a.toast = "全剧播放完毕"
 	}
 }
 
