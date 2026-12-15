@@ -33,12 +33,13 @@ func stub(title string, n int) *page {
 	return p
 }
 
-// withRoots gives a the two roots, its first page standing for 推荐, and
-// 精选 a grid of n videos.
+// withRoots gives a the roots, its first page standing for 推荐, 精选 a grid
+// of n videos, and 引力场, the 默认首页 unless the settings pick another.
 func withRoots(a *app) *app {
 	a.feed = a.pages[0]
 	a.picks = stub("精选", 3)
 	a.picks.grid = true
+	a.home = &page{title: "引力场", grid: true}
 	return a
 }
 
