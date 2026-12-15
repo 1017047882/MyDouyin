@@ -2605,7 +2605,7 @@ func (a *app) settingsLookBody(s *settingsUI) {
 		s.row("关闭窗口时缩到托盘", "保留托盘图标，点图标回到窗口，右键托盘退出；关窗后暂停播放，不按「切走窗口时」处理", func() {
 			ui.Switch(c.Key("closeToTray"), &a.closeToTray).Label(tl("关闭窗口时缩到托盘"))
 		})
-		s.row("最小化窗口时缩到托盘", "最小化时也收进托盘，仍按「切走窗口时」处理：自动暂停的回到窗口接着播，自动小窗则开小窗", func() {
+		s.row("最小化窗口时缩到托盘", "最小化时按「切走窗口时」处理。收进托盘会隐藏任务栏图标，第三方 Dock 也可能不再显示窗口", func() {
 			ui.Switch(c.Key("minimizeToTray"), &a.minimizeToTray).Label(tl("最小化窗口时缩到托盘"))
 		})
 		s.row("托盘图标常驻", "启动后始终在系统托盘显示图标，关闭或恢复窗口后仍保持常驻", func() {
