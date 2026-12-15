@@ -251,6 +251,20 @@ class ContractJsonTest {
     }
 
     @Test
+    fun webdavLogins() {
+        val view = fixture("webdavView", WebDavView.serializer())
+        assertEquals("home", view.dir)
+        assertTrue(view.passwordSet && view.passphraseSet)
+        val patch = fixture("webdavPatch", WebDavPatch.serializer())
+        assertEquals("correct horse", patch.passphrase)
+        assertNull(patch.password)
+        // A field left null stays off the wire, so PUT leaves it as it is.
+        val reencoded = CoreJson.parseToJsonElement(CoreJson.encodeToString(WebDavPatch.serializer(), patch)) as JsonObject
+        assertEquals(fixtures["webdavPatch"]!!.jsonObject, reencoded)
+        assertEquals(3, fixture("webdavResult", WebDavResult.serializer()).logins)
+    }
+
+    @Test
     fun eventsAndBridgeFrames() {
         assertEquals(CoreEvent.RemoteSearch("三体", "all"), CoreEvent.parse(raw("eventRemoteSearch")))
         val req = fixture("bridgeRequest", BridgeRequest.serializer())

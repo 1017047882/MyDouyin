@@ -62,6 +62,8 @@ import dev.margbug.mydouyin.tv.core.SuggestResponse
 import dev.margbug.mydouyin.tv.core.ToastLevel
 import dev.margbug.mydouyin.tv.core.TvSettings
 import dev.margbug.mydouyin.tv.core.TvboxSources
+import dev.margbug.mydouyin.tv.core.WebDavPatch
+import dev.margbug.mydouyin.tv.core.WebDavView
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
@@ -3689,6 +3691,42 @@ class AppViewModel internal constructor(
                 val prevSettings = settings
                 runCatching { c.settings() }.onSuccess { applySavedSettings(prevSettings, it) }
             }.onFailure(::showError)
+        }
+    }
+
+    var webdav by mutableStateOf(WebDavView())
+        private set
+
+    /** The WebDAV action running: "test", "upload" or "restore"; "" for none. */
+    var webdavBusy by mutableStateOf("")
+        private set
+
+    fun loadWebDav() {
+        val c = client ?: return
+        viewModelScope.launch { runCatching { c.webdav() }.onSuccess { webdav = it } }
+    }
+
+    /** Saves [patch], then runs [action] on the WebDAV folder (#779). */
+    fun runWebDav(action: String, patch: WebDavPatch) {
+        val c = client ?: return
+        if (webdavBusy.isNotEmpty()) return
+        webdavBusy = action
+        viewModelScope.launch {
+            runCatching {
+                webdav = c.saveWebDav(patch)
+                when (action) {
+                    "test" -> c.webdavTest().let { "WebDAV 连接正常" }
+                    "upload" -> "已加密上传登录账号到 WebDAV（云端共 ${c.webdavUpload().logins} 个登录文件）"
+                    else -> {
+                        val n = c.webdavRestore().logins
+                        refreshAuth()
+                        loadModes()
+                        invalidateAllModes()
+                        "已从 WebDAV 恢复 $n 个登录文件"
+                    }
+                }
+            }.onSuccess { showToast(it) }.onFailure(::showError)
+            webdavBusy = ""
         }
     }
 

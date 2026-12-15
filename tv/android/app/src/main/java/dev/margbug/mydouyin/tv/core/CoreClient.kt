@@ -264,6 +264,14 @@ class CoreClient(
         send<Unit>("DELETE", v1("companion", "saved", peerId))
     }
 
+    // --- WebDAV logins (#779) ---
+
+    suspend fun webdav(): WebDavView = get(v1("webdav"))
+    suspend fun saveWebDav(patch: WebDavPatch): WebDavView = send("PUT", v1("webdav"), json(patch))
+    suspend fun webdavTest() { post<Map<String, String>, Unit>(v1("webdav", "test"), emptyMap()) }
+    suspend fun webdavUpload(): WebDavResult = post(v1("webdav", "upload"), emptyMap<String, String>())
+    suspend fun webdavRestore(): WebDavResult = post(v1("webdav", "restore"), emptyMap<String, String>())
+
     // --- events ---
 
     /**

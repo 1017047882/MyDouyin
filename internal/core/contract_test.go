@@ -496,6 +496,18 @@ func contractFixtures() map[string]any {
 			AppliedSnapshot: true,
 			LastSyncAt:      "2026-12-02T10:00:00Z",
 		},
+		"webdavView": WebDAVView{
+			URL:           "https://dav.jianguoyun.com/dav/MyDouyin/",
+			Dir:           "home",
+			User:          "me@example.com",
+			PasswordSet:   true,
+			PassphraseSet: true,
+		},
+		"webdavPatch": WebDAVPatch{
+			URL:        new("https://dav.jianguoyun.com/dav/MyDouyin/"),
+			Passphrase: new("correct horse"),
+		},
+		"webdavResult": WebDAVResult{Logins: 3},
 		"diagnosticsSnapshot": DiagnosticsSnapshot{
 			Report:    "MyDouyin 0.3.12-tv (312)\n设备  Dangbei B3\nAndroid 9  SDK=28",
 			Version:   "0.3.12",
