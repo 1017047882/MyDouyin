@@ -3660,6 +3660,15 @@ class AppViewModel internal constructor(
         changeAccount(m, "已切换到 ${account.name}") { it.switchAccount(m, account.id) }
     }
 
+    /**
+     * Signs another account in beside those kept. Douyin's WebViews forget the login in use first, or its web
+     * login would just show that account again; the core keeps it in the list, one tap away (#787).
+     */
+    fun addAccount(m: Mode, preferWeb: Boolean) {
+        if (m == Mode.DOUYIN) bridge?.forgetDouyinWebLogin()
+        startLogin(m, preferWeb = preferWeb)
+    }
+
     fun removeAccount(m: Mode, account: SavedAccount) {
         changeAccount(m, "已移除 ${account.name}") { it.removeAccount(m, account.id) }
     }

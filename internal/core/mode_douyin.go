@@ -109,6 +109,7 @@ type dyMode struct {
 	mu             sync.Mutex
 	account        string
 	selfSecUID     string
+	selfAvatar     string
 	cookieFileInfo os.FileInfo
 	cookieSignedIn bool
 	qr             dyQRSession
@@ -428,7 +429,13 @@ func (m *dyMode) selfSecUIDForFeed(ctx context.Context) (string, error) {
 		if m.account == "" && a.user.Name != "" {
 			m.account = a.user.Name
 		}
+		if m.selfAvatar == "" {
+			m.selfAvatar = a.user.Avatar
+		}
 		m.mu.Unlock()
+		if m.c != nil {
+			_ = m.keepCurrentLogin() // known now: whose it is, for the account list (#787)
+		}
 		return a.user.ID, nil
 	case <-ctx.Done():
 		return "", ctx.Err()
@@ -1440,7 +1447,7 @@ func (m *dyMode) Auth(context.Context) AuthState {
 	m.mu.Lock()
 	acc := m.account
 	m.mu.Unlock()
-	return AuthState{SignedIn: m.signedIn(), Account: acc, CanQR: m.e.bridge != nil && m.e.bridge.Connected(), CanImport: true}
+	return AuthState{SignedIn: m.signedIn(), Account: acc, CanQR: m.e.bridge != nil && m.e.bridge.Connected(), CanImport: true, MultiAccount: true}
 }
 
 func (m *dyMode) evalQR(ctx context.Context, pageURL, js string) (WebResult, error) {
@@ -1727,6 +1734,9 @@ func (m *dyMode) confirmWebCookies(ctx context.Context, id string) (QRPoll, bool
 	if !dy.LoggedIn(cs) {
 		return QRPoll{Status: QRWaiting, Message: "正在同步抖音主站登录态…"}, true
 	}
+	if m.c != nil {
+		_ = m.keepCurrentLogin() // a second login adds an account (#787)
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if id != m.qr.id || m.now().After(m.qr.expiresAt) {
@@ -1737,7 +1747,7 @@ func (m *dyMode) confirmWebCookies(ctx context.Context, id string) (QRPoll, bool
 			return QRPoll{Status: QRFailed, Message: "无法保存抖音登录态：" + err.Error()}, true
 		}
 	}
-	m.qr, m.account, m.selfSecUID = dyQRSession{}, "", ""
+	m.qr, m.account, m.selfSecUID, m.selfAvatar = dyQRSession{}, "", "", ""
 	m.resetAuxVerify()
 	return QRPoll{Status: QRConfirmed, Message: "抖音登录成功"}, true
 }
@@ -1782,26 +1792,44 @@ func (m *dyMode) ImportAuth(_ context.Context, raw []byte) (AuthState, error) {
 	if ok, err := m.c.CheckLogin(cs); err == nil && !ok {
 		return AuthState{}, ErrNeedLogin("这份抖音 Cookie 已失效，请重新登录后再导出")
 	}
+	if dy.SessionOf(cs) != dy.SessionOf(m.c.CurrentCookies()) {
+		if err := m.keepCurrentLogin(); err != nil { // a second login adds an account (#787)
+			return AuthState{}, err
+		}
+	}
 	if err := m.c.SaveCookies(cs); err != nil {
 		return AuthState{}, err
 	}
-	acc, secUID := "", ""
+	var self dy.User
 	if u, err := m.c.Self(); err == nil {
-		acc = u.Name
-		secUID = u.ID
+		self = u
 	}
 	m.mu.Lock()
-	m.account = acc
-	m.selfSecUID = secUID
+	m.account, m.selfSecUID, m.selfAvatar = self.Name, self.ID, self.Avatar
 	m.mu.Unlock()
+	if self.ID != "" {
+		_ = m.keepCurrentLogin() // a login made here is an account to switch back to (#787)
+	}
 	m.resetAuxVerify()
-	return AuthState{SignedIn: true, Account: acc, CanImport: true}, nil
+	return AuthState{SignedIn: true, Account: self.Name, CanImport: true}, nil
 }
 
+// Logout signs the account in use out and forgets it; the first other
+// account kept, if any, takes its place, as on the desktop (#787).
 func (m *dyMode) Logout(context.Context) error {
+	list, active := m.logins()
+	if active >= 0 {
+		list = slices.Delete(list, active, active+1)
+		if err := m.c.SaveLogins(list); err != nil {
+			return err
+		}
+	}
+	if len(list) > 0 {
+		return m.useLogin(list[0])
+	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.account, m.selfSecUID, m.qr = "", "", dyQRSession{}
+	m.account, m.selfSecUID, m.selfAvatar, m.qr = "", "", "", dyQRSession{}
+	m.mu.Unlock()
 	m.resetAuxVerify()
 	return m.c.Logout()
 }
