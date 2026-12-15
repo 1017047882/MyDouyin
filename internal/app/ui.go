@@ -2299,7 +2299,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 			}
 		}
-		if !a.clear && !a.pipOn && !s.v.IsAlbum() && (s.v.Live == nil || !a.paused) { // 小窗 flies them meanwhile
+		if !a.clear && !a.pipOn && !a.dmHidden(a.shortMode()) && !s.v.IsAlbum() && (s.v.Live == nil || !a.paused) { // 小窗 flies them meanwhile
 			isLive := s.v.Live != nil && a.liveChat != nil
 			clock := func(late time.Duration) time.Duration { // as at: the player's, read again as each frame paints, at the frame's time
 				if s.vp == nil {
@@ -2850,8 +2850,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			groups[1] = group("danmaku-group").Children(func() {
 				if live {
 					if chat := a.liveChat; chat != nil {
-						if chip(c.Key("live-danmaku"), "弹幕", !a.dmOff).Clicked() {
-							a.dmOff = !a.dmOff
+						if chip(c.Key("live-danmaku"), "弹幕", !a.dmHidden(a.shortMode())).Clicked() {
+							a.toggleDanmaku(a.shortMode())
 							s.clearDanmaku()
 						}
 						a.danmakuSettingsButton(c, "live-dm-set", &a.dmSettingsOpen, func() {
@@ -2867,8 +2867,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					}
 				} else {
 					if !a.isTikTok() && !local {
-						if chip(c.Key("danmaku"), "弹幕", !a.dmOff).Clicked() {
-							a.dmOff = !a.dmOff
+						if chip(c.Key("danmaku"), "弹幕", !a.dmHidden(a.shortMode())).Clicked() {
+							a.toggleDanmaku(a.shortMode())
 						}
 						a.danmakuSettingsButton(c, "dm-set", &a.dmSettingsOpen, func() {
 							a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.scaleOpen = false, false, false, false, false
@@ -3251,12 +3251,17 @@ func (a *app) pipView(c *ui.Context) {
 				ui.Text(c, tl(waiting)).FontSize(13).TextColor(white).PassThrough()
 			})
 		}
-		if fly != nil && (hp != nil || lcell != nil || !a.clear) {
-			paint := a.danmakuLayer
-			if lcell != nil {
-				paint = a.paintDanmakuLayer
-			}
-			paint(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
+		dmShown := true // a MyLive cell's fly comes only while its own 弹 is on
+		switch {
+		case hp != nil:
+			dmShown = !a.dmHidden(modeHongguo)
+		case bp != nil:
+			dmShown = !a.dmHidden(modeBili)
+		case lcell == nil:
+			dmShown = !a.dmHidden(a.shortMode())
+		}
+		if fly != nil && dmShown && (hp != nil || lcell != nil || !a.clear) {
+			a.danmakuLayer(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
 				return fly(w, h, late)
 			})
 		}

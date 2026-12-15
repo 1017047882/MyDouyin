@@ -125,6 +125,10 @@ type settings struct {
 
 	IsolatedSearch map[hub.Source]bool `json:"isolatedSearch,omitempty"`
 
+	// DanmakuByMode is each mode's own 弹 by appMode.String; a mode left out
+	// keeps Danmaku, the one 弹 all modes shared before (#771).
+	DanmakuByMode map[string]bool `json:"danmakuByMode,omitempty"`
+
 	BiliGridDensity        string `json:"biliGridDensity,omitempty"`        // default large
 	BiliDynamicGridDensity string `json:"biliDynamicGridDensity,omitempty"` // default medium
 
@@ -223,6 +227,7 @@ func (s settings) equal(other settings) bool {
 		s.SkipAds == other.SkipAds &&
 		s.LoudnessNorm == other.LoudnessNorm &&
 		s.Danmaku == other.Danmaku &&
+		maps.Equal(s.DanmakuByMode, other.DanmakuByMode) &&
 		s.DanmakuSpeed == other.DanmakuSpeed &&
 		s.DanmakuSize == other.DanmakuSize &&
 		s.DanmakuWeight == other.DanmakuWeight &&
@@ -339,6 +344,19 @@ func (s settings) equal(other settings) bool {
 // defaultSettings are a first launch's. HGDirect stays nil so unmarshaling
 // cannot mutate a shared pointer and absent values default to true.
 var defaultSettings = settings{Danmaku: true, Volume: 1, PlaybackSpeed: 1, AutoUpdate: true}
+
+// negated flips each value: the app keeps each mode's 弹 as hidden, the file
+// as shown, as danmaku is.
+func negated(m map[string]bool) map[string]bool {
+	if len(m) == 0 {
+		return nil
+	}
+	out := make(map[string]bool, len(m))
+	for k, v := range m {
+		out[k] = !v
+	}
+	return out
+}
 
 // settingsFile is where they are kept; "" without a configuration
 // directory, as in a test.
@@ -573,6 +591,7 @@ func (a *app) loadSettings(file string) {
 	a.autoNext, a.dmOff, a.quality, a.liveQuality, a.upd.auto = s.AutoNext, !s.Danmaku, s.Quality, s.LiveQuality, s.AutoUpdate
 	a.reverseNext, a.followLatest, a.searchVideos = s.ReverseNext, s.FollowLatest, s.SearchVideos
 	a.isolatedSearch = maps.Clone(s.IsolatedSearch)
+	a.dmOffBy = negated(s.DanmakuByMode)
 	a.setSkipLive(s.SkipLive)
 	a.setSkipAds(s.SkipAds)
 	a.setDanmakuStyle(danmakuStyle{
@@ -849,6 +868,7 @@ func (a *app) current() settings {
 		SkipAds:               a.skipAds,
 		LoudnessNorm:          a.loudnessNorm,
 		Danmaku:               !a.dmOff,
+		DanmakuByMode:         negated(a.dmOffBy),
 		DanmakuSpeed:          dm.Speed,
 		DanmakuSize:           dm.Size,
 		DanmakuWeight:         dm.Weight,

@@ -1011,7 +1011,7 @@ func (a *app) hgPlayEpisode(idx int) {
 	if hp.drawerOpen && hp.drawerTab == hgDrawerTabComments && hp.commentTab == hgCommentTabSeries {
 		a.hgEnsureActiveComments(hp)
 	}
-	if !a.dmOff || (hp.drawerOpen && hp.drawerTab == hgDrawerTabDanmaku) {
+	if !a.dmHidden(modeHongguo) || (hp.drawerOpen && hp.drawerTab == hgDrawerTabDanmaku) {
 		a.hgLoadDanmaku(hp, ep, 0, "")
 	}
 }
@@ -1635,7 +1635,7 @@ func (a *app) hgEnsurePlayerResumed() {
 		resume = h.savedPosition(hp.series.ID, ep)
 	}
 	a.hgLoadEpisodeStream(hp, ep, nil, nil, "", resume, hgPlaybackStart{})
-	if !a.dmOff && !hp.dmLoaded && !hp.dmLoading {
+	if !a.dmHidden(modeHongguo) && !hp.dmLoaded && !hp.dmLoading {
 		a.hgLoadDanmaku(hp, ep, 0, "")
 	}
 }
@@ -2026,7 +2026,7 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 	}
 
 	// Load more danmaku if paginated and playhead nears the end of loaded bullets.
-	if !a.dmOff && !hp.dmLoading {
+	if !a.dmHidden(modeHongguo) && !hp.dmLoading {
 		if ep, ok := hp.currentEpisode(); ok {
 			if !hp.dmLoaded {
 				a.hgLoadDanmaku(hp, ep, at.Milliseconds(), "")
@@ -2180,7 +2180,8 @@ func (a *app) hgSendDanmaku(hp *hgPlayer) {
 	d := hg.Danmaku{At: at + 300*time.Millisecond, Text: text}
 	hp.danmaku = slices.Insert(hp.danmaku, sort.Search(len(hp.danmaku), func(i int) bool { return hp.danmaku[i].At > d.At }), d)
 	hp.dm.own = dy.Danmaku{At: d.At, Text: d.Text}
-	hp.dmDraft, hp.dmSending, a.dmOff = "", true, false
+	hp.dmDraft, hp.dmSending = "", true
+	a.setDanmakuHidden(modeHongguo, false)
 	api, gen, seriesID := h.auth.api, hp.dmGen, hp.series.ID
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
@@ -2347,7 +2348,7 @@ func (a *app) hgStage(c *ui.Context, h *hgApp, hp *hgPlayer) {
 		dur := hp.duration()
 		a.hgTickAt(hp, at, dur, now)
 
-		if !a.pipOn { // 小窗 flies them meanwhile; 清屏 leaves danmaku to 弹 (#405)
+		if !a.pipOn && !a.dmHidden(modeHongguo) { // 小窗 flies them meanwhile; 清屏 leaves danmaku to 弹 (#405)
 			a.danmakuLayer(c, "hg-danmaku-layer", !hp.paused, func(w, h float32, late time.Duration, pt dmPointer) ([]dmFlying, time.Duration) {
 				if overBar || hp.hud.overlayHovered { // the bar and the controls over the comments take the pointer
 					pt = dmPointer{}
@@ -2692,8 +2693,8 @@ func (a *app) hgControls(c *ui.Context, hp *hgPlayer, at, dur time.Duration, w, 
 			}
 			ui.Text(c, tl(clock(shown)+" / "+clock(dur))).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 4).SingleLine()
 
-			if show[hgBarDanmaku] && chip(c.Key("hg-danmaku"), "弹", !a.dmOff).Label(tl(onOff(a.dmOff, "开启弹幕", "关闭弹幕"))).Clicked() {
-				a.dmOff = !a.dmOff
+			if show[hgBarDanmaku] && chip(c.Key("hg-danmaku"), "弹", !a.dmHidden(modeHongguo)).Label(tl(onOff(a.dmHidden(modeHongguo), "开启弹幕", "关闭弹幕"))).Clicked() {
+				a.toggleDanmaku(modeHongguo)
 				a.hgEnsureDanmaku(hp)
 			}
 			if show[hgBarDanmakuSet] {
@@ -2977,7 +2978,7 @@ func (a *app) hgFly(hp *hgPlayer, w, h float32, late time.Duration, pt dmPointer
 // hgEnsureDanmaku loads hp's bullet comments from where it plays, once they
 // are on and not loaded yet.
 func (a *app) hgEnsureDanmaku(hp *hgPlayer) {
-	if a.dmOff || hp.dmLoaded || hp.dmLoading {
+	if a.dmHidden(modeHongguo) || hp.dmLoaded || hp.dmLoading {
 		return
 	}
 	if ep, ok := hp.currentEpisode(); ok {
@@ -3339,7 +3340,7 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 			info = fmt.Sprintf("已加载 %d / %s 条", len(hp.danmaku), count(hp.dmTotal))
 		}
 		ui.Text(c, tl(info)).FontSize(11.5).TextColor(pal.faint).SingleLine().Grow(1)
-		screenOn := !a.dmOff
+		screenOn := !a.dmHidden(modeHongguo)
 		sb := ui.ButtonBase(c.Key("hg-dm-screen-toggle")).Height(24).PaddingX(8).Radius(12).
 			Center().FocusRing(false).Label(tl(onOff(screenOn, "关闭屏幕弹幕", "开启屏幕弹幕")))
 		if screenOn {
@@ -3352,7 +3353,7 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 				TextColor(onOff(screenOn, pal.accent, pal.muted)).SingleLine()
 		})
 		if sb.Clicked() {
-			a.dmOff = !a.dmOff
+			a.toggleDanmaku(modeHongguo)
 		}
 	})
 
