@@ -31,6 +31,8 @@ import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.CoreStart
 import dev.margbug.mydouyin.tv.core.Detail
+import dev.margbug.mydouyin.tv.core.DmConversation
+import dev.margbug.mydouyin.tv.core.DmThread
 import dev.margbug.mydouyin.tv.core.DiagnosticsSnapshot
 import dev.margbug.mydouyin.tv.core.DiskEntry
 import dev.margbug.mydouyin.tv.core.Episode
@@ -149,6 +151,19 @@ data class CommentsState(
     val load: Load<CommentPage> = Load.Loading,
     val loadingMore: Boolean = false,
     val loadMoreError: String? = null,
+)
+
+/** 抖音私信 (#703): the inbox, and the conversation open over it. */
+data class DmUi(
+    val inbox: Load<List<DmConversation>> = Load.Loading,
+    val refreshing: Boolean = false,
+    val thread: DmThreadUi? = null,
+)
+
+data class DmThreadUi(
+    val conversation: DmConversation,
+    val load: Load<DmThread> = Load.Loading,
+    val refreshing: Boolean = false,
 )
 
 /** The one video download running (#742): the session it came from, and how far, 0..1 or -1 while the size is unknown. */
@@ -3267,6 +3282,80 @@ class AppViewModel internal constructor(
             saved.hiddenDouyinChannels.forEach { feeds.remove(feedKey(Mode.DOUYIN, it)) }
             // Reloading moves off a tab just hidden, to the first one shown.
             if (mode == Mode.DOUYIN) loadChannels(Mode.DOUYIN)
+        }
+    }
+
+    /** 抖音私信, null while closed (#703). */
+    var dm by mutableStateOf<DmUi?>(null)
+        private set
+    private var dmInboxJob: Job? = null
+    private var dmThreadJob: Job? = null
+
+    fun openDms() {
+        dm = DmUi()
+        loadDmInbox(refresh = false)
+    }
+
+    fun refreshDms() = loadDmInbox(refresh = true)
+
+    fun closeDms() {
+        dmInboxJob?.cancel()
+        dmThreadJob?.cancel()
+        dm = null
+    }
+
+    /** Reads the inbox; a failed refresh keeps the list on screen and says why. */
+    private fun loadDmInbox(refresh: Boolean) {
+        val c = client ?: return
+        dm = dm?.copy(refreshing = refresh) ?: return
+        dmInboxJob?.cancel()
+        dmInboxJob = viewModelScope.launch {
+            val r = runCatching { c.dmInbox(refresh) }
+            val cur = dm ?: return@launch
+            val shown = cur.inbox as? Load.Ready
+            dm = cur.copy(
+                inbox = r.fold({ Load.Ready(it.conversations) }, { shown ?: Load.Failed(errorOf(it)) }),
+                refreshing = false,
+            )
+            if (shown != null) r.exceptionOrNull()?.let(::showError)
+        }
+    }
+
+    fun openDmThread(conversation: DmConversation) {
+        val cur = dm ?: return
+        val inbox = (cur.inbox as? Load.Ready)?.let { ready ->
+            Load.Ready(ready.value.map { if (it.id == conversation.id) it.copy(unread = 0) else it })
+        } ?: cur.inbox
+        dm = cur.copy(inbox = inbox, thread = DmThreadUi(conversation))
+        loadDmThread(refresh = false)
+    }
+
+    fun refreshDmThread() = loadDmThread(refresh = true)
+
+    /** Back to the inbox, which reads what the conversation left (core keeps the last read for a while). */
+    fun closeDmThread() {
+        dmThreadJob?.cancel()
+        dm = dm?.copy(thread = null) ?: return
+        loadDmInbox(refresh = false)
+    }
+
+    private fun loadDmThread(refresh: Boolean) {
+        val c = client ?: return
+        val t = dm?.thread ?: return
+        dm = dm?.copy(thread = t.copy(refreshing = refresh))
+        dmThreadJob?.cancel()
+        dmThreadJob = viewModelScope.launch {
+            val r = runCatching { c.dmThread(t.conversation.id, refresh) }
+            val cur = dm ?: return@launch
+            val th = cur.thread?.takeIf { it.conversation.id == t.conversation.id } ?: return@launch
+            val shown = th.load as? Load.Ready
+            dm = cur.copy(
+                thread = th.copy(
+                    load = r.fold({ Load.Ready(it) }, { shown ?: Load.Failed(errorOf(it)) }),
+                    refreshing = false,
+                ),
+            )
+            if (shown != null) r.exceptionOrNull()?.let(::showError)
         }
     }
 

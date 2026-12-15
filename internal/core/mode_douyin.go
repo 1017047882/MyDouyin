@@ -54,6 +54,7 @@ type dyAPI interface {
 	Posts(secUID string) dy.Pager[dy.Video]
 	SetFollowed(uid, secUID string, on bool) (int, error)
 	PublishComment(req dy.PublishCommentReq) (dy.Comment, error)
+	Chats() ([]dy.Chat, error)
 }
 
 type dyQRStage int
@@ -112,6 +113,7 @@ type dyMode struct {
 	cookieSignedIn bool
 	qr             dyQRSession
 	disliked       []string // newest first, replaced only after a successful write
+	dm             dyDMState
 
 	usersVerifyUntil atomic.Int64
 	liveVerifyUntil  atomic.Int64

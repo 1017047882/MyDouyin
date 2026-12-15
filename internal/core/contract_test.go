@@ -120,6 +120,19 @@ func contractFixtures() map[string]any {
 				{ID: "live", Title: "直播", Kind: "live"},
 			},
 		},
+		"dmInbox": DMInbox{Conversations: []DMConversation{
+			{ID: "0:1:111:222", Name: "小明", Avatar: "http://127.0.0.1:43210/api/v1/image?source=douyin&url=a", LastText: "看这个", LastAt: 1765764000000, Unread: 2},
+			{ID: "group-1", Name: "家人群", Group: true, LastText: "妈妈：吃饭了", LastAt: 1765763000000},
+		}},
+		"dmThread": DMThread{
+			Conversation: DMConversation{ID: "0:1:111:222", Name: "小明", LastText: "看这个", LastAt: 1765764000000},
+			Messages: []DMMessage{
+				{Kind: "text", Text: "在吗", At: 1765763900000},
+				{Kind: "text", Mine: true, Text: "在", At: 1765763950000},
+				{Kind: "share", Text: "看这个", At: 1765764000000, Share: &MediaCard{Source: ModeDouyin, ID: "v42", Title: "猫猫视频", Aspect: Aspect9x16, IsVertical: true}},
+				{Kind: "tip", Text: "对方回复或关注你之前，只能发送一条文字消息", At: 1765764001000},
+			},
+		},
 		"feedPage": FeedPage{
 			Hero: nil,
 			Shelves: []Shelf{

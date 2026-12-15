@@ -70,6 +70,14 @@ class ContractJsonTest {
         assertEquals(listOf(ChannelKind.SHELVES, ChannelKind.LIVE), channels.map { it.kind })
         assertEquals(listOf("discover", "picks", "live"), channelsResponse.all.map { it.id })
 
+        val inbox = fixture("dmInbox", DmInbox.serializer()).conversations
+        assertEquals(listOf(2, 0), inbox.map { it.unread })
+        assertTrue(inbox[1].group)
+        val thread = fixture("dmThread", DmThread.serializer())
+        assertEquals(listOf(DmKind.TEXT, DmKind.TEXT, DmKind.SHARE, DmKind.TIP), thread.messages.map { it.kind })
+        assertTrue(thread.messages[1].mine)
+        assertEquals("v42", thread.messages[2].share?.id)
+
         val feed = fixture("feedPage", FeedPage.serializer())
         assertNull(feed.hero)
         assertEquals(Aspect.POSTER, feed.shelves.single().aspect)

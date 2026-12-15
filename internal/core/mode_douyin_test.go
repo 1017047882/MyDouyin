@@ -233,6 +233,8 @@ func TestShortCommentImages(t *testing.T) {
 }
 
 type fakeDYAPI struct {
+	chats           []dy.Chat
+	chatsCalls      int
 	recommend       []dy.Video
 	picksPages      map[int][][]dy.Video
 	picksErr        error
@@ -410,6 +412,11 @@ func (f *fakeDYAPI) SetFollowed(uid, secUID string, on bool) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+func (f *fakeDYAPI) Chats() ([]dy.Chat, error) {
+	f.chatsCalls++
+	return f.chats, nil
 }
 
 func (f *fakeDYAPI) PublishComment(req dy.PublishCommentReq) (dy.Comment, error) {
@@ -838,6 +845,7 @@ func (f *tracingDYAPI) SetFollowed(string, string, bool) (int, error) {
 func (f *tracingDYAPI) PublishComment(dy.PublishCommentReq) (dy.Comment, error) {
 	return dy.Comment{}, errors.New("unused")
 }
+func (f *tracingDYAPI) Chats() ([]dy.Chat, error) { return nil, errors.New("unused") }
 
 // #459: SearchMulti serializes video -> users -> live instead of fanning out
 // simultaneous signed requests, puts throttled aux endpoints on cooldown when
