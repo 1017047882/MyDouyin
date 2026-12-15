@@ -1120,6 +1120,22 @@ func (c *Client) CheckLogin(cs []Cookie) (bool, error) {
 // (search_nil_type verify_check, 2026-11-29).
 var ErrVerify = errors.New("抖音要求先完成验证")
 
+// VerifyError is ErrVerify with the read Douyin held back, as a page asks
+// it: fetched from a Douyin page the user can see, it brings the
+// verification up there to pass (#761).
+type VerifyError struct{ URL string }
+
+func (e *VerifyError) Error() string { return ErrVerify.Error() }
+func (e *VerifyError) Unwrap() error { return ErrVerify }
+
+// heldBack names the read in an ErrVerify.
+func heldBack(err error, path, query string) error {
+	if _, ok := errors.AsType[*VerifyError](err); ok || !errors.Is(err, ErrVerify) {
+		return err
+	}
+	return &VerifyError{URL: "https://www.douyin.com" + pagePath(path, query)}
+}
+
 type addr struct {
 	URLs []string `json:"url_list"`
 	W    int      `json:"width"`
@@ -2596,7 +2612,7 @@ func (c *Client) Comments(videoID string) Pager[Comment] {
 func (c *Client) CommentsAt(videoID, target string) Pager[Comment] {
 	const path = "/aweme/v1/web/comment/list/"
 	cursor := 0
-	return pager(func() ([]Comment, bool, error) {
+	return pager(func() (_ []Comment, _ bool, err error) {
 		var r struct {
 			status
 			List    []comment `json:"comments"`
@@ -2608,6 +2624,7 @@ func (c *Client) CommentsAt(videoID, target string) Pager[Comment] {
 			id = target
 		}
 		q := fmt.Sprintf("aweme_id=%s&cursor=%d&count=20&item_type=0&insert_ids=%s&whale_cut_token=&cut_version=1&rcFT=", url.QueryEscape(videoID), cursor, url.QueryEscape(id))
+		defer func() { err = heldBack(err, path, q) }()
 		if err := c.getJSONOrPage(path, q, &r); err != nil {
 			return nil, false, err
 		}
@@ -2635,11 +2652,12 @@ func (c *Client) Replies(videoID, commentID string) Pager[Comment] {
 func (c *Client) RepliesAt(videoID, commentID, target string) Pager[Comment] {
 	const path = "/aweme/v1/web/comment/list/reply/"
 	cursor := 0
-	return pager(func() ([]Comment, bool, error) {
+	return pager(func() (_ []Comment, _ bool, err error) {
 		q := fmt.Sprintf("item_id=%s&comment_id=%s&cut_version=1&cursor=%d&count=20&item_type=0", url.QueryEscape(videoID), url.QueryEscape(commentID), cursor)
 		if cursor == 0 && target != "" {
 			q += "&insert_ids=" + url.QueryEscape(target)
 		}
+		defer func() { err = heldBack(err, path, q) }()
 		var b []byte
 		for try := 0; try < 2 && len(b) == 0; try++ {
 			if c.onPage() {

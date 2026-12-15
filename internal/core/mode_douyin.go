@@ -1101,10 +1101,38 @@ func (m *dyMode) Detail(ctx context.Context, q DetailQuery) (Detail, error) {
 	return shortDetail(m.e, ModeDouyin, v, m.signedIn()), nil
 }
 
+// readErr is dyErr, except that a read Douyin held back for its
+// verification, asked by this device's own page, can be passed here: the
+// app shows the verification and retries (#761). Pointing the user at a
+// desktop or the official app left them nowhere to pass it.
+func (m *dyMode) readErr(err error) error {
+	if ve, ok := errors.AsType[*dy.VerifyError](err); ok && m.e.dyPageHere() {
+		return &Error{
+			Status:  http.StatusServiceUnavailable,
+			Code:    "need_verify",
+			Message: "抖音要求先完成验证：在本机打开抖音页面完成验证后会自动重试，也可以在配对的电脑上打开 MyDouyin 刷一下抖音再试",
+			Action:  ActionCompanion,
+			Verify:  &VerifyChallenge{PageURL: dy.LoginURL, ProbeURL: ve.URL},
+		}
+	}
+	return dyErr(err)
+}
+
+// Verified is told the user passed Douyin's verification in the app's
+// page: its cookies are kept, and reads go through the page for a while,
+// as Douyin keeps holding back the client's own right after (#761).
+func (m *dyMode) Verified(context.Context) error {
+	if m.c != nil {
+		m.c.SyncCookies()
+		m.c.KeepReplyPage()
+	}
+	return nil
+}
+
 func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, error) {
 	cs, next, err := m.notes.page(ctx, "comments:"+id, cursor, func() dy.Pager[dy.Comment] { return m.c.Comments(id) })
 	if err != nil {
-		return CommentPage{}, dyErr(err)
+		return CommentPage{}, m.readErr(err)
 	}
 	out := shortComments(m.e, ModeDouyin, cs, next)
 	out.CanPost = true
@@ -1117,7 +1145,7 @@ func (m *dyMode) Comments(ctx context.Context, id, cursor string) (CommentPage, 
 func (m *dyMode) CommentReplies(ctx context.Context, id, replyID, cursor string) (CommentPage, error) {
 	cs, next, err := m.notes.page(ctx, "replies:"+id+":"+replyID, cursor, func() dy.Pager[dy.Comment] { return m.c.Replies(id, replyID) })
 	if err != nil {
-		return CommentPage{}, dyErr(err)
+		return CommentPage{}, m.readErr(err)
 	}
 	return shortComments(m.e, ModeDouyin, cs, next), nil
 }

@@ -80,6 +80,17 @@ func contractFixtures() map[string]any {
 				Action:  ActionLogin,
 			},
 		},
+		"errorVerifyBody": map[string]any{
+			"error": Error{
+				Code:    "need_verify",
+				Message: "抖音要求先完成验证",
+				Action:  ActionCompanion,
+				Verify: &VerifyChallenge{
+					PageURL:  "https://www.douyin.com/user/self",
+					ProbeURL: "https://www.douyin.com/aweme/v1/web/comment/list/reply/?device_platform=webapp&aid=6383&channel=channel_pc_web&item_id=1&comment_id=2&cut_version=1&cursor=0&count=20&item_type=0",
+				},
+			},
+		},
 		"modeInfo": ModeInfo{
 			ID:          ModeTVBox,
 			Name:        "MyTV",

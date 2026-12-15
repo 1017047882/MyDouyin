@@ -146,6 +146,7 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.TvSettings
+import dev.margbug.mydouyin.tv.core.VerifyChallenge
 import dev.margbug.mydouyin.tv.core.VideoScaleMode
 import dev.margbug.mydouyin.tv.core.authorAvatarUrl
 import dev.margbug.mydouyin.tv.core.creatorAuthorId
@@ -2472,6 +2473,11 @@ private fun CommentsListContent(
             null, Load.Loading -> Text("加载评论…", color = TvColors.textDim)
             is Load.Failed -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(load.error.message, color = TvColors.textDim)
+                val verify = load.error.verify
+                val source = vm.playback.session?.source
+                if (!isTv && verify != null && source != null) {
+                    PillButton("去验证", { vm.startVerification(source, verify) { vm.loadComments(force = true) } })
+                }
                 PillButton(
                     "重试",
                     { vm.loadComments(force = true) },
@@ -2523,6 +2529,11 @@ private fun CommentsListContent(
                                     toggleReplies = { vm.toggleCommentReplies(i, comment) },
                                     loadMoreReplies = { vm.loadCommentReplies(i, comment) },
                                     saveImages = vm::downloadImages,
+                                    verifyReplies = { challenge ->
+                                        vm.playback.session?.source?.let { source ->
+                                            vm.startVerification(source, challenge) { vm.loadCommentReplies(i, comment) }
+                                        }
+                                    },
                                 )
                                 return@itemsIndexed
                             }
@@ -2610,6 +2621,7 @@ private fun TouchCommentRow(
     toggleReplies: () -> Unit,
     loadMoreReplies: () -> Unit,
     saveImages: (List<String>) -> Unit,
+    verifyReplies: (VerifyChallenge) -> Unit,
 ) {
     val accent = LocalAccent.current
     val expanded = thread?.expanded == true
@@ -2643,6 +2655,12 @@ private fun TouchCommentRow(
                     )
                     error != null -> Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(error, style = MaterialTheme.typography.labelSmall, color = TvColors.textDim, modifier = Modifier.weight(1f, fill = false))
+                        thread?.verify?.let { challenge ->
+                            Text(
+                                "去验证", style = MaterialTheme.typography.labelMedium, color = accent,
+                                modifier = Modifier.clickable { verifyReplies(challenge) }.padding(10.dp),
+                            )
+                        }
                         Text(
                             "重试", style = MaterialTheme.typography.labelMedium, color = accent,
                             modifier = Modifier.clickable(onClick = loadMoreReplies).padding(10.dp),
