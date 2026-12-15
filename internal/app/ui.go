@@ -6350,6 +6350,20 @@ func (a *app) shareCover(c *ui.Context, b ui.Element, url string, w, h, mark flo
 	})
 }
 
+// countBadge is the count of what is new at the top right of the icon button
+// before it, in a box around the two: nothing for 0, 99 at most.
+func countBadge(c *ui.Context, n int) {
+	if n <= 0 {
+		return
+	}
+	ui.Box(c).Absolute().Top(3).Right(2).MinWidth(15).Height(15).PaddingX(4).Radius(8).
+		Background(pal.accent).Center().
+		HitTest(func(float32, float32, ui.Rect) bool { return false }). // the button under it takes the click
+		Children(func() {
+			ui.Text(c, tl(fmt.Sprint(min(n, 99)))).FontSize(9.5).FontWeight(700).TextColor(white)
+		})
+}
+
 // iconButton is a borderless round button showing an icon, which a soft
 // circle marks under the pointer and which gives a little as it is
 // pressed: MySpotify's.

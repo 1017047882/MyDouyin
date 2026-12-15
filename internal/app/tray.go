@@ -541,7 +541,7 @@ func (a *app) syncTray() {
 	switch {
 	case a.quitting:
 		a.destroyTray()
-	case a.alwaysShowTray || a.inTray || a.dmUnread() > 0:
+	case a.alwaysShowTray || a.inTray || a.trayDMUnread() > 0:
 		a.makeTray()
 		a.refreshTrayMenu()
 	default:
@@ -714,7 +714,7 @@ type trayMenuState struct {
 }
 
 func (a *app) trayState() trayMenuState {
-	s := trayMenuState{unread: a.dmUnread(), english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying()}
+	s := trayMenuState{unread: a.trayDMUnread(), english: uiEnglish.Load(), canHide: !a.inTray && !a.bossHidden, muted: a.trayIsMuted(), xm: a.xmPlaying()}
 	if s.xm {
 		pl := &a.xm.player
 		s.title = xmFirstNonEmpty(pl.track.Title, pl.album.Title, tl("喜马拉雅"))
@@ -729,6 +729,7 @@ func (a *app) trayState() trayMenuState {
 	return s
 }
 
+// dmUnread is the new messages not read yet, 私信's badge.
 func (a *app) dmUnread() int {
 	if a.dmWatch == nil {
 		return 0
@@ -736,11 +737,20 @@ func (a *app) dmUnread() int {
 	return a.dmWatch.total
 }
 
+// trayDMUnread is the tray's mark of them, which only desktop notifications
+// promise (their settings row).
+func (a *app) trayDMUnread() int {
+	if !a.dmPrefs.Enabled {
+		return 0
+	}
+	return a.dmUnread()
+}
+
 func (a *app) refreshTrayMenu() {
 	if a.tray == nil || a.quitting {
 		return
 	}
-	n, english := a.dmUnread(), uiEnglish.Load()
+	n, english := a.trayDMUnread(), uiEnglish.Load()
 	if n != a.trayDMCount || n > 0 && english != a.trayDMEnglish {
 		if (n > 0) != (a.trayDMCount > 0) {
 			icon := trayPNG
