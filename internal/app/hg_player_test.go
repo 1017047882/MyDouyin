@@ -993,6 +993,9 @@ func TestHGPlayerDanmakuRenderAndToggle(t *testing.T) {
 			}, nil
 		},
 		danmakuFn: func(_ context.Context, seriesID, epID string, startMs int64, cursor string) (hg.DanmakuPage, error) {
+			if cursor == "" {
+				return hg.DanmakuPage{Total: 16, Cursor: "next", HasMore: true}, nil
+			}
 			return hg.DanmakuPage{
 				Items: []hg.Danmaku{
 					{At: 8 * time.Second, Text: "高能预警弹幕"},

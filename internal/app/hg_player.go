@@ -198,7 +198,7 @@ type hgPlayer struct {
 	dmTotal   int
 	dmLoaded  bool
 	dmLoading bool
-	dmFailed  bool
+	dmErr     string
 	dmGen     int
 	dmList    ui.ListState
 	dmDraft   string // the 弹幕 being written in the bar
@@ -423,7 +423,7 @@ func (hp *hgPlayer) clearDanmaku() {
 	hp.dmHasMore = false
 	hp.dmTotal = 0
 	hp.dmLoaded = false
-	hp.dmFailed = false
+	hp.dmErr = ""
 	hp.dmLoading = false
 	hp.dmList = ui.ListState{}
 }
@@ -2039,11 +2039,8 @@ func (a *app) hgTickAt(hp *hgPlayer, at, dur time.Duration, now time.Time) {
 		if ep, ok := hp.currentEpisode(); ok {
 			if !hp.dmLoaded {
 				a.hgLoadDanmaku(hp, ep, at.Milliseconds(), "")
-			} else if hp.dmHasMore && !hp.dmFailed {
-				var maxAt time.Duration
-				if len(hp.danmaku) > 0 {
-					maxAt = hp.danmaku[len(hp.danmaku)-1].At
-				}
+			} else if hp.dmHasMore && hp.dmErr == "" && len(hp.danmaku) > 0 {
+				maxAt := hp.danmaku[len(hp.danmaku)-1].At
 				if at+15*time.Second >= maxAt {
 					a.hgLoadDanmaku(hp, ep, at.Milliseconds(), hp.dmCursor)
 				}
@@ -2115,20 +2112,52 @@ func (a *app) hgLoadDanmaku(hp *hgPlayer, ep hg.Episode, startMs int64, cursor s
 		return
 	}
 	hp.dmLoading = true
-	hp.dmFailed = false
+	hp.dmErr = ""
 	gen, seriesID, epID, svc := hp.dmGen, hp.series.ID, ep.ID, h.svc
+	empty := len(hp.danmaku) == 0
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), hgRequestTimeout)
-		page, err := svc.ListDanmaku(ctx, seriesID, epID, startMs, cursor)
-		cancel()
+		defer cancel()
+		// Pages are time windows. Skip empty windows even when playback is
+		// paused or screen danmaku is off, sharing one deadline for the batch.
+		var page hg.DanmakuPage
+		var err error
+		total := 0
+		for n := 1; ; n++ {
+			page, err = svc.ListDanmaku(ctx, seriesID, epID, startMs, cursor)
+			if ctx.Err() != nil {
+				err = ctx.Err()
+			}
+			if err != nil {
+				break
+			}
+			total = max(total, page.Total)
+			page.HasMore = page.HasMore && page.Cursor != "" && page.Cursor != cursor
+			if !empty || !page.HasMore || n >= maxEmptySkipBatches || slices.ContainsFunc(page.Items, func(d hg.Danmaku) bool {
+				return strings.TrimSpace(d.Text) != ""
+			}) {
+				break
+			}
+			startMs, cursor = 0, page.Cursor
+		}
 		a.post(func() {
 			if a.hg != h || h.player != hp || hp.dmGen != gen {
 				return
 			}
 			hp.dmLoading = false
 			hp.dmLoaded = true
+			hp.dmTotal = max(hp.dmTotal, total)
 			if err != nil {
-				hp.dmFailed = true
+				hp.dmCursor = cursor
+				info := hg.ClassifyError(err)
+				switch {
+				case errors.Is(err, context.DeadlineExceeded):
+					hp.dmErr = "请求超时"
+				case info.Kind == hg.ErrKindOther:
+					hp.dmErr = "弹幕加载失败，请重试"
+				default:
+					hp.dmErr = info.Message
+				}
 				return
 			}
 			if len(page.Items) > 0 {
@@ -2158,12 +2187,8 @@ func (a *app) hgLoadDanmaku(hp *hgPlayer, ep hg.Episode, startMs int64, cursor s
 					return hp.danmaku[i].At < hp.danmaku[j].At
 				})
 			}
-			if page.Total > hp.dmTotal {
-				hp.dmTotal = page.Total
-			}
-			nextCursor := page.Cursor
-			hp.dmHasMore = page.HasMore && nextCursor != "" && nextCursor != cursor
-			hp.dmCursor = nextCursor
+			hp.dmHasMore = page.HasMore
+			hp.dmCursor = page.Cursor
 		})
 	}()
 }
@@ -3348,7 +3373,7 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 	ui.Row(c.Key("hg-dm-toolbar")).Padding(10, 14, 8, 14).Gap(8).AlignItems(ui.Center).Children(func() {
 		info := fmt.Sprintf("已加载 %d 条", len(hp.danmaku))
 		if hp.dmTotal > len(hp.danmaku) {
-			info = fmt.Sprintf("已加载 %d / %s 条", len(hp.danmaku), count(hp.dmTotal))
+			info = fmt.Sprintf("共 %s 条 · 已获取 %d 条", count(hp.dmTotal), len(hp.danmaku))
 		}
 		ui.Text(c, tl(info)).FontSize(11.5).TextColor(pal.faint).SingleLine().Grow(1)
 		screenOn := !a.dmHidden(modeHongguo)
@@ -3371,17 +3396,24 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 	more := func() { a.hgLoadDanmaku(hp, ep, at.Milliseconds(), hp.dmCursor) }
 	if len(hp.danmaku) == 0 {
 		ui.Column(c.Key("hg-dm-empty")).Grow(1).Center().Padding(20).Gap(8).Children(func() {
-			if hp.dmFailed && hasEp {
-				if ui.Button(c.Key("hg-dm-retry"), tl("重试")).Clicked() {
-					more()
-				}
-				return
-			}
-			msg := "本集暂无弹幕"
-			if hp.dmLoading {
+			msg, action := "本集暂无弹幕", ""
+			switch {
+			case hp.dmLoading:
 				msg = "正在加载弹幕…"
+			case hp.dmErr != "":
+				msg, action = hp.dmErr, "重试"
+			case hp.dmHasMore || hp.dmTotal > 0:
+				msg = "暂未获取到可显示的弹幕"
+				action = onOff(hp.dmHasMore, "加载更多弹幕", "重新加载")
 			}
 			ui.Text(c, tl(msg)).FontSize(12.5).TextColor(pal.faint)
+			if hasEp && action != "" && ui.Button(c.Key("hg-dm-retry"), tl(action)).Clicked() {
+				cursor := ""
+				if hp.dmHasMore || hp.dmErr != "" {
+					cursor = hp.dmCursor
+				}
+				a.hgLoadDanmaku(hp, ep, 0, cursor)
+			}
 		})
 		return
 	}
@@ -3400,15 +3432,18 @@ func (a *app) hgDanmakuDrawerBody(c *ui.Context, hp *hgPlayer) {
 		return fmt.Sprintf("%d:%d", row, d.At.Milliseconds())
 	}
 
-	loadOnListEnd(&hp.dmList, hasEp && hp.dmHasMore && !hp.dmLoading && !hp.dmFailed, more)
+	loadOnListEnd(&hp.dmList, hasEp && hp.dmHasMore && !hp.dmLoading && hp.dmErr == "", more)
 	ui.List(c.Key("hg-dm-list"), &hp.dmList, totalRows, func(row int) {
 		if row == nItems {
 			ui.Row(c.Key("hg-dm-foot")).Padding(10, 14, 18, 14).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 				switch {
 				case hp.dmLoading:
 					ui.Text(c, tl("正在加载更多弹幕…")).FontSize(12).TextColor(pal.faint)
-				case (hp.dmHasMore || hp.dmFailed) && hasEp:
-					if ui.Button(c.Key("hg-dm-more"), tl(onOff(hp.dmFailed, "重试", "加载更多弹幕"))).Clicked() {
+				case (hp.dmHasMore || hp.dmErr != "") && hasEp:
+					if hp.dmErr != "" {
+						ui.Text(c, tl(hp.dmErr)).FontSize(12).TextColor(pal.faint).Shrink(1)
+					}
+					if ui.Button(c.Key("hg-dm-more"), tl(onOff(hp.dmErr != "", "重试", "加载更多弹幕"))).Clicked() {
 						more()
 					}
 				default:
