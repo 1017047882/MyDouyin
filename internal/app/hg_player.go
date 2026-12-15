@@ -327,8 +327,11 @@ func hgStalledBeforePicture(vp videoPlayer, err error) bool {
 	return bytes > 0
 }
 
+// hgSourceReaderError: a codec Media Engine rejected, or a loopback proxy it
+// never reached behind a system proxy (0xc00d0035, #772). Source Reader plays
+// a file Go downloaded, which opens no URL.
 func hgSourceReaderError(code uint32) bool {
-	return runtime.GOOS == "windows" && (code == 0xc00d5212 || code == 0xc00d36b4)
+	return runtime.GOOS == "windows" && (code == 0xc00d5212 || code == 0xc00d36b4 || code == 0xc00d0035)
 }
 
 // hgClassifyPlaybackError classifies a playback error with stream codec context.
