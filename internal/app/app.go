@@ -1633,7 +1633,6 @@ func (a *app) verifyPassport(err error, landed func([]byte)) bool {
 	if a.loginOpen { // the panel holds the page for something else: this write stays refused
 		return true
 	}
-	wasFull := a.web.v != nil && !a.web.signOnly
 	if err := a.web.open(douyinHome); err != nil {
 		a.toast = "验证页打不开：" + err.Error()
 		return true
@@ -1645,12 +1644,6 @@ func (a *app) verifyPassport(err error, landed func([]byte)) bool {
 	gen := a.loginGen
 	go func() {
 		defer cancel()
-		if wasFull { // past the old document, as verify waits
-			select {
-			case <-ctx.Done():
-			case <-time.After(500 * time.Millisecond):
-			}
-		}
 		b, err := a.passPassport(ctx, pe)
 		if err == nil && a.c != nil {
 			_ = a.c.RefreshGuard()
