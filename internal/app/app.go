@@ -479,6 +479,7 @@ type app struct {
 	blurAction     string             // 切走窗口时, one of blurActions (#220)
 	biliRight      [2]biliRightAction // a right click and a right double click on MyBili's picture (#361)
 	biliRightGen   int                // a right click waiting to see whether a second follows
+	blurAutoPause  bool               // streams opening while away must also start paused
 	blurResume     func()             // plays on what leaving the app paused, as it comes back
 	blurClick      blurResumeClick    // absorbs the window-activating click after cameBack auto-resumes (#510)
 	blurPip        bool               // 小窗 opened as the app was left, closed as it comes back
@@ -5288,7 +5289,12 @@ func (a *app) followWhileMinimized(w *mygo.Window) {
 		a.syncFollowAway()
 	}
 	w.OnMinimize(func() { setMin(true) })
-	w.OnRestore(func() { setMin(false) })
+	w.OnRestore(func() {
+		setMin(false)
+		if isMain {
+			a.restoreExternalTray()
+		}
+	})
 	w.OnBlur(func() { setBlur(true) })
 	w.OnFocus(func() { setBlur(false) })
 	w.OnClosed(func() {
@@ -6316,7 +6322,13 @@ func Run() error {
 		})
 		a.win.OnFocus(a.cameBack)
 		a.followWhileMinimized(a.win)
-		a.win.OnMinimize(func() { a.post(a.minimizedToTray) }) // out of the minimize's own messages
+		a.win.OnMinimize(func() {
+			a.post(func() {
+				if a.awayMainMin { // a Dock may already have restored the window
+					a.minimizedToTray()
+				}
+			})
+		})
 		a.win.OnClosed(a.shutdownBeforeDestroy)
 		a.win.OnLeaveFullScreen(func() {
 			a.syncAlwaysOnTop()

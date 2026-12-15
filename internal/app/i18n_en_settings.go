@@ -447,7 +447,7 @@ var enTextSettings = map[string]string{
 	"切到其他程序或最小化窗口时的播放行为（小窗仅抖音、TikTok、红果与 B 站支持）": "Playback behavior when switching to another app or minimizing (PiP for Douyin, TikTok, Hongguo & Bilibili)",
 	"保留托盘图标，点图标回到窗口，右键托盘退出；关窗后暂停播放，不按「切走窗口时」处理":  "Stay in the system tray; click the tray icon to reopen, right-click it to quit. Closing pauses playback; \"When switching away\" does not apply",
 	"最小化窗口时缩到托盘": "Minimize to tray",
-	"最小化时也收进托盘，仍按「切走窗口时」处理：自动暂停的回到窗口接着播，自动小窗则开小窗": "Minimizing goes to the tray too, still following \"When switching away\": a paused video resumes when you return, or the mini player opens",
+	"最小化时按「切走窗口时」处理。收进托盘会隐藏任务栏图标，第三方 Dock 也可能不再显示窗口": "Minimizing follows \"When switching away\". Moving to the tray hides the taskbar icon and may also hide the window in third-party docks.",
 	"缩到托盘时继续播放": "Keep playing in tray",
 	"关闭或最小化到托盘后都不暂停、不开小窗，优先于「切走窗口时」，适合听音乐": "Playback continues in the tray after closing or minimizing, without the mini player; overrides \"When switching away\". Good for music",
 	"平台账号":    "Accounts",
