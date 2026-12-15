@@ -1228,6 +1228,7 @@ func (m *dyMode) Play(ctx context.Context, scope *PlayScope, req PlayRequest) (P
 		// Let short-feed viewers opt in without fetching an entire series on every swipe.
 		s.Routes = []RouteRef{{ID: "mix:" + v.Mix.ID, Name: adaptFirst(v.Mix.Name, "合集")}}
 	}
+	resumeShort(m.e, ModeDouyin, &s)
 	s.Danmaku = DanmakuInfo{Supported: true, Mode: "vod", Endpoint: "/api/v1/danmaku?source=douyin&id=" + v.ID}
 	return s, nil
 }
@@ -2201,6 +2202,17 @@ func shortComment(e *env, mode Mode, c dy.Comment) Comment {
 		ID: c.ID, Author: c.Author, Avatar: e.ImageURL(mode, c.Avatar), Text: c.Text, Images: images,
 		TimeText: when, Location: c.Place, ReplyTo: c.ReplyTo, LikeCount: int64(c.Likes), ReplyCount: int64(c.Replies),
 	}
+}
+
+// resumeShort has a short video go on where the hub says it stopped: the
+// sites keep no position, so one swiped back to or opened again from 观看历史
+// would start over (#783). A 合集 resumes only the episode it stopped in.
+func resumeShort(e *env, mode Mode, s *PlaySession) {
+	it, ok := e.hub.Get(hubSource(mode), s.ID)
+	if !ok || len(s.Episodes) > 0 && it.Episode != s.CurrentEpisodeIndex+1 {
+		return
+	}
+	s.ResumePositionSec = int(it.ResumeAt().Seconds())
 }
 
 func shortSession(e *env, mode Mode, v dy.Video, signed bool) PlaySession {
