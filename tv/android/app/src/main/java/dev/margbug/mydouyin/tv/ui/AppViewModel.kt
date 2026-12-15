@@ -280,6 +280,7 @@ const val READER_TOUCH_FONT_DEFAULT = 18
 
 private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
+private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
 internal const val YOUTUBE_WATCH_LATER = "VLWL"
@@ -883,6 +884,15 @@ class AppViewModel internal constructor(
     fun toggleYouTubeLayout() {
         youtubeList = !youtubeList
         modePreferences.edit().putBoolean(PREF_YOUTUBE_LIST, youtubeList).apply()
+    }
+
+    /** A phone's 9:16 browse grid in two big columns instead of three compact ones (#813), switched in its top bar. */
+    var shortCoversLarge by mutableStateOf(modePreferences.getBoolean(PREF_SHORT_COVERS_LARGE, false))
+        private set
+
+    fun toggleShortCoversSize() {
+        shortCoversLarge = !shortCoversLarge
+        modePreferences.edit().putBoolean(PREF_SHORT_COVERS_LARGE, shortCoversLarge).apply()
     }
 
     var themeMode by mutableStateOf(loadThemeMode(modePreferences, isTv))
