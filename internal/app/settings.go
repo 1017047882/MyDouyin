@@ -118,7 +118,7 @@ type settings struct {
 	UIFont                string        `json:"uiFont,omitempty"`                // 界面字体, "" for default, preset value, or custom family list (#498)
 	YTQuality             int           `json:"ytQuality,omitempty"`             // MyYouTube's 固定画质, a height of ytQualities; 0 for 自动 (#128)
 	YTTheater             bool          `json:"ytTheater,omitempty"`             // MyYouTube opens videos in 剧场 (#130)
-	AISub                 *aisub.Config `json:"aiSub,omitempty"`                 // AI 实时字幕用户自填接口配置
+	AISub                 *aisub.Config `json:"aiSub,omitempty"`                 // AI 实时字幕接口与本地模型配置
 	AISubAuto             bool          `json:"aiSubAuto,omitempty"`             // 无自带字幕时自动启用 AI 字幕
 	Lang                  string        `json:"lang,omitempty"`                  // 界面语言: "" for Chinese, "en" for English (#228)
 
@@ -724,6 +724,7 @@ func (a *app) loadSettings(file string) {
 	} else {
 		a.aiSub.cfg = aisub.Config{}
 	}
+	a.aiSub.configChanged()
 	a.setAISubAuto(s.AISubAuto)
 	a.biliGridDensity = normalizeBiliGridDensity(s.BiliGridDensity)
 	a.biliDynamicGridDensity = normalizeBiliDynamicGridDensity(s.BiliDynamicGridDensity)
@@ -2387,8 +2388,9 @@ func (a *app) settingsWatchBody(s *settingsUI) {
 				}
 			})
 		}
-		aiPill := onOff(a.aiSub.cfg.Ready(), "已配置", "未配置")
-		s.disclosure("aisub", "AI 实时字幕接口", "自填 OpenAI 兼容语音识别与翻译接口", aiPill, a.aiSub.cfg.Ready(), &a.settingsAISubOpen, func() {
+		aiReady := a.aiSub.cfg.Ready()
+		aiPill := onOff(aiReady, "已配置", "未配置")
+		s.disclosure("aisub", "AI 实时字幕接口", "语音识别与翻译可使用 API 或本地模型", aiPill, aiReady, &a.settingsAISubOpen, func() {
 			a.aiSubRows(c, s.row)
 		})
 	})
