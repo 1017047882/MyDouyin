@@ -2854,7 +2854,7 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					ui.Box(c).Size(7, 7).Radius(4).Background(vid.accent)
 					ui.Text(c, tl("直播中 · "+s.v.Live.Viewers+" 人在看")).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.8))
 				} else {
-					ui.Text(c, tl(clock(shown)+" / "+clock(of))).FontSize(12).FontWeight(500).TextColor(ui.RGBA(255, 255, 255, 0.85)).Margin(0, 6, 0, 2).SingleLine()
+					playerClock(c, clock(shown), clock(of)).Margin(0, 6, 0, 2)
 				}
 			})
 			if compact {
@@ -6553,6 +6553,22 @@ func ago(t, now time.Time) string {
 	default:
 		return fmt.Sprintf("%d年%d月%d日", t.Year(), t.Month(), t.Day())
 	}
+}
+
+// playerTime is a player's "at / of", at padded to of's h:mm:ss so the
+// text keeps its length while it plays (#782).
+func playerTime(at, of string) string {
+	if strings.Count(of, ":") > strings.Count(at, ":") {
+		at = "0:" + at
+	}
+	return at + " / " + of
+}
+
+// playerClock is a player bar's time in tabular digits: a ticking second
+// never resizes it and nudges the controls after it (#782).
+func playerClock(c *ui.Context, at, of string) ui.Element {
+	return ui.Text(c, tl(playerTime(at, of))).FontSize(12).FontWeight(500).FontFeatures("tnum").
+		TextColor(ui.RGBA(255, 255, 255, 0.85)).SingleLine()
 }
 
 // clock is a length as 07:24, or 1:02:03 past an hour.

@@ -106,7 +106,7 @@ func (a *app) sideClock(sp sidePlay) string {
 	if a.split.seeking && sp.dur > 0 {
 		at = time.Duration(float64(sp.dur) * float64(a.split.seekAt))
 	}
-	return clock(at) + " / " + clock(sp.dur)
+	return playerTime(clock(at), clock(sp.dur))
 }
 
 // speedLabel is speed s as a chip says it: 倍速 at 1x.
