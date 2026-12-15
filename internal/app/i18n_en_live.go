@@ -159,7 +159,6 @@ var enTextLive = map[string]string{
 	"开启全局弹幕":   "Enable global danmaku",
 	"展开互动栏":    "Open live chat drawer",
 	"当前未打开直播间": "No live room open",
-	"登录 B 站账号后可直接发送弹幕": "Sign in to Bilibili to send danmaku",
 	"当前平台支持实时接收弹幕":     "Real-time danmaku receive active",
 	"#%d 互动":           "#%d Chat",
 	"左右分屏分隔条":          "Horizontal split divider",
@@ -288,4 +287,13 @@ var enTextLive = map[string]string{
 	"画面 #4（右下）":              "Pane #4 (Bottom-Right)",
 	// MyLive 音量增益 (#386)
 	"重置为 100%": "Reset to 100%",
+	// MyLive 虎牙 / 斗鱼发弹幕 (#750)
+	"登录%s账号后可直接发送弹幕":           "Sign in to %s to send danmaku",
+	"当前%s登录缺少发言凭证，重新登录后可发送弹幕":  "This %s sign-in can't chat. Sign in again to send danmaku",
+	"请先登录%s账号再发送弹幕":            "Sign in to %s before sending danmaku",
+	"%s登录已失效，请重新登录后再发送":        "%s sign-in expired. Sign in again, then resend",
+	"%s没有确认这条弹幕，可能未发出":         "%s didn't confirm this danmaku. It may not have been sent",
+	"%s未发出这条弹幕：%s":              "%s didn't send this danmaku: %s",
+	"%s未发出这条弹幕（代码 %d），可能被禁言或发言太快": "%s didn't send this danmaku (code %d). You may be muted or sending too fast",
+	"发送弹幕超时，请检查网络后重试":          "Sending danmaku timed out. Check your network and retry",
 }

@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"math"
@@ -1468,15 +1469,17 @@ func (a *app) liveSendDanmakuForCell(cell *liveCell) {
 			cell.chatSending = false
 			if err != nil {
 				if cell.owner != nil {
-					cell.owner.toast = "发送弹幕失败：" + err.Error()
+					cell.owner.toast = liveChatSendError(plat, err)
 				} else {
-					a.toast = "发送弹幕失败：" + err.Error()
+					a.toast = liveChatSendError(plat, err)
 				}
 				return
 			}
 			cell.chatDraft = ""
-			if plat == livepkg.PlatformBili && cell.wsOnline {
-				return // B 站回执没有消息 ID，在线时只显示房间推送。
+			// A receipt without the push's ID can't be matched to the push:
+			// while the room's push is connected, it alone shows the message.
+			if sent.ID == "" && cell.wsOnline {
+				return
 			}
 			sent.Platform, sent.User, sent.Color, sent.At = plat, firstNonEmptyStr(sent.User, "我"), 0x10b981, a.clockNow()
 			sent.Text = firstNonEmptyStr(sent.Text, txt)
@@ -1874,15 +1877,7 @@ func (a *app) liveCellChat(c *ui.Context, l *liveApp, cell *liveCell, closeChat 
 	readOnly := "当前未打开直播间"
 	var signIn func()
 	if cell.hasRoom() {
-		switch cell.platform {
-		case livepkg.PlatformBili, livepkg.PlatformDouyin:
-			readOnly = onOff(cell.platform == livepkg.PlatformBili, "登录 B 站账号后可直接发送弹幕", "登录抖音账号后可直接发送弹幕")
-			if !a.livePlatformLoggedIn(l, cell.platform) {
-				signIn = func() { a.liveCellLogin(cell) }
-			}
-		default:
-			readOnly = onOff(cell.platform == livepkg.PlatformHuya, "虎牙直播间暂不支持发送弹幕，可实时接收", "斗鱼直播间暂不支持发送弹幕，可实时接收")
-		}
+		readOnly, signIn = a.liveChatReadOnly(l, cell)
 	}
 	title := "直播互动"
 	if cell.owner == nil && cell.hasRoom() {
@@ -1929,6 +1924,40 @@ func (a *app) liveCellChat(c *ui.Context, l *liveApp, cell *liveCell, closeChat 
 		Sending:             cell.chatSending,
 		ReadOnlyHint:        readOnly,
 	})
+}
+
+// liveChatReadOnly is what the chat drawer says while a room's chat can't
+// send, and the sign-in it offers for it.
+func (a *app) liveChatReadOnly(l *liveApp, cell *liveCell) (string, func()) {
+	name := livePlatformLabel(cell.platform)
+	signIn := func() { a.liveCellLogin(cell) }
+	switch {
+	case !a.livePlatformLoggedIn(l, cell.platform):
+		return "登录" + name + "账号后可直接发送弹幕", signIn
+	default: // signed in, without what its chat needs
+		return "当前" + name + "登录缺少发言凭证，重新登录后可发送弹幕", signIn
+	}
+}
+
+// liveChatSendError words why a send failed, as the toast says it.
+func liveChatSendError(p livepkg.Platform, err error) string {
+	name := livePlatformLabel(p)
+	var rej *livepkg.ChatRejected
+	switch {
+	case errors.Is(err, livepkg.ErrChatSignedOut):
+		return "请先登录" + name + "账号再发送弹幕"
+	case errors.Is(err, livepkg.ErrChatLoginExpired):
+		return name + "登录已失效，请重新登录后再发送"
+	case errors.Is(err, livepkg.ErrChatNoReceipt):
+		return name + "没有确认这条弹幕，可能未发出"
+	case errors.As(err, &rej) && rej.Msg != "":
+		return name + "未发出这条弹幕：" + rej.Msg
+	case errors.As(err, &rej):
+		return fmt.Sprintf("%s未发出这条弹幕（代码 %d），可能被禁言或发言太快", name, rej.Code)
+	case errors.Is(err, context.DeadlineExceeded):
+		return "发送弹幕超时，请检查网络后重试"
+	}
+	return "发送弹幕失败：" + err.Error()
 }
 
 func (a *app) liveCellLogin(cell *liveCell) {

@@ -3,6 +3,8 @@ package live
 import (
 	"context"
 	"crypto/tls"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -148,6 +150,30 @@ type StreamRequest struct {
 	LineID       string   `json:"lineId,omitempty"`
 	AutoHighest  bool     `json:"autoHighest"`
 	SupportsHEVC bool     `json:"supportsHevc"`
+}
+
+// Why a live chat send failed, as the platform answered. The app words them.
+var (
+	// ErrChatSignedOut: no saved login carries what the platform's chat needs.
+	ErrChatSignedOut = errors.New("live: chat needs a signed-in account")
+	// ErrChatLoginExpired: the platform refused the saved login.
+	ErrChatLoginExpired = errors.New("live: chat login expired")
+	// ErrChatNoReceipt: the message went out but the platform never confirmed it.
+	ErrChatNoReceipt = errors.New("live: chat send not confirmed")
+)
+
+// ChatRejected is the platform refusing one message (muted, too fast, a
+// banned word…): Code is its own code, Msg its own words when it gave any.
+type ChatRejected struct {
+	Code int
+	Msg  string
+}
+
+func (e *ChatRejected) Error() string {
+	if e.Msg != "" {
+		return e.Msg
+	}
+	return fmt.Sprintf("live: chat rejected (code %d)", e.Code)
 }
 
 type DanmakuMsg struct {

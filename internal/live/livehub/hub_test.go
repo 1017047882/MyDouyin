@@ -3,6 +3,7 @@ package livehub
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -162,7 +163,7 @@ func TestHubDouyinDanmakuSendsThroughSignedInRoomPage(t *testing.T) {
 	if h.CanSendDanmaku(live.PlatformDouyin) {
 		t.Fatal("a signed-out Douyin client can send")
 	}
-	if _, err := h.SendDanmaku(t.Context(), live.PlatformDouyin, "656", "你好"); err == nil || err.Error() != "请先登录抖音账号" || len(calls) != 0 {
+	if _, err := h.SendDanmaku(t.Context(), live.PlatformDouyin, "656", "你好"); !errors.Is(err, live.ErrChatSignedOut) || len(calls) != 0 {
 		t.Fatalf("signed-out send: err=%v calls=%v", err, calls)
 	}
 
@@ -249,6 +250,7 @@ func TestHubSearchAcrossPlatformsInterleavesLiveFirst(t *testing.T) {
 	if rooms[0].Anchor != "Doinb" || rooms[1].Anchor != "南波儿" {
 		t.Fatalf("HTML tags were not stripped: %+v", rooms[:2])
 	}
+
 }
 
 func TestHubLiveNetworkSmoke(t *testing.T) {
@@ -339,4 +341,35 @@ func TestHubLiveNetworkSmoke(t *testing.T) {
 		}(plat, rm)
 	}
 	wg.Wait()
+}
+
+// #750: Huya and Douyu send once their saved cookies carry a chat login.
+func TestHubChatAbilityByPlatform(t *testing.T) {
+	huyaCookie, douyuCookie := "", ""
+	h, err := New(Config{
+		HuyaCookies:  func() string { return huyaCookie },
+		DouyuCookies: func() string { return douyuCookie },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []live.Platform{live.PlatformHuya, live.PlatformDouyu} {
+		if h.CanSendDanmaku(p) {
+			t.Errorf("%s can send signed out", p)
+		}
+	}
+	if _, err := h.SendDanmaku(t.Context(), live.PlatformHuya, "102", "hi"); !errors.Is(err, live.ErrChatSignedOut) {
+		t.Errorf("signed-out Huya send: %v", err)
+	}
+
+	huyaCookie = "yyuid=42; udb_passdata=P"
+	douyuCookie = "acf_uid=7; acf_auth=A" // the site's login, without the chat ticket
+	if !h.CanSendDanmaku(live.PlatformHuya) || h.CanSendDanmaku(live.PlatformDouyu) {
+		t.Error("Huya with a udb login sends; Douyu without acf_ltkid/acf_stk doesn't")
+	}
+	douyuCookie += "; acf_username=u7; acf_ltkid=L; acf_stk=S"
+	if !h.CanSendDanmaku(live.PlatformDouyu) {
+		t.Error("Douyu with its chat ticket sends")
+	}
+
 }
