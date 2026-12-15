@@ -2045,9 +2045,15 @@ func TestBiliWatchPlayerFillsHeight(t *testing.T) {
 // and collapses to one column when very narrow (#517).
 func TestBiliRankTwoColumns(t *testing.T) {
 	t.Parallel()
+	const cover = "https://i0.hdslb.com/bfs/archive/rank.jpg"
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 672, 378))); err != nil {
+		t.Fatal(err)
+	}
 	svc := &stubBiliService{rankingFn: func(context.Context, int) ([]bili.Video, error) {
-		return []bili.Video{{AID: 1, BVID: "BV1rk0000001", Title: "榜一的视频"}, {AID: 2, BVID: "BV1rk0000002", Title: "榜二的视频"}}, nil
+		return []bili.Video{{AID: 1, BVID: "BV1rk0000001", Title: "榜一的视频", Cover: cover}, {AID: 2, BVID: "BV1rk0000002", Title: "榜二的视频"}}, nil
 	}}
+	svc.fetchImageFn = func(string) ([]byte, error) { return buf.Bytes(), nil }
 	a, tt, _ := newBiliTestApp(t, svc)
 	a.switchMode(modeBili)
 	a.biliSelectRoot(biliRootRank)
@@ -2060,6 +2066,17 @@ func TestBiliRankTwoColumns(t *testing.T) {
 		tt.SetSize(c.w, 800)
 		tt.Frame()
 		tt.Frame()
+		waitUntil(t, a, tt, "rank cover decoded", func() bool {
+			for key, p := range a.bili.img.m {
+				if strings.HasPrefix(key, cover) && p.bmp != nil {
+					if w, _ := p.bmp.Size(); w != coverEdge || key != bili.ResizeImageURL(cover, 672, 378) {
+						t.Fatalf("rank cover %s decoded at %d px", key, w)
+					}
+					return true
+				}
+			}
+			return false
+		})
 		one, ok1 := tt.Access("榜一的视频")
 		two, ok2 := tt.Access("榜二的视频")
 		if !ok1 || !ok2 {
