@@ -6196,6 +6196,7 @@ func Run() error {
 	var cliQueue cliInbox
 	mygo.App.OnSecondInstance(func(args []string, _ string) { cliQueue.push(args) })
 	startLog(logDir()) // after the lock: a second instance would rotate the first's log
+	media.SyncLoopbackProxy()
 	var (
 		c   *dy.Client
 		err error
