@@ -78,6 +78,7 @@ func (s *Server) registerIPTV(m *http.ServeMux) {
 	if v == nil {
 		return
 	}
+	s.registerXtream(m, v)
 	m.HandleFunc("GET /admin/api/iptv", s.requireAdmin(v.settings))
 	m.HandleFunc("PUT /admin/api/iptv", s.requireAdmin(v.settings))
 	m.HandleFunc("GET /iptv/{key}/{list}", v.playlist)
@@ -231,7 +232,7 @@ func (v *iptv) douyinRooms(ctx context.Context) []live.Channel {
 		add := func(videos []dy.Video, group string) {
 			for _, video := range videos {
 				if video.Live != nil && !video.Live.Ended {
-					rooms = append(rooms, live.Channel{Platform: live.PlatformDouyin, RoomID: video.Live.WebRID, Name: video.Author, Group: group})
+					rooms = append(rooms, live.Channel{Platform: live.PlatformDouyin, RoomID: video.Live.WebRID, Name: video.Author, Programme: video.Desc, Artwork: video.Cover, Group: group})
 				}
 			}
 		}
@@ -321,19 +322,9 @@ func (v *iptv) play(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	client, err := dy.NewAt(v.dir, http.DefaultTransport.(*http.Transport).Clone())
-	if err != nil {
-		http.Error(w, "client unavailable", 503)
-		return
-	}
-	hub, err := livehub.New(livehub.Config{HuyaCookies: v.cookies("huya"), DouyuCookies: v.cookies("douyu"), Douyin: client, Bili: bili.New(bili.Config{ProfileDir: v.dir, Direct: true})})
-	if err != nil {
-		http.Error(w, "hub unavailable", 503)
-		return
-	}
 	ctx, cancel := context.WithTimeout(r.Context(), 18*time.Second)
 	defer cancel()
-	plan, err := hub.ResolveStream(ctx, live.StreamRequest{Platform: platform, RoomID: room})
+	plan, err := v.resolve(ctx, live.StreamRequest{Platform: platform, RoomID: room})
 	target, e := url.Parse(cmp.Or(plan.HlsURL, plan.FlvURL))
 	if err != nil || e != nil || target.Hostname() == "" || (target.Scheme != "https" && target.Scheme != "http") {
 		http.Error(w, "no active stream", 503)
@@ -382,7 +373,7 @@ func (v *iptv) biliRooms(ctx context.Context) []live.Channel {
 	add := func(rows []bili.LiveRoom, group string) {
 		for _, r := range rows {
 			if r.RoomID > 0 {
-				rooms = append(rooms, live.Channel{Platform: live.PlatformBili, RoomID: strconv.FormatInt(r.RoomID, 10), Name: cmp.Or(r.UName, r.Title), Group: group})
+				rooms = append(rooms, live.Channel{Platform: live.PlatformBili, RoomID: strconv.FormatInt(r.RoomID, 10), Name: cmp.Or(r.UName, r.Title), Programme: r.Title, Artwork: r.Cover, Group: group})
 			}
 		}
 	}
@@ -424,12 +415,12 @@ func decodeDirectory(p live.Platform, r io.Reader) []live.Channel {
 	var payload struct {
 		Data struct {
 			Datas []struct {
-				ProfileRoom    json.Number
-				Nick, RoomName string
+				ProfileRoom                json.Number
+				Nick, RoomName, Screenshot string
 			}
 			RL []struct {
-				Rid    json.Number
-				NN, RN string
+				Rid          json.Number
+				NN, RN, RS16 string
 			}
 		}
 	}
@@ -437,19 +428,19 @@ func decodeDirectory(p live.Platform, r io.Reader) []live.Channel {
 		return nil
 	}
 	var rooms []live.Channel
-	add := func(id json.Number, name, group string) {
+	add := func(id json.Number, name, group, title, cover string) {
 		if n, err := id.Int64(); err == nil && n > 0 && len(rooms) < 20 {
-			rooms = append(rooms, live.Channel{Platform: p, RoomID: id.String(), Name: name, Group: group})
+			rooms = append(rooms, live.Channel{Platform: p, RoomID: id.String(), Name: name, Group: group, Programme: title, Artwork: cover})
 		}
 	}
 	switch p {
 	case live.PlatformHuya:
 		for _, row := range payload.Data.Datas {
-			add(row.ProfileRoom, cmp.Or(row.Nick, row.RoomName), "虎牙热门")
+			add(row.ProfileRoom, cmp.Or(row.Nick, row.RoomName), "虎牙热门", row.RoomName, row.Screenshot)
 		}
 	case live.PlatformDouyu:
 		for _, row := range payload.Data.RL {
-			add(row.Rid, cmp.Or(row.NN, row.RN), "斗鱼热门")
+			add(row.Rid, cmp.Or(row.NN, row.RN), "斗鱼热门", row.RN, row.RS16)
 		}
 	}
 	return rooms
@@ -506,4 +497,16 @@ func relayFLV(w http.ResponseWriter, r *http.Request, p live.Platform, raw, refe
 		io.Copy(w, resp.Body)
 	}
 	return true
+}
+
+func (v *iptv) resolve(ctx context.Context, request live.StreamRequest) (live.StreamPlan, error) {
+	client, err := dy.NewAt(v.dir, http.DefaultTransport.(*http.Transport).Clone())
+	if err != nil {
+		return live.StreamPlan{}, err
+	}
+	hub, err := livehub.New(livehub.Config{HuyaCookies: v.cookies("huya"), DouyuCookies: v.cookies("douyu"), Douyin: client, Bili: bili.New(bili.Config{ProfileDir: v.dir, Direct: true})})
+	if err != nil {
+		return live.StreamPlan{}, err
+	}
+	return hub.ResolveStream(ctx, request)
 }

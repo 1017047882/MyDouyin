@@ -117,7 +117,7 @@ func (s *Server) AdminHandler() http.Handler {
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
-		if strings.HasPrefix(p, "/iptv/") || p == "/healthz" || p == "/admin" || strings.HasPrefix(p, "/admin/") {
+		if xtreamPath(p) || strings.HasPrefix(p, "/iptv/") || p == "/healthz" || p == "/admin" || strings.HasPrefix(p, "/admin/") {
 			if strings.HasPrefix(p, "/admin/") {
 				w.Header().Set("Cache-Control", "no-store")
 				w.Header().Set("X-Content-Type-Options", "nosniff")
