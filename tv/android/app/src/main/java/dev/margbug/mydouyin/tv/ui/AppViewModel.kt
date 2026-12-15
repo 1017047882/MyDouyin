@@ -729,14 +729,12 @@ const val LOCAL_T3_OFFER = "也可以让这台设备自己解析其中含 classe
 const val FOCUS_FIRST = "\u0000first"
 
 internal fun startupMode(
-    lastModeId: String?,
     defaultMode: Mode,
     modes: List<ModeInfo>,
     hiddenModes: Set<Mode> = emptySet(),
 ): Mode {
     val available = modes.map { it.id }.filter { it !in hiddenModes }.ifEmpty { modes.map { it.id } }
-    return Mode.fromId(lastModeId.orEmpty())?.takeIf { it in available }
-        ?: defaultMode.takeIf { it in available }
+    return defaultMode.takeIf { it in available }
         ?: available.firstOrNull()
         ?: Mode.TVBOX
 }
@@ -844,6 +842,7 @@ class AppViewModel internal constructor(
     app: Application,
     sleepScope: CoroutineScope? = null,
     sleepClockMs: () -> Long = SystemClock::elapsedRealtime,
+    private val startRuntime: suspend (Context, String) -> CoreStart = CoreRuntime::start,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, null, SystemClock::elapsedRealtime)
 
@@ -1081,7 +1080,7 @@ class AppViewModel internal constructor(
         core = CoreUi.Starting
         viewModelScope.launch {
             val app = getApplication<Application>()
-            when (val r = CoreRuntime.start(app, NativeReverseBridge.currentProxy(app))) {
+            when (val r = startRuntime(app, NativeReverseBridge.currentProxy(app))) {
                 is CoreStart.LibraryMissing -> core = CoreUi.Missing(r.reason)
                 is CoreStart.Failed -> core = CoreUi.Failed(r.message)
                 is CoreStart.Ready -> {
@@ -1090,13 +1089,13 @@ class AppViewModel internal constructor(
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
                     bridge = NativeReverseBridge(app, c, viewModelScope).also { it.start() }
-                    core = CoreUi.Ready
-                    launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
+                    val modesJob = launch { loadModes() }
                     settings = runCatching { c.settings() }.getOrDefault(TvSettings())
                     bridge?.setLocalT3(settings.tvboxLocalT3)
-                    loadModes()
-                    val lastModeId = modePreferences.all["lastMode"] as? String
-                    selectMode(startupMode(lastModeId, settings.defaultMode, modes, settings.hiddenModes.toSet()))
+                    modesJob.join()
+                    selectMode(startupMode(settings.defaultMode, modes, hiddenModes))
+                    core = CoreUi.Ready
+                    launch { c.events(onConnected = { viewModelScope.launch { refreshCompanion() } }).collect(::onEvent) }
                     refreshHistory()
                     syncHongguoCloud(force = true)
                     launch { refreshCompanion() }
@@ -1408,7 +1407,6 @@ class AppViewModel internal constructor(
         if (modes.none { it.id == m } || m in hiddenModes) return
         groupMemory = groupMemory.remember(m, modes)
         modePreferences.edit()
-            .putString("lastMode", m.id)
             .putString("groupModes", groupMemory.encode())
             .apply()
         selectMode(m)
@@ -1419,7 +1417,6 @@ class AppViewModel internal constructor(
         if (modes.none { it.id == m }) return
         groupMemory = groupMemory.remember(m, modes)
         modePreferences.edit()
-            .putString("lastMode", m.id)
             .putString("groupModes", groupMemory.encode())
             .apply()
         if (m != mode) {
