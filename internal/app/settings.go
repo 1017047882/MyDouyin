@@ -139,12 +139,13 @@ type settings struct {
 	BiliGridDensity        string `json:"biliGridDensity,omitempty"`        // default large
 	BiliDynamicGridDensity string `json:"biliDynamicGridDensity,omitempty"` // default medium
 
-	BiliWatchLayout string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
-	BiliWindowMode  string `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
-	LiveWindowSize  [2]int `json:"liveWindowSize,omitzero"`
-	BiliWindowSize  [2]int `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
-	BiliRightClick  string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
-	BiliRightDouble string `json:"biliRightDouble,omitempty"` // a right double click on it
+	BiliWatchLayout       string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliWindowMode        string `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
+	BiliFocusMainOnReturn bool   `json:"biliFocusMainOnReturn,omitempty"`
+	LiveWindowSize        [2]int `json:"liveWindowSize,omitzero"`
+	BiliWindowSize        [2]int `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
+	BiliRightClick        string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
+	BiliRightDouble       string `json:"biliRightDouble,omitempty"` // a right double click on it
 
 	// 空降助手 (#278): off with no server until the user fills one in, and
 	// each category's policy where not its default.
@@ -329,6 +330,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliDynamicGridDensity == other.BiliDynamicGridDensity &&
 		s.BiliWatchLayout == other.BiliWatchLayout &&
 		normalizeBiliWindowMode(s.BiliWindowMode) == normalizeBiliWindowMode(other.BiliWindowMode) &&
+		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.LiveWindowSize == other.LiveWindowSize &&
 		s.BiliWindowSize == other.BiliWindowSize &&
 		s.BiliSponsor == other.BiliSponsor &&
@@ -772,6 +774,7 @@ func (a *app) loadSettings(file string) {
 	a.biliDynamicGridDensity = normalizeBiliDynamicGridDensity(s.BiliDynamicGridDensity)
 	a.biliWatchLayout = normalizeBiliWatchLayout(s.BiliWatchLayout)
 	a.settingsSave.biliWindowMode = normalizeBiliWindowMode(s.BiliWindowMode)
+	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
@@ -988,10 +991,11 @@ func (a *app) current() settings {
 		BiliGridDensity:        normalizeBiliGridDensity(a.biliGridDensity),
 		BiliDynamicGridDensity: onOff(dynamicDensity == "medium", "", dynamicDensity),
 
-		BiliWatchLayout: normalizeBiliWatchLayout(a.biliWatchLayout),
-		BiliWindowMode:  a.biliWindowModeValue(),
-		LiveWindowSize:  a.settingsSave.liveWindowSize,
-		BiliWindowSize:  a.settingsSave.biliWindowSize,
+		BiliWatchLayout:       normalizeBiliWatchLayout(a.biliWatchLayout),
+		BiliWindowMode:        a.biliWindowModeValue(),
+		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
+		LiveWindowSize:        a.settingsSave.liveWindowSize,
+		BiliWindowSize:        a.settingsSave.biliWindowSize,
 
 		BiliSponsor:       a.sponsor.on,
 		BiliSponsorServer: strings.TrimSpace(a.sponsor.server),
@@ -1041,9 +1045,10 @@ type settingsWriter struct {
 	boostRate float64
 
 	// Bilibili video window mode persisted across restarts (#541).
-	biliWindowMode string
-	liveWindowSize [2]int
-	biliWindowSize [2]int
+	biliWindowMode        string
+	biliFocusMainOnReturn bool
+	liveWindowSize        [2]int
+	biliWindowSize        [2]int
 }
 
 func (w *settingsWriter) setUnknown(fields map[string]json.RawMessage) {
@@ -2165,6 +2170,14 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setBiliWindowMode(onOff(v == "多窗口", biliWindowModeMulti, biliWindowModeSingle))
 				})
 			})
+			if a.biliMultiWindow() {
+				s.row("自动聚焦播放窗口", "多窗口模式下，切回 B 站时聚焦最近活跃的播放窗口，关闭后聚焦主窗口", func() {
+					cur := onOff(a.settingsSave.biliFocusMainOnReturn, "关", "开")
+					s.seg("biliFocusPlayerOnReturn", "自动聚焦播放窗口", cur, []string{"关", "开"}, func(v string) {
+						a.settingsSave.biliFocusMainOnReturn = v == "关"
+					})
+				})
+			}
 			a.defaultSpeedRow(s, modeBili, "biliDefaultSpeed", "B 站全局倍速选择", "每条视频、分 P 与剧集起播时的默认倍速，临时调速仅对当前视频生效，直播保持原速")
 			s.row("默认最高音质", "不支持杜比解码的设备可选「无损」或「192K」，也可在每个视频播放栏单独切换音质", func() {
 				labels := []string{"最高（含杜比）", "无损", "192K", "132K", "64K"}
