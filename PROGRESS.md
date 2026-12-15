@@ -1,5 +1,12 @@
 # PROGRESS
 
+## Windows 开系统代理后 B 站无法播放（2026-12-15，#772）
+
+- Media Foundation 报 `0xc00d0035`（NS_E_SERVER_NOT_FOUND，网络源连不上本地回环代理）时，AVC 的 DASH 点播和 MP4 改走已有的 Source Reader 兜底：Go 下载整段写成本地文件，MF 只读文件、不再联网。红果的重试判定 `hgSourceReaderError` 同样收下这个错误码。
+- 引擎已经报错的播放器不再被无画面计时器判成卡住：之前最后一档失败 20 秒后会记一条 `player stall`，并把界面上的 MF 错误换成「no picture for 20 s」。
+- `MF server not found` 日志补上 `media_requests`，下次能直接看出 MF 有没有请求过分片。
+- **已知局限**：没有在真机 Windows + Sparkle 上复现或验证，当时 MSI 离线。MF 的 HLS 网络源明明设了「回环不走代理」的定位器，为什么还是连不上本地代理，仍然只是推断（与 #258 同类），没有抓到 MF 把分片请求发到了哪里。兜底要先下完整段才出画面，受 45 秒和 512 MiB 限制，长视频或慢网会超时，之后再换下一档清晰度。HEVC 的 DASH 候选不走兜底（`sourceReaderCandidate` 只收 AVC），会先失败一次再换到 AVC 候选。
+
 ## iOS 评论数、听抖音、片库搜索与按平台分组的热搜（2026-12-14）
 
 - 短视频右侧栏的评论数取自内核播放会话里的 `commentCount`，会话到达后连同点赞数一起刷新；没有评论数的平台（TikTok、红果等）仍显示「评论」。
