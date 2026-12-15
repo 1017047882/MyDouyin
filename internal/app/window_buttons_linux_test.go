@@ -15,6 +15,8 @@ func TestIsKDEDesktop(t *testing.T) {
 		{"", "plasma", true},
 		{"", "plasmawayland", true},
 		{"GNOME", "gnome", false},
+		{"GNOME", "plasma", false},
+		{" KDE :GNOME", "", true},
 		{"Hyprland", "hyprland", false},
 		{"", "", false},
 	}
@@ -34,7 +36,10 @@ func TestNeedsKDEWindowButtons(t *testing.T) {
 		{"", true},
 		{"appmenu:close", true},
 		{"menu:close", true},
-		{"close:", true},
+		{":close", true},
+		{"close:", false},
+		{":", false},
+		{"icon:menu", false},
 		{"icon:minimize,maximize,close", false},
 		{"close,minimize,maximize:", false},
 		{":minimize,close", false},
@@ -42,6 +47,22 @@ func TestNeedsKDEWindowButtons(t *testing.T) {
 	for _, tc := range cases {
 		if got := needsKDEWindowButtons(tc.layout); got != tc.want {
 			t.Fatalf("needsKDEWindowButtons(%q) = %v, want %v", tc.layout, got, tc.want)
+		}
+	}
+}
+
+func TestKWinButtonOverrides(t *testing.T) {
+	const section = "[org.kde.kdecoration2]\n"
+	for _, tc := range []struct{ config, want string }{
+		{"", "menu:minimize,maximize,close"},
+		{"ButtonsOnRight=", ""},
+		{"ButtonsOnLeft=\nButtonsOnRight=", ""},
+		{"ButtonsOnLeft=", ":minimize,maximize,close"},
+		{"# ButtonsOnLeft=M\nButtonsOnRight=\r\n; ButtonsOnRight=X\nButtonsOnLeft = X_SAI\n[Other]\nButtonsOnRight=X", "close,maximize,minimize:"},
+		{"buttonsonleft=X\nButtonsOnRight=HX", "menu:close"},
+	} {
+		if got := kdeDecorationLayout([]byte(section + tc.config)); got != tc.want {
+			t.Errorf("config %q: got %q, want %q", tc.config, got, tc.want)
 		}
 	}
 }

@@ -3,12 +3,10 @@
 package app
 
 import (
-	"bufio"
 	"bytes"
 	"os"
 	"path/filepath"
 	"strings"
-	"unsafe"
 
 	"github.com/ebitengine/purego"
 )
@@ -32,17 +30,19 @@ func syncLinuxWindowButtons() {
 	if err != nil {
 		return
 	}
+	defer purego.Dlclose(libGTK)
 	libGObject, err := purego.Dlopen("libgobject-2.0.so.0", purego.RTLD_LAZY|purego.RTLD_LOCAL)
 	if err != nil {
 		return
 	}
+	defer purego.Dlclose(libGObject)
 	var (
 		gtkSettingsGetDefault func() uintptr
 		gObjectGetProperty    func(obj uintptr, name string, val *gtkGValue)
 		gObjectSetProperty    func(obj uintptr, name string, val *gtkGValue)
 		gValueInit            func(val *gtkGValue, gtype uintptr) *gtkGValue
 		gValueUnset           func(val *gtkGValue)
-		gValueGetString       func(val *gtkGValue) uintptr
+		gValueGetString       func(val *gtkGValue) string
 		gValueSetString       func(val *gtkGValue, s string)
 	)
 	bind := func(fn any, lib uintptr, sym string) bool {
@@ -69,7 +69,7 @@ func syncLinuxWindowButtons() {
 	var curVal gtkGValue
 	gValueInit(&curVal, gtkGTypeString)
 	gObjectGetProperty(settings, "gtk-decoration-layout", &curVal)
-	cur := cStringFromPtr(gValueGetString(&curVal))
+	cur := gValueGetString(&curVal)
 	gValueUnset(&curVal)
 
 	if !needsKDEWindowButtons(cur) {
@@ -77,23 +77,14 @@ func syncLinuxWindowButtons() {
 	}
 
 	layout := kdeDecorationLayout(readKWinRC())
+	if layout == "" {
+		return
+	}
 	var nextVal gtkGValue
 	gValueInit(&nextVal, gtkGTypeString)
 	gValueSetString(&nextVal, layout)
 	gObjectSetProperty(settings, "gtk-decoration-layout", &nextVal)
 	gValueUnset(&nextVal)
-}
-
-func cStringFromPtr(p uintptr) string {
-	if p == 0 {
-		return ""
-	}
-	base := *(*unsafe.Pointer)(unsafe.Pointer(&p))
-	n := 0
-	for *(*byte)(unsafe.Add(base, n)) != 0 {
-		n++
-	}
-	return string(unsafe.Slice((*byte)(base), n))
 }
 
 func isKDEDesktop(xdgCurrentDesktop, desktopSession string) bool {
@@ -102,24 +93,19 @@ func isKDEDesktop(xdgCurrentDesktop, desktopSession string) bool {
 			return true
 		}
 	}
+	if strings.TrimSpace(xdgCurrentDesktop) != "" {
+		return false
+	}
 	s := strings.ToLower(strings.TrimSpace(desktopSession))
 	return strings.Contains(s, "plasma") || strings.Contains(s, "kde")
 }
 
-// needsKDEWindowButtons reports whether a GTK decoration layout lacks both
-// minimize and maximize buttons (for example GTK/GNOME's default "menu:close"
-// or "appmenu:close").
 func needsKDEWindowButtons(layout string) bool {
-	before, after, _ := strings.Cut(layout, ":")
-	for _, side := range []string{before, after} {
-		for btn := range strings.SplitSeq(side, ",") {
-			switch strings.TrimSpace(btn) {
-			case "minimize", "maximize":
-				return false
-			}
-		}
+	switch strings.TrimSpace(layout) {
+	case "", "appmenu:close", "menu:close", ":close":
+		return true
 	}
-	return true
+	return false
 }
 
 func readKWinRC() []byte {
@@ -142,20 +128,10 @@ func readKWinRC() []byte {
 // into a GTK gtk-decoration-layout string, defaulting to KDE's standard
 // "menu:minimize,maximize,close".
 func kdeDecorationLayout(kwinrc []byte) string {
-	const fallback = "menu:minimize,maximize,close"
-	if len(kwinrc) == 0 {
-		return fallback
-	}
-	var (
-		inSection bool
-		leftRaw   string
-		rightRaw  string
-		hasLeft   bool
-		hasRight  bool
-	)
-	sc := bufio.NewScanner(bytes.NewReader(kwinrc))
-	for sc.Scan() {
-		line := strings.TrimSpace(sc.Text())
+	leftRaw, rightRaw := "M", "IAX"
+	inSection := false
+	for raw := range bytes.Lines(kwinrc) {
+		line := strings.TrimSpace(string(raw))
 		if line == "" || strings.HasPrefix(line, "#") || strings.HasPrefix(line, ";") {
 			continue
 		}
@@ -172,24 +148,15 @@ func kdeDecorationLayout(kwinrc []byte) string {
 		}
 		switch strings.TrimSpace(k) {
 		case "ButtonsOnLeft":
-			leftRaw, hasLeft = strings.TrimSpace(v), true
+			leftRaw = strings.TrimSpace(v)
 		case "ButtonsOnRight":
-			rightRaw, hasRight = strings.TrimSpace(v), true
+			rightRaw = strings.TrimSpace(v)
 		}
-	}
-	if !hasLeft && !hasRight {
-		return fallback
-	}
-	if !hasLeft {
-		leftRaw = "M"
-	}
-	if !hasRight {
-		rightRaw = "IAX"
 	}
 	left := mapKWinButtons(leftRaw)
 	right := mapKWinButtons(rightRaw)
 	if !hasWindowActionButton(left) && !hasWindowActionButton(right) {
-		return fallback
+		return ""
 	}
 	return left + ":" + right
 }
