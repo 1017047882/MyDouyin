@@ -62,6 +62,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -529,6 +531,9 @@ private fun BoxScope.CardCoverOverlays(card: MediaCard) {
     }
 }
 
+/** What an episode played through reads as, beside its title (#773). */
+internal const val WATCHED_LABEL = "已看"
+
 /** Pill-shaped text button; [selected] keeps the accent fill when not focused (tabs, toggles). */
 @Composable
 fun PillButton(
@@ -538,15 +543,21 @@ fun PillButton(
     selected: Boolean = false,
     leading: String? = null,
     onFocus: ((Boolean) -> Unit)? = null,
+    /** An episode played through: tinted and lettered in the accent, as desktop's 选集 (#773). */
+    watched: Boolean = false,
 ) {
     val accent = LocalAccent.current
     var focused by remember { mutableStateOf(false) }
     val labelStyle = MaterialTheme.typography.labelLarge
     TvSurface(
         onClick = onClick,
-        modifier = modifier,
+        modifier = if (watched) modifier.semantics { stateDescription = WATCHED_LABEL } else modifier,
         shape = RoundedCornerShape(50),
-        container = if (selected) accent.copy(alpha = 0.28f) else TvColors.surface,
+        container = when {
+            selected -> accent.copy(alpha = 0.28f)
+            watched -> accent.copy(alpha = 0.12f)
+            else -> TvColors.surface
+        },
         focusedContainer = TvColors.focusPillFill,
         onFocus = {
             focused = it
@@ -556,7 +567,11 @@ fun PillButton(
         Text(
             listOfNotNull(leading, text).joinToString(" "),
             style = if (focused) labelStyle.copy(fontWeight = FontWeight.Bold) else labelStyle,
-            color = if (focused) TvColors.focusPillText else TvColors.text,
+            color = when {
+                focused -> TvColors.focusPillText
+                watched && !selected -> accent
+                else -> TvColors.text
+            },
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 18.dp, vertical = 9.dp),
         )

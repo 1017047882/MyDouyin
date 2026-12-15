@@ -104,6 +104,17 @@ class CoreClient(
     suspend fun modes(): List<ModeInfo> = get<ModesResponse>(v1("modes")).modes
     suspend fun channels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).channels
 
+    /** Every tab [mode] has, hidden ones too (#753). */
+    suspend fun allChannels(mode: Mode): List<ChannelTab> = get<ChannelsResponse>(v1("modes", mode.id, "channels")).all
+
+    /** 抖音私信 (#703); [refresh] reads the inbox again rather than the last read's. */
+    suspend fun dmInbox(refresh: Boolean): DmInbox =
+        get(v1("douyin", "dms").apply { if (refresh) addQueryParameter("refresh", "1") })
+
+    /** Conversation [id]'s messages; reading them marks it read. */
+    suspend fun dmThread(id: String, refresh: Boolean): DmThread =
+        get(v1("douyin", "dms", id).apply { if (refresh) addQueryParameter("refresh", "1") })
+
     suspend fun feed(mode: Mode, channel: String, cursor: String = "", filter: Map<String, String> = emptyMap()): FeedPage =
         get(
             v1("modes", mode.id, "feed")

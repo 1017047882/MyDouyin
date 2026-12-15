@@ -31,6 +31,8 @@ import dev.margbug.mydouyin.tv.core.CoreException
 import dev.margbug.mydouyin.tv.core.CoreRuntime
 import dev.margbug.mydouyin.tv.core.CoreStart
 import dev.margbug.mydouyin.tv.core.Detail
+import dev.margbug.mydouyin.tv.core.DmConversation
+import dev.margbug.mydouyin.tv.core.DmThread
 import dev.margbug.mydouyin.tv.core.DiagnosticsSnapshot
 import dev.margbug.mydouyin.tv.core.DiskEntry
 import dev.margbug.mydouyin.tv.core.Episode
@@ -77,6 +79,8 @@ import dev.margbug.mydouyin.tv.player.sessionShareUrl
 import dev.margbug.mydouyin.tv.player.shareIntent
 import dev.margbug.mydouyin.tv.player.videoDownloadRefusal
 import dev.margbug.mydouyin.tv.player.videoFileName
+import dev.margbug.mydouyin.tv.player.watchedEpisodeIds
+import dev.margbug.mydouyin.tv.player.withWatched
 import dev.margbug.mydouyin.tv.remote.Effect
 import dev.margbug.mydouyin.tv.remote.KeyInput
 import dev.margbug.mydouyin.tv.remote.KeyPhase
@@ -147,6 +151,19 @@ data class CommentsState(
     val load: Load<CommentPage> = Load.Loading,
     val loadingMore: Boolean = false,
     val loadMoreError: String? = null,
+)
+
+/** 抖音私信 (#703): the inbox, and the conversation open over it. */
+data class DmUi(
+    val inbox: Load<List<DmConversation>> = Load.Loading,
+    val refreshing: Boolean = false,
+    val thread: DmThreadUi? = null,
+)
+
+data class DmThreadUi(
+    val conversation: DmConversation,
+    val load: Load<DmThread> = Load.Loading,
+    val refreshing: Boolean = false,
 )
 
 /** The one video download running (#742): the session it came from, and how far, 0..1 or -1 while the size is unknown. */
@@ -691,6 +708,12 @@ internal fun phoneCanReach(remoteWebUrl: String): Boolean {
 /** Error code of MyTV calls made before any subscription is added (HTTP 409). */
 const val NEED_SOURCE = "need_source"
 
+/** need_companion for type-3 JAR sites this device could run once 本机解析 T3 is on (#747). */
+const val NEED_LOCAL_T3 = "need_local_t3"
+
+/** What turning 本机解析 T3 on costs, said wherever the app offers it. */
+const val LOCAL_T3_OFFER = "也可以让这台设备自己解析其中含 classes.dex 的 JAR 源（实验）：会下载并运行订阅里的代码，请只对可信订阅开启。Python / JS 源仍要桌面伴侣。"
+
 /** [AppViewModel.restoreFocusKey] value asking the page's first card to take focus once it exists. */
 const val FOCUS_FIRST = "\u0000first"
 
@@ -739,6 +762,16 @@ internal fun toggleModeVisibility(
         settings = settings.copy(hiddenModes = nextHidden, defaultMode = nextDefault),
         fallbackActiveMode = nextActive,
     )
+}
+
+/**
+ * [hidden] with tab [id] shown again, or hidden; null when [id] is the last of [all] still shown,
+ * which stays (#753).
+ */
+internal fun toggleHiddenChannel(hidden: List<String>, all: List<String>, id: String): List<String>? = when {
+    id in hidden -> hidden - id
+    all.count { it !in hidden && it != id } == 0 -> null
+    else -> hidden + id
 }
 
 /** Builds a D-pad channel switcher list, grouping Mode.LIVE rooms by their subscription group when >1 group exists. */
@@ -1175,6 +1208,7 @@ class AppViewModel internal constructor(
                 audioPlayerMinimized = false
                 resolveJob?.cancel()
                 relatedWorksJob?.cancel()
+                playback.session?.let(::syncDetailWatched)
                 playback.close()
                 playbackQueue = null
                 liveList = null
@@ -1301,7 +1335,7 @@ class AppViewModel internal constructor(
         val hint = when (detail?.action) {
             ErrorAction.LOGIN -> "（到 设置 → 平台与账号 扫码登录）"
             ErrorAction.PROXY -> if (detail.code == "youtube_verification") "" else "（需要代理：手机扫码助手里填写）"
-            ErrorAction.COMPANION -> "（需要桌面伴侣在线）"
+            ErrorAction.COMPANION -> if (detail.code == NEED_LOCAL_T3) "（需要桌面伴侣，或在设置开启本机解析 T3）" else "（需要桌面伴侣在线）"
             else -> if (detail?.code == NEED_SOURCE) "（MyTV → 片源，或用手机扫码助手粘贴订阅）" else ""
         }
         showToast((detail?.message ?: e.message ?: "出错了") + hint, ToastLevel.ERROR)
@@ -1895,6 +1929,17 @@ class AppViewModel internal constructor(
                 { d.copy(load = Load.Failed(errorOf(it))) },
             )
         }
+    }
+
+    /** Marks in the detail page's 选集 the episodes [s] saw played through (#773). */
+    private fun syncDetailWatched(s: PlaySession) {
+        val d = detail ?: return
+        val det = d.load.valueOrNull ?: return
+        val card = det.card ?: d.card
+        if (card.source != s.source || card.id != s.id) return
+        val ids = s.watchedEpisodeIds
+        if (ids.isEmpty()) return
+        detail = d.copy(load = Load.Ready(det.copy(routes = det.routes.map { it.copy(episodes = it.episodes.withWatched(ids)) })))
     }
 
     fun selectRoute(routeId: String) { detail = detail?.copy(routeId = routeId, group = 0) }
@@ -3217,20 +3262,26 @@ class AppViewModel internal constructor(
         }
     }
 
-    fun updateSettings(transform: (TvSettings) -> TvSettings) {
+    fun updateSettings(transform: (TvSettings) -> TvSettings) = saveSettings(transform) {}
+
+    /** [then] runs once the core has the new settings. */
+    private fun saveSettings(transform: (TvSettings) -> TvSettings, then: () -> Unit) {
         val c = client ?: return
         val prev = settings
         val next = transform(prev)
         settings = next
         viewModelScope.launch {
             runCatching { c.saveSettings(next) }
-                .onSuccess { applySavedSettings(prev, it) }
+                .onSuccess { applySavedSettings(prev, it); then() }
                 .onFailure {
                     if (settings == next) settings = prev
                     showError(it)
                 }
         }
     }
+
+    /** One tap from a type-3 error to the device's own DEX engine, then [retry] what failed (#747). */
+    fun enableLocalT3(retry: () -> Unit) = saveSettings({ it.copy(tvboxLocalT3 = true) }, retry)
 
     private fun applySavedSettings(prev: TvSettings, saved: TvSettings) {
         settings = saved
@@ -3239,18 +3290,106 @@ class AppViewModel internal constructor(
             invalidateMode(Mode.TVBOX)
             refreshSources()
         }
-        if (prev.hideDouyinPicks != saved.hideDouyinPicks) {
-            if (saved.hideDouyinPicks) {
-                feeds.remove(feedKey(Mode.DOUYIN, "picks"))
-            }
-            if (mode == Mode.DOUYIN) {
-                if (saved.hideDouyinPicks && channelId == "picks") {
-                    val fallback = channels.valueOrNull?.firstOrNull { it.id == "recommend" }
-                    if (fallback != null) selectChannel(fallback, showFeed = false) else channelId = "recommend"
-                }
-                loadChannels(Mode.DOUYIN)
-            }
+        if (prev.hiddenDouyinChannels != saved.hiddenDouyinChannels) {
+            saved.hiddenDouyinChannels.forEach { feeds.remove(feedKey(Mode.DOUYIN, it)) }
+            // Reloading moves off a tab just hidden, to the first one shown.
+            if (mode == Mode.DOUYIN) loadChannels(Mode.DOUYIN)
         }
+    }
+
+    /** 抖音私信, null while closed (#703). */
+    var dm by mutableStateOf<DmUi?>(null)
+        private set
+    private var dmInboxJob: Job? = null
+    private var dmThreadJob: Job? = null
+
+    fun openDms() {
+        dm = DmUi()
+        loadDmInbox(refresh = false)
+    }
+
+    fun refreshDms() = loadDmInbox(refresh = true)
+
+    fun closeDms() {
+        dmInboxJob?.cancel()
+        dmThreadJob?.cancel()
+        dm = null
+    }
+
+    /** Reads the inbox; a failed refresh keeps the list on screen and says why. */
+    private fun loadDmInbox(refresh: Boolean) {
+        val c = client ?: return
+        dm = dm?.copy(refreshing = refresh) ?: return
+        dmInboxJob?.cancel()
+        dmInboxJob = viewModelScope.launch {
+            val r = runCatching { c.dmInbox(refresh) }
+            val cur = dm ?: return@launch
+            val shown = cur.inbox as? Load.Ready
+            dm = cur.copy(
+                inbox = r.fold({ Load.Ready(it.conversations) }, { shown ?: Load.Failed(errorOf(it)) }),
+                refreshing = false,
+            )
+            if (shown != null) r.exceptionOrNull()?.let(::showError)
+        }
+    }
+
+    fun openDmThread(conversation: DmConversation) {
+        val cur = dm ?: return
+        val inbox = (cur.inbox as? Load.Ready)?.let { ready ->
+            Load.Ready(ready.value.map { if (it.id == conversation.id) it.copy(unread = 0) else it })
+        } ?: cur.inbox
+        dm = cur.copy(inbox = inbox, thread = DmThreadUi(conversation))
+        loadDmThread(refresh = false)
+    }
+
+    fun refreshDmThread() = loadDmThread(refresh = true)
+
+    /** Back to the inbox, which reads what the conversation left (core keeps the last read for a while). */
+    fun closeDmThread() {
+        dmThreadJob?.cancel()
+        dm = dm?.copy(thread = null) ?: return
+        loadDmInbox(refresh = false)
+    }
+
+    private fun loadDmThread(refresh: Boolean) {
+        val c = client ?: return
+        val t = dm?.thread ?: return
+        dm = dm?.copy(thread = t.copy(refreshing = refresh))
+        dmThreadJob?.cancel()
+        dmThreadJob = viewModelScope.launch {
+            val r = runCatching { c.dmThread(t.conversation.id, refresh) }
+            val cur = dm ?: return@launch
+            val th = cur.thread?.takeIf { it.conversation.id == t.conversation.id } ?: return@launch
+            val shown = th.load as? Load.Ready
+            dm = cur.copy(
+                thread = th.copy(
+                    load = r.fold({ Load.Ready(it) }, { shown ?: Load.Failed(errorOf(it)) }),
+                    refreshing = false,
+                ),
+            )
+            if (shown != null) r.exceptionOrNull()?.let(::showError)
+        }
+    }
+
+    /** 抖音's tabs, hidden ones too, for 设置 to show or hide (#753). */
+    var douyinChannelCatalog by mutableStateOf<List<ChannelTab>>(emptyList())
+        private set
+
+    fun loadDouyinChannelCatalog() {
+        val c = client ?: return
+        if (douyinChannelCatalog.isNotEmpty()) return
+        viewModelScope.launch {
+            runCatching { c.allChannels(Mode.DOUYIN) }.onSuccess { douyinChannelCatalog = it }
+        }
+    }
+
+    fun toggleDouyinChannel(id: String) {
+        val next = toggleHiddenChannel(settings.hiddenDouyinChannels, douyinChannelCatalog.map { it.id }, id)
+        if (next == null) {
+            showToast("至少保留一个抖音栏目", ToastLevel.WARN)
+            return
+        }
+        updateSettings { it.copy(hiddenDouyinChannels = next) }
     }
 
     fun toggleModeVisibility(target: Mode) {

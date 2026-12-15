@@ -198,11 +198,56 @@ enum class ChannelKind {
     @SerialName("disk") DISK,
 }
 
+/** A 抖音私信 conversation as its list shows it (#703); [lastAt] is Unix ms. */
+@Serializable
+data class DmConversation(
+    val id: String,
+    val name: String = "",
+    val avatar: String = "",
+    val group: Boolean = false,
+    val lastText: String = "",
+    val lastAt: Long = 0,
+    val unread: Int = 0,
+)
+
+@Serializable
+enum class DmKind {
+    @SerialName("text") TEXT,
+    @SerialName("tip") TIP,
+    @SerialName("sticker") STICKER,
+    @SerialName("share") SHARE,
+    @SerialName("picture") PICTURE,
+}
+
+/** One 私信: [image] a sticker's, [share] the work a share opens (#703). */
+@Serializable
+data class DmMessage(
+    val kind: DmKind = DmKind.TEXT,
+    val mine: Boolean = false,
+    val sender: String = "",
+    val senderAvatar: String = "",
+    val text: String = "",
+    val image: String = "",
+    val share: MediaCard? = null,
+    val at: Long = 0,
+)
+
+@Serializable
+data class DmInbox(val conversations: List<DmConversation> = emptyList())
+
+/** A conversation's messages, oldest first. */
+@Serializable
+data class DmThread(val conversation: DmConversation, val messages: List<DmMessage> = emptyList())
+
 @Serializable
 data class ChannelTab(val id: String, val title: String, val kind: ChannelKind = ChannelKind.SHELVES)
 
 @Serializable
-data class ChannelsResponse(val channels: List<ChannelTab> = emptyList())
+data class ChannelsResponse(
+    val channels: List<ChannelTab> = emptyList(),
+    /** Every tab, hidden ones too, for 设置 to offer; only 抖音 sends it (#753). */
+    val all: List<ChannelTab> = emptyList(),
+)
 
 @Serializable
 data class FilterOption(val value: String, val label: String)
@@ -239,6 +284,8 @@ data class Episode(
     val durationSec: Int = 0,
     val url: String = "",
     val extra: JsonObject = EmptyExtra,
+    /** Played through (红果 only, #773). */
+    val watched: Boolean = false,
 )
 
 @Serializable
@@ -728,7 +775,10 @@ data class TvSettings(
     val tvboxUseProxy: Boolean = false,
     val tvboxLocalT3: Boolean = false,
     val skipLive: Boolean = false,
-    val hideDouyinPicks: Boolean = false,
+    /** 抖音 tabs, by channel id, left out of its top bar; one always stays (#753). */
+    val hiddenDouyinChannels: List<String> = emptyList(),
+    /** 抖音's search shows no 热搜 (#753). */
+    val hideDouyinHot: Boolean = false,
     @SerialName("autoNext") val autoplayNext: Boolean = true,
     @SerialName("danmaku") val danmakuEnabled: Boolean = true,
     val danmakuDensity: Float = 0.6f,
