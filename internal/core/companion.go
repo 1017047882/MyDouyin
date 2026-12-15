@@ -735,8 +735,8 @@ func extractCompanionSnapshotData(files []companion.File) ([]companion.File, com
 
 // syncCompanion brings the desktop's config, sessions and history over:
 // its files land under the TV's config dir as on the desktop, the modes
-// using them are rebuilt, and its proxy, TikTok region and blocked words
-// go into the TV's settings.
+// using them are rebuilt, and the TV imports the TikTok region and blocked
+// words. The desktop proxy only fills an empty device proxy.
 func (c *Core) syncCompanion(ctx context.Context) (syncResult, error) {
 	c.comp.syncMu.Lock()
 	defer c.comp.syncMu.Unlock()
@@ -998,18 +998,16 @@ func parseDesktopSettings(raw []byte) (companionDesktopSettings, error) {
 	}, nil
 }
 
-// applyDesktopSettings takes from the desktop's settings what the TV shares
-// with it, clearing a previously companion-managed proxy or TTS config when
-// switching to a companion without one.
+// applyDesktopSettings runs under profileMu. Even if an older manifest marks
+// the proxy as managed, sync never replaces or clears a device proxy.
 func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedProxy, clearManagedTTS bool) (bool, bool, error) {
 	patch := map[string]any{}
 	setProxy := false
 	if ds.HasSettings {
-		if ds.ProxyURL != "" {
-			patch["proxyUrl"] = ds.ProxyURL
-			setProxy = true
-		} else if clearManagedProxy {
-			patch["proxyUrl"] = ""
+		// Keep the manifest flag for the existing empty blocklist behavior.
+		setProxy = ds.ProxyURL != ""
+		if proxy := strings.TrimSpace(ds.ProxyURL); proxy != "" && strings.TrimSpace(c.env.settings.Get().ProxyURL) == "" {
+			patch["proxyUrl"] = proxy
 		}
 		if ds.TikTokRegion != "" {
 			patch["tiktokRegion"] = ds.TikTokRegion
@@ -1019,8 +1017,6 @@ func (c *Core) applyDesktopSettings(ds companionDesktopSettings, clearManagedPro
 		} else if clearManagedProxy && ds.DanmakuBlock != nil {
 			patch["danmakuBlock"] = ds.DanmakuBlock
 		}
-	} else if clearManagedProxy {
-		patch["proxyUrl"] = ""
 	}
 	if len(patch) > 0 {
 		b, _ := json.Marshal(patch)
