@@ -805,6 +805,30 @@ internal fun nextLowerLiveQuality(qualities: List<QualityOption>): QualityOption
     return if (activeIdx >= 0) qualities.getOrNull(activeIdx + 1) else qualities.getOrNull(1)
 }
 
+private val qualityLines = Regex("""(?<!\d)(\d{3,4})(?!\d)""")
+
+/** The lines a quality label names ("高清 1080P", "720p60", "normal_540_0", "4K 超清"), or null. */
+private fun qualityLinesOf(label: String): Int? {
+    qualityLines.find(label)?.let { return it.groupValues[1].toInt() }
+    val upper = label.uppercase()
+    return when {
+        "8K" in upper -> 4320
+        "4K" in upper -> 2160
+        else -> null
+    }
+}
+
+/**
+ * The finest of an on-demand title's [qualities] with fewer lines than the active one, or null when
+ * none is known to be lower. VOD lists come in each source's own order (Douyin puts 智能 first).
+ */
+internal fun lowerResolutionQuality(qualities: List<QualityOption>): QualityOption? {
+    val active = qualities.firstOrNull { it.active }?.let { qualityLinesOf(it.label) } ?: return null
+    return qualities
+        .mapNotNull { q -> qualityLinesOf(q.label)?.takeIf { it < active }?.let { q to it } }
+        .maxByOrNull { it.second }?.first
+}
+
 class AppViewModel internal constructor(
     app: Application,
     sleepScope: CoroutineScope? = null,
@@ -930,6 +954,7 @@ class AppViewModel internal constructor(
         ::onLivePlayerError,
         ::onLivePlayerStall,
         onSkip = ::skipFromNotification,
+        onVodDecodeFailure = ::onVodDecodeFailure,
     )
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
@@ -937,6 +962,8 @@ class AppViewModel internal constructor(
     var liveList by mutableStateOf<LiveList?>(null)
         private set
     private val livePreferredQualityBySource = HashMap<Mode, String>()
+    /** The on-demand quality a source plays at, this run, after a finer one failed to decode (#763). */
+    private val decodableQualityBySource = HashMap<Mode, String>()
     private var liveRecoveryRoomKey = ""
     private var liveAutoDowngradeCount = 0
     private var liveFreshReconnectAttempted = false
@@ -2015,7 +2042,23 @@ class AppViewModel internal constructor(
     fun play(request: PlayRequest, live: Boolean, startAtSec: Int? = null) {
         audioPlayerMinimized = false
         if (remote !is RemoteState.LongPlayer) intent(UiIntent.PlayLong(live))
-        resolve(request, startAtSec)
+        resolve(if (live) request else request.withDecodableQuality(), startAtSec)
+    }
+
+    private fun PlayRequest.withDecodableQuality(): PlayRequest =
+        if (quality.isNotEmpty()) this else copy(quality = decodableQualityBySource[source].orEmpty())
+
+    /** Plays the title on at a lower resolution after its stream failed to decode twice (#763). */
+    internal fun onVodDecodeFailure(): Boolean {
+        val s = playback.session ?: return false
+        val r = playback.request ?: return false
+        val next = lowerResolutionQuality(s.qualities) ?: return false
+        decodableQualityBySource[s.source] = next.id
+        val resumeSec = (playback.positionMs() / 1000).toInt()
+        showToast("当前画质无法解码，已切换至${next.label}")
+        playback.prepareSwitch(playOrigin)
+        resolve(r.copy(quality = next.id), resumeSec)
+        return true
     }
 
     private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
@@ -2268,7 +2311,9 @@ class AppViewModel internal constructor(
     /** A quality picked while playing a queue carries to the next card from the same source. */
     private fun queuedRequestFor(card: MediaCard): PlayRequest {
         val now = playback.request
-        return requestFor(card).copy(quality = now?.quality?.takeIf { now.source == card.source }.orEmpty())
+        val carried = now?.quality?.takeIf { now.source == card.source }.orEmpty()
+        val request = requestFor(card).copy(quality = carried)
+        return if (card.isLive) request else request.withDecodableQuality()
     }
 
     /** ↑/↓ in the vertical stage: a drama steps episodes, a feed steps videos. */
