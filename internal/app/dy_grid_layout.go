@@ -94,6 +94,64 @@ func (a *app) pickLayoutSelect(c *ui.Context) {
 	}
 }
 
+// gridPreview is whether 精选's covers play silent previews (#913): as
+// pickLayout has it, only under the resting pointer, or never, which leaves
+// static covers and opens no stream at all.
+type gridPreview string
+
+const (
+	gridPreviewOn    gridPreview = ""
+	gridPreviewHover gridPreview = "hover"
+	gridPreviewOff   gridPreview = "off"
+)
+
+var gridPreviews = []struct {
+	value gridPreview
+	label string
+}{{gridPreviewOn, "开启"}, {gridPreviewHover, "仅悬停预览"}, {gridPreviewOff, "关闭预览"}}
+
+// restPreview reports whether 精选's first card plays with no pointer on
+// it, the grid having the big card (hasBig).
+func (a *app) restPreview(hasBig bool) bool {
+	return a.gridPreview == gridPreviewOn && (hasBig || a.pickLayout == pickFeatured)
+}
+
+// setGridPreview sets 精选's previews to m, a value of gridPreviews; any
+// other is 开启. Leaving 开启 stops the preview playing at once.
+func (a *app) setGridPreview(m gridPreview) {
+	switch m {
+	case gridPreviewHover, gridPreviewOff:
+	default:
+		m = gridPreviewOn
+	}
+	a.gridPreview = m
+	if m == gridPreviewOn {
+		return
+	}
+	a.pickPrev.idx, a.pickPrev.hover = -1, -1
+	if len(a.pages) > 0 && a.cur() == a.picks {
+		a.fill()
+	}
+}
+
+func gridPreviewLabel(m gridPreview) string {
+	for _, o := range gridPreviews {
+		if o.value == m {
+			return o.label
+		}
+	}
+	return gridPreviews[0].label
+}
+
+func gridPreviewOf(label string) gridPreview {
+	for _, o := range gridPreviews {
+		if o.label == label {
+			return o.value
+		}
+	}
+	return gridPreviewOn
+}
+
 // 推荐's views (#907): one video at a time, or its videos as covers in the
 // grid every other list has, which plays a cover's video and steps on from it.
 const (
@@ -139,12 +197,28 @@ func (a *app) feedViewToggle(c *ui.Context) {
 	}
 }
 
-// gridLayoutRows are 精选首卡布局 and 推荐页视图 in 抖音's settings.
+// gridLayoutRows are 精选首卡布局, 精选视频自动预览, 右键视频弹出快捷预览 and
+// 推荐页视图 in 抖音's settings.
 func (a *app) gridLayoutRows(s *settingsUI) {
 	s.row("精选首卡布局", "放大突出：首个视频占两行并静音预览；自动：窄窗口统一等大；统一等大：首个视频与其他视频一样大，悬停才预览", func() {
 		s.seg("pickLayout", "精选首卡布局选择", pickLayoutLabel(a.pickLayout), pickLayoutLabels(), func(v string) {
 			a.setPickLayout(pickLayoutOf(v))
 		})
+	})
+	s.row("精选视频自动预览", "开启：按首卡布局静音预览，悬停其他视频也预览；仅悬停预览：只预览指针停留的视频；关闭预览：只显示封面，不加载任何预览视频", func() {
+		labels := make([]string, len(gridPreviews))
+		for i, o := range gridPreviews {
+			labels[i] = o.label
+		}
+		s.seg("pickPreview", "精选视频自动预览选择", gridPreviewLabel(a.gridPreview), labels, func(v string) {
+			a.setGridPreview(gridPreviewOf(v))
+		})
+	})
+	s.row("右键视频弹出快捷预览", "右键视频封面打开大图预览浮层，可旋转、镜像、复制链接和下载封面；关闭时右键弹出原有菜单", func() {
+		on := !a.dyPreview.off
+		if ui.Switch(s.c.Key("dyCoverPreview"), &on).Label(tl("右键视频弹出快捷预览开关")).Changed() {
+			a.dyPreview.off = !on
+		}
 	})
 	s.row("推荐页视图", "单视频沉浸流逐条播放；多视频网格一屏浏览多条推荐，点开后上下切换，返回回到网格", func() {
 		s.seg("feedView", "推荐页视图选择", onOff(a.feedGrid(), feedGridLabel, feedStreamLabel), []string{feedStreamLabel, feedGridLabel}, func(v string) {

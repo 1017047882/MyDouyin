@@ -455,7 +455,7 @@ func (a *app) view(c *ui.Context) {
 		if a.mode.isPlugin() {
 			a.mainVideo.off = !a.pluginPlaying() || a.settingsOpen || a.upd.dialogOpen || a.pluginModalOpen() || a.picViewer.open
 		} else {
-			a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
+			a.mainVideo.off = giftOpen || a.group.open || a.picViewer.open || a.dyPreview.open || a.upd.dialogOpen || a.loginOpen && a.login.verify && a.web.v != nil
 		}
 	}
 	if a.fq != nil && a.fq.reader.autoRead.active && a.mode != modeFanqie && !a.fqBeside() {
@@ -496,7 +496,7 @@ func (a *app) view(c *ui.Context) {
 	xmInputFocused := a.mode == modeXimalaya && a.xm != nil && a.xm.inputFocused(c)
 	pluginInputFocused := a.mode.isPlugin() && a.activePlugin() != nil && a.activePlugin().inputFocused(c)
 	collectFolderInput := a.collectFolders != nil && a.collectFolders.open && a.collectFolders.newOpen
-	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
+	modalOpen := a.quitConfirmOpen || a.settingsOpen || a.upd.dialogOpen || a.loginOpen || a.group.open || a.relations.open || a.picViewer.open || a.dyPreview.open || giftOpen || a.hgModalOpen() || a.biliModalOpen() || a.ytModalOpen() || a.rrModalOpen() || a.tvModalOpen() || a.fqModalOpen() || a.liveModalOpen() || a.xmModalOpen() || a.pluginModalOpen() || a.hubUI.open || a.dl.open || a.lv.modalOpen() && a.isShortVideo()
 	pageSearch := c.Focused(a.searchBox) || hgSearchFocused || biliSearchFocused || ytSearchFocused ||
 		rrInputFocused && c.Focused(a.rr.searchBox) || tvInputFocused && c.Focused(a.tv.searchBox) ||
 		a.mode == modeFanqie && fqInputFocused && c.Focused(a.fq.searchBox) || mlInputFocused && c.Focused(a.ml.searchBox) ||
@@ -858,6 +858,7 @@ func (a *app) view(c *ui.Context) {
 	a.settingsDialog(c)
 	a.updateDialog(c)
 	a.picViewerDialog(c) // comment pictures, of whichever mode
+	a.dyPreviewDialog(c)
 	a.downloadsDialog(c) // 抖音, TikTok and 红果's (#315)
 	if a.isShortVideo() {
 		a.commentGroupDialog(c)
@@ -1619,7 +1620,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	}
 	totalRows := nCardRows + 1 // trailing status/footer row
 	if p == a.picks {
-		a.settlePickPreview(c, hasBig || a.pickLayout == pickFeatured)
+		a.settlePickPreview(c, a.restPreview(hasBig))
 	}
 	p.gridList.KeepOffset = true
 	p.gridList.Key = func(row int) any {
@@ -1747,7 +1748,7 @@ func (a *app) cardByline(c *ui.Context, p *page, v dy.Video, size float32, weigh
 func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) ui.Element {
 	v := s.v
 	b := ui.ButtonBase(c).Column().AlignItems(ui.Stretch).Justify(ui.Start).Gap(8).FocusRing(false).Label(tl(v.Desc))
-	a.dyCoverMenu(b, v, v.Cover)
+	a.dyCoverMenu(b, p, s, v.Cover)
 	previewing := a.previews(p, i) && s.vp != nil
 	b.Children(func() {
 		cover := ui.Box(c).AspectRatio(p.covers.ratio()).Radius(10).Clip().Background(pal.well)
@@ -1817,7 +1818,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 		cover = v.WideCover
 	}
 	b := ui.ButtonBase(c).Grow(width).Basis(0).MinWidth(0).Height(height).Radius(12).Clip().Background(ui.RGB(0, 0, 0)).FocusRing(false).Label(tl(v.Desc))
-	a.dyCoverMenu(b, v, cover)
+	a.dyCoverMenu(b, p, s, cover)
 	if nativePlayer(s.vp) {
 		b.Background(ui.Color{})
 	}
@@ -1871,14 +1872,14 @@ const pickHoverDelay = 350 * time.Millisecond
 // previews reports whether p's card i plays as a preview: 精选's covers'
 // one, unless a 图文 post's, whose card shows its cover.
 func (a *app) previews(p *page, i int) bool {
-	return p == a.picks && !p.plays() && i == a.pickPrev.idx && i < len(p.list) && !p.list[i].v.IsAlbum()
+	return p == a.picks && !p.plays() && i == a.pickPrev.idx && i < len(p.list) && !p.list[i].v.IsAlbum() && a.gridPreview != gridPreviewOff
 }
 
 // hoverPick notes that the pointer is over p's card i, built this frame, and
 // comes back once it may have rested there long enough.
 func (a *app) hoverPick(c *ui.Context, p *page, i int) {
 	pv := &a.pickPrev
-	if p != a.picks {
+	if p != a.picks || a.gridPreview == gridPreviewOff {
 		return
 	}
 	pv.seen = i

@@ -218,3 +218,96 @@ func TestGridLayoutSettingsPersist(t *testing.T) {
 		t.Fatalf("reloaded: layout %q, grid %v", next.pickLayout, next.feedGrid())
 	}
 }
+
+// #913: 关闭预览 stops the big card's preview at once and plays nothing,
+// at rest or under the pointer.
+func TestGridPreviewOff(t *testing.T) {
+	t.Parallel()
+	a := picksApp(9)
+	tt := newTesterSized(a, 1100, 1400)
+	ready(t, a.picks.list[0])
+	a.sync()
+	tt.Frame()
+	if !a.picks.list[0].vp.Playing() {
+		t.Fatal("开启: the big card does not play")
+	}
+	a.setGridPreview(gridPreviewOff)
+	tt.Frame()
+	if a.picks.list[0].vp != nil || a.pickPrev.idx != -1 || tt.HasText("预览打开声音") {
+		t.Fatalf("关闭预览: card %d previews, first card's player kept %v", a.pickPrev.idx, a.picks.list[0].vp != nil)
+	}
+	for _, desc := range []string{"精选视频0", "精选视频2"} {
+		r, _ := tt.Find(desc)
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+		tt.Advance(pickHoverDelay + 50*time.Millisecond)
+		tt.Frame()
+		if a.pickPrev.idx != -1 || a.pickPrev.hover != -1 || tt.FramePending() {
+			t.Fatalf("resting on %s: card %d previews, hover %d, timer %v", desc, a.pickPrev.idx, a.pickPrev.hover, tt.FramePending())
+		}
+	}
+	for i, s := range a.picks.list {
+		if s.vp != nil || a.previews(a.picks, i) {
+			t.Fatalf("关闭预览: card %d has a player", i)
+		}
+	}
+}
+
+// #913: 仅悬停预览 keeps the big card still at rest, even 放大突出, and
+// previews the card the pointer rests on.
+func TestGridPreviewHover(t *testing.T) {
+	t.Parallel()
+	a := picksApp(9)
+	a.setGridPreview(gridPreviewHover)
+	tt := newTesterSized(a, 1100, 1400)
+	tt.Frame()
+	tt.Advance(pickHoverDelay + 50*time.Millisecond)
+	tt.Frame()
+	if a.pickPrev.idx != -1 || cardWidth(t, tt, "精选视频0") < 1.5*cardWidth(t, tt, "精选视频1") {
+		t.Fatalf("仅悬停预览 at rest: card %d previews", a.pickPrev.idx)
+	}
+	for i, desc := range []string{"精选视频0", "精选视频2"} {
+		r, _ := tt.Find(desc)
+		tt.Move(r.X+r.W/2, r.Y+r.H/2)
+		tt.Frame()
+		tt.Advance(pickHoverDelay + 50*time.Millisecond)
+		tt.Frame()
+		if want := i * 2; a.pickPrev.idx != want {
+			t.Fatalf("resting on %s: card %d previews, want %d", desc, a.pickPrev.idx, want)
+		}
+	}
+	tt.Move(4, 1380)
+	tt.Frame()
+	tt.Advance(pickHoverDelay + 50*time.Millisecond)
+	tt.Frame()
+	if a.pickPrev.idx != -1 {
+		t.Fatalf("the pointer gone: card %d previews", a.pickPrev.idx)
+	}
+}
+
+// #913, #917: 精选视频自动预览 and 右键视频弹出快捷预览 are in 抖音's settings,
+// 开启 and on by default, and kept for the next launch.
+func TestGridPreviewSettingsPersist(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "settings.json")
+	a := fullDouyinDockApp(t, true)
+	a.loadSettings(file)
+	if a.gridPreview != gridPreviewOn || a.dyPreview.off {
+		t.Fatalf("defaults: preview %q, quick preview off %v", a.gridPreview, a.dyPreview.off)
+	}
+	tt := newTesterSized(a, 1280, 900)
+	a.openModeSettings(modeDouyin)
+	tt.Frame()
+	for _, label := range []string{"仅悬停预览", "右键视频弹出快捷预览开关"} {
+		clickScrolled(t, tt, label)
+		tt.Frame()
+	}
+	if a.gridPreview != gridPreviewHover || !a.dyPreview.off {
+		t.Fatalf("after settings: preview %q, quick preview off %v", a.gridPreview, a.dyPreview.off)
+	}
+	flushTestSettings(t, a)
+	next := fullDouyinDockApp(t, true)
+	next.loadSettings(file)
+	if next.gridPreview != gridPreviewHover || !next.dyPreview.off {
+		t.Fatalf("reloaded: preview %q, quick preview off %v", next.gridPreview, next.dyPreview.off)
+	}
+}

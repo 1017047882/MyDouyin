@@ -410,6 +410,9 @@ type app struct {
 	searchSingle bool        // Douyin search layout for this session
 	searchInline *slot       // the one result playing inside the list
 
+	gridPreview gridPreview    // whether 精选's covers preview at rest, on hover or never (#913)
+	dyPreview   dyCoverPreview // the cover a right click opens large (#917)
+
 	picks, feed  *page                    // the roots: 精选's covers, 推荐's videos one by one
 	home         *page                    // 引力场: centered search with orbiting covers
 	launchPage   string                   // the root 抖音 opens on at launch, a value of launchPages (#257)

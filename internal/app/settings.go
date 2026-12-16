@@ -76,8 +76,10 @@ type settings struct {
 	DockOrder             []string      `json:"dockOrder,omitempty"`   // Douyin's sidebar order by dyDockID; nil for default (#449)
 	HiddenDock            []string      `json:"hiddenDock,omitempty"`  // Douyin's hidden sidebar entries (#449)
 	HiddenDouyinPickTabs  []int         `json:"hiddenDouyinPickTabs,omitempty"`
-	PickLayout            string        `json:"pickLayout,omitempty"` // 精选's first card: "" big, "auto" or "uniform" (#906)
-	FeedView              string        `json:"feedView,omitempty"`   // 推荐: "" one video at a time, "grid" as covers (#907)
+	PickLayout            string        `json:"pickLayout,omitempty"`        // 精选's first card: "" big, "auto" or "uniform" (#906)
+	FeedView              string        `json:"feedView,omitempty"`          // 推荐: "" one video at a time, "grid" as covers (#907)
+	PickPreview           string        `json:"pickPreview,omitempty"`       // 精选's previews: "" on, "hover" or "off" (#913)
+	DyCoverPreviewOff     bool          `json:"dyCoverPreviewOff,omitempty"` // a right click on a Douyin cover opens its menu, not the preview (#917)
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
@@ -284,6 +286,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.HiddenDock, other.HiddenDock) &&
 		slices.Equal(s.HiddenDouyinPickTabs, other.HiddenDouyinPickTabs) &&
 		s.PickLayout == other.PickLayout && s.FeedView == other.FeedView &&
+		s.PickPreview == other.PickPreview && s.DyCoverPreviewOff == other.DyCoverPreviewOff &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
@@ -662,6 +665,8 @@ func (a *app) loadSettings(file string) {
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
 	a.setHiddenPickTabs(s.HiddenDouyinPickTabs)
 	a.setPickLayout(pickLayout(s.PickLayout))
+	a.setGridPreview(gridPreview(s.PickPreview))
+	a.dyPreview.off = s.DyCoverPreviewOff
 	if s.FeedView != a.saved.FeedView { // read anew, as a restored backup is: the view it had before stays otherwise
 		a.setFeedGrid(s.FeedView == "grid")
 	}
@@ -976,6 +981,8 @@ func (a *app) current() settings {
 		HiddenDock:            hiddenDock,
 		HiddenDouyinPickTabs:  slices.Clone(a.hiddenPickTabs),
 		PickLayout:            string(a.pickLayout),
+		PickPreview:           string(a.gridPreview),
+		DyCoverPreviewOff:     a.dyPreview.off,
 		FeedView:              onOff(a.feedGrid(), "grid", ""),
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
