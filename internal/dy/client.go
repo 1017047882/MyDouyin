@@ -2509,7 +2509,7 @@ type Comment struct {
 
 // comment is a comment as the lists give it.
 type comment struct {
-	CID   string
+	CID   flexID
 	Text  string
 	Extra []commentExtra `json:"text_extra"`
 	User  struct {
@@ -2533,7 +2533,7 @@ type comment struct {
 }
 
 func (x comment) comment() Comment {
-	cm := Comment{ID: x.CID, Author: x.User.Nickname, AuthorID: x.User.SecUID, Avatar: x.User.Avatar.first(), Text: x.Text, Place: x.Place,
+	cm := Comment{ID: string(x.CID), Author: x.User.Nickname, AuthorID: x.User.SecUID, Avatar: x.User.Avatar.first(), Text: x.Text, Place: x.Place,
 		ReplyTo: x.ReplyTo, ReplyToID: x.ReplyToSecUID,
 		Likes: x.Likes, Replies: x.Replies, Time: time.Unix(x.Time, 0), Liked: x.Digged != 0, Links: x.links()}
 	for _, im := range x.Images {
@@ -2910,8 +2910,11 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 				Digg      struct {
 					Type    int          `json:"digg_type"` // 1 a video, 3 a comment
 					From    []noticeUser `json:"from_user"`
-					Comment struct{ Text string }
-					Aweme   struct{ Desc string }
+					Comment noticeComment
+					Aweme   struct {
+						ID   flexID `json:"aweme_id"`
+						Desc string
+					}
 				}
 				Comment struct {
 					Type      int    `json:"comment_type"` // 2 a reply
@@ -2957,7 +2960,11 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 				}
 				n.Action, n.Text = "赞了你的作品", x.Digg.Aweme.Desc
 				if x.Digg.Type == 3 {
-					n.Action, n.Text = "赞了你的评论", x.Digg.Comment.Text
+					cm := x.Digg.Comment
+					n.Action, n.Text = "赞了你的评论", cm.Text
+					n.VideoID = noticeID(x.VideoID, cm.VideoID, x.Digg.Aweme.ID)
+					n.CommentID = noticeID(cm.CID, cm.CommentID, x.CommentID)
+					n.RootCommentID = noticeID(cm.ReplyID)
 				}
 			case 31:
 				n.Kind = NoticeComment

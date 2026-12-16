@@ -6061,7 +6061,8 @@ func noticeRows(ns []dy.Notice, kind dy.NoticeKind) []noticeRow {
 		}
 		last := len(rows) - 1
 		if n.Kind != dy.NoticeLike || last < 0 || rows[last].Kind != dy.NoticeLike ||
-			rows[last].VideoID != n.VideoID || rows[last].Action != n.Action || rows[last].Text != n.Text {
+			rows[last].VideoID != n.VideoID || rows[last].CommentID != n.CommentID ||
+			rows[last].Action != n.Action || rows[last].Text != n.Text {
 			rows, seen, last = append(rows, noticeRow{Notice: n}), map[string]bool{}, last+1
 		}
 		if n.Kind != dy.NoticeLike {
@@ -6130,7 +6131,7 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 							if it.VideoID == "" {
 								return
 							}
-							comment := it.Kind == dy.NoticeComment && it.CommentID != ""
+							comment := it.CommentID != ""
 							label := onOff(comment, "查看评论", "查看视频")
 							v := ui.ButtonBase(c.Key("video")).FocusRing(false).Cursor(ui.CursorPointer).Label(tl(label))
 							v.Children(func() {
