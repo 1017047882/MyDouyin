@@ -622,6 +622,10 @@ private val SheetSpring = spring<Float>(dampingRatio = 0.86f, stiffness = 520f)
 
 /** Pull distance (fraction of the sheet's height) or fling speed that dismisses a dragged sheet. */
 private const val SHEET_DISMISS_FRACTION = 0.28f
+
+/** A player's sheet lets the picture show faintly through; 85% of the popover keeps its text at full contrast (#882). */
+@Composable
+internal fun overVideoSheetColor(): Color = MyDouyinColors.current.surfacePopover.copy(alpha = 0.85f)
 private val SheetDismissVelocity = 1100.dp
 
 /**

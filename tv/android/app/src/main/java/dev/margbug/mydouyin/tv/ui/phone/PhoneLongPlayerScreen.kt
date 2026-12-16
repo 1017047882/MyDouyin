@@ -121,12 +121,14 @@ import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlaySession
 import dev.margbug.mydouyin.tv.core.SeekPreview
+import dev.margbug.mydouyin.tv.core.TapToPause
 import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.player.DanmakuLayer
 import dev.margbug.mydouyin.tv.player.LiveGridMode
 import dev.margbug.mydouyin.tv.player.LiveTile
 import dev.margbug.mydouyin.tv.player.MultiLivePlayerPool
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.StageTap
 import dev.margbug.mydouyin.tv.player.SubtitleLayer
 import dev.margbug.mydouyin.tv.player.TouchLock
 import dev.margbug.mydouyin.tv.player.TouchLockLayer
@@ -134,6 +136,7 @@ import dev.margbug.mydouyin.tv.player.TouchPlayerOrientation
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
 import dev.margbug.mydouyin.tv.player.activeChapterIndex
 import dev.margbug.mydouyin.tv.player.drawChapterMarks
+import dev.margbug.mydouyin.tv.player.longStageTap
 import dev.margbug.mydouyin.tv.player.playerWheel
 import dev.margbug.mydouyin.tv.player.SeekPreviewThumb
 import dev.margbug.mydouyin.tv.player.seekBarInput
@@ -463,11 +466,18 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                             pb = pb,
                             live = state.live,
                             fullscreen = fullscreen,
-                            onTap = {
-                                // iOS: a tap plays or pauses; pausing brings the controls up, playing hides them.
-                                pb.togglePlayPause()
-                                hud = pb.player?.playWhenReady != true
-                                if (hud) hudTick++
+                            tapToPause = vm.settings.tapToPause,
+                            onTap = { action ->
+                                when (action) {
+                                    // iOS: pausing brings the controls up, playing hides them.
+                                    StageTap.PLAY_PAUSE -> {
+                                        pb.togglePlayPause()
+                                        hud = pb.player?.playWhenReady != true
+                                        if (hud) hudTick++
+                                    }
+                                    StageTap.TOGGLE_CONTROLS -> if (hud) hud = false else pokeHud()
+                                    else -> Unit
+                                }
                             },
                             onSwipe = { swipe ->
                                 when (swipe) {
@@ -630,8 +640,8 @@ private fun ScrubPill(s: ScrubState, preview: SeekPreview?, frameWidth: Dp, modi
 }
 
 /**
- * Every stage gesture of the iOS player: a tap plays or pauses, a double tap at either side seeks
- * 10 s, a press held 300 ms plays 2×, a horizontal pan scrubs, the left and right edges' vertical
+ * Every stage gesture of the iOS player: taps follow [longStageTap] (the 暂停手势 tap plays or pauses, a double
+ * tap at either side seeks 10 s), a press held 300 ms plays 2×, a horizontal pan scrubs, the left and right edges' vertical
  * pans set brightness and volume, and the middle's vertical swipe enters, leaves or closes.
  */
 @Composable
@@ -639,7 +649,8 @@ private fun BoxScope.StageGestureLayer(
     pb: PlaybackController,
     live: Boolean,
     fullscreen: Boolean,
-    onTap: () -> Unit,
+    tapToPause: TapToPause,
+    onTap: (StageTap) -> Unit,
     onSwipe: (StageSwipe) -> Unit,
     onScrub: (ScrubState?) -> Unit,
     onTick: () -> Unit,
@@ -649,6 +660,7 @@ private fun BoxScope.StageGestureLayer(
     val context = LocalContext.current
     val density = LocalDensity.current
     val tap by rememberUpdatedState(onTap)
+    val mode by rememberUpdatedState(tapToPause)
     val swipe by rememberUpdatedState(onSwipe)
     val scrubTo by rememberUpdatedState(onScrub)
     val tick by rememberUpdatedState(onTick)
@@ -688,16 +700,22 @@ private fun BoxScope.StageGestureLayer(
                     }
                     2 -> {
                         val delta = if (live) 0 else doubleTapSeekDelta(xf)
-                        if (delta == 0) {
-                            tap()
+                        val single = longStageTap(double = false, mode, delta)
+                        val double = longStageTap(double = true, mode, delta)
+                        if (double == StageTap.NONE) {
+                            tap(single)
                             return@awaitEachGesture
                         }
                         val second = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) { awaitFirstDown(requireUnconsumed = false) }
                         if (second == null) {
-                            tap()
+                            tap(single)
                             return@awaitEachGesture
                         }
                         second.consume()
+                        if (double != StageTap.SEEK) {
+                            tap(double)
+                            return@awaitEachGesture
+                        }
                         pb.seekBy(delta)
                         ripple = delta to ((ripple?.second ?: 0) + 1)
                         tick()

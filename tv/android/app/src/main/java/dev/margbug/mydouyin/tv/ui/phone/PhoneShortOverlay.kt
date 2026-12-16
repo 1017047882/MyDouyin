@@ -70,6 +70,7 @@ import dev.margbug.mydouyin.tv.player.PlaybackController
 import dev.margbug.mydouyin.tv.ui.designsystem.AvatarBadgeView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneBottomSheet
+import dev.margbug.mydouyin.tv.ui.designsystem.overVideoSheetColor
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneChip
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcon
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
@@ -434,22 +435,18 @@ internal fun DramaBar(total: Int, onEpisodes: () -> Unit, onDetail: () -> Unit, 
     }
 }
 
-/** The binge player's frosted top capsule: title | 第 X / Y 集 ⌄, opening the episode sheet. */
+/** The binge player's episode under the drama's title: 第 X / Y 集 ⌄, opening the episode sheet. */
 @Composable
-internal fun BingeCapsule(title: String, episode: Int, total: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
+internal fun EpisodeTag(episode: Int, total: Int, onClick: () -> Unit, modifier: Modifier = Modifier) {
     Row(
-        modifier.clip(CircleShape).background(Color(0x66000000)).border(0.5.dp, Color(0x33FFFFFF), CircleShape)
+        modifier.clip(CircleShape).background(Color(0x33FFFFFF))
             .semantics { contentDescription = "选集" }
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
+            .padding(horizontal = 10.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        if (title.isNotBlank()) {
-            PhoneText(title, Modifier.widthIn(max = 160.dp), style = PhoneTypography.label.copy(fontSize = 13.sp), color = Color.White, maxLines = 1)
-            Box(Modifier.width(0.5.dp).height(12.dp).background(Color(0x4DFFFFFF)))
-        }
-        PhoneText("第 $episode / $total 集", style = PhoneTypography.label.copy(fontSize = 13.sp, fontFeatureSettings = "tnum"), color = Color.White, maxLines = 1)
+        PhoneText("第 $episode / $total 集", style = onVideo(PhoneTypography.label.copy(fontSize = 13.sp, fontFeatureSettings = "tnum")), maxLines = 1)
         PhoneIcon(PhoneIcons.ChevronDown, null, Modifier.size(12.dp), tint = Color.White)
     }
 }
@@ -518,7 +515,7 @@ internal fun PhoneShortMoreSheet(
     onDismiss: () -> Unit,
 ) {
     val tokens = MyDouyinColors.current
-    PhoneBottomSheet(onDismiss = onDismiss) {
+    PhoneBottomSheet(onDismiss = onDismiss, containerColor = overVideoSheetColor()) {
         val sheet = this
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
