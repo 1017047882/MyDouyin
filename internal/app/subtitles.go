@@ -336,7 +336,7 @@ func (a *app) slotAISubSource(s *slot) aisub.StreamSource {
 		Headers:  opts.Headers,
 		Client:   opts.Client,
 		Live:     s.v.Live != nil,
-		Duration: s.v.Duration,
+		Duration: slotDuration(s),
 		Media:    s.live,
 	}
 }
