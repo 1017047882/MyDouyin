@@ -220,6 +220,7 @@ type page struct {
 	grid         bool
 	playing      bool   // a grid page playing its idx
 	liveOnly     bool   // dedicated 直播 page: never filtered by skipLive
+	dmShares     bool   // shares from one conversation occupy a single back-stack entry
 	watchHistory bool   // newest first, with any local live history at the front
 	allowLive    bool   // keep live rooms even when skipLive is on (e.g. 观看历史)
 	sheetAway    *sheet // the panel the live room at idx put away: the next video opens it again (#29)
@@ -1129,13 +1130,27 @@ func (a *app) sendDirectMessage(d *dms) {
 	}()
 }
 
-// playShare opens what a message shares: at once once read, else when it is.
+// playShare keeps the first occurrence of each work in chat order.
 func (a *app) playShare(d *dms, s dy.Share) {
-	if v := d.works[s.ID]; v.ID != "" {
-		a.open(&page{title: "视频", done: true, list: []*slot{{v: v}}})
-		return
+	p := &page{title: "视频", done: true, dmShares: true}
+	seen := make(map[string]bool)
+	for _, m := range d.chats[d.open].Msgs {
+		id := m.Share.ID
+		if id == "" || seen[id] {
+			continue
+		}
+		seen[id] = true
+		if id == s.ID {
+			p.idx = len(p.list)
+		}
+		item := &slot{v: d.works[id]}
+		if item.v.ID == "" {
+			item.v = dy.Video{ID: id, Cover: m.Share.Cover}
+			item.resolve = a.c.Video
+		}
+		p.list = append(p.list, item)
 	}
-	a.openVideoByID(s.ID, a.c.Video)
+	a.open(p)
 }
 
 // openDMs shows the direct messages, in the place of the comments and the
@@ -3587,6 +3602,10 @@ func (a *app) escape() {
 		a.setFullScreen(false)
 		return
 	}
+	if a.dms != nil && !a.dms.emojiOpen && a.cur().dmShares {
+		a.back()
+		return
+	}
 	if a.dms != nil && a.dms.open >= 0 {
 		if a.dms.emojiOpen {
 			a.dms.emojiOpen = false
@@ -4066,16 +4085,20 @@ func (a *app) hold(s *slot) {
 func (a *app) open(p *page) {
 	a.mentionSeq++
 	old := a.cur()
-	old.paused = a.paused
-	if old.plays() && old.idx < len(old.list) {
-		a.hold(old.list[old.idx])
+	if old.dmShares && p.dmShares {
+		a.pages[len(a.pages)-1] = p
+	} else {
+		old.paused = a.paused
+		if old.plays() && old.idx < len(old.list) {
+			a.hold(old.list[old.idx])
+		}
+		a.pages = append(a.pages, p)
 	}
 	for _, s := range old.list {
 		if s != a.held {
 			a.release(s)
 		}
 	}
-	a.pages = append(a.pages, p)
 	a.sheet = nil
 	a.barMoreOpen = false
 	a.chaptersOpen = false
@@ -4412,6 +4435,10 @@ func (a *app) back() {
 	}
 	if len(a.pages) == 1 {
 		return
+	}
+	if a.cur().dmShares && a.dms != nil {
+		a.closeChat(a.dms)
+		a.dms = nil
 	}
 	for _, s := range a.cur().list {
 		a.release(s)
