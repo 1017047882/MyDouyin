@@ -91,6 +91,7 @@ func TestHEIFCoverBrands(t *testing.T) {
 }
 
 func TestHEIFCoverNegotiation(t *testing.T) {
+	trustImageHosts(t)
 	cover := heicCover(t)
 	c := hgCoverCore(t, cover)
 	hongguo := hongguoCardCover(t, c)
@@ -140,6 +141,7 @@ func TestHEIFCoverNegotiation(t *testing.T) {
 
 // A cover that is not HEIF is served as it is, even to a JPEG-only client.
 func TestNonHEIFCoverUnchanged(t *testing.T) {
+	trustImageHosts(t)
 	var jpegIn bytes.Buffer
 	if err := jpeg.Encode(&jpegIn, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
 		t.Fatal(err)
@@ -153,6 +155,7 @@ func TestNonHEIFCoverUnchanged(t *testing.T) {
 }
 
 func TestImageProxySplitRoutingDomesticDirectOverseasProxied(t *testing.T) {
+	trustImageHosts(t)
 	var jpegIn bytes.Buffer
 	if err := jpeg.Encode(&jpegIn, image.NewRGBA(image.Rect(0, 0, 4, 4)), nil); err != nil {
 		t.Fatal(err)
