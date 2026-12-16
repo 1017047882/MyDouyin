@@ -380,6 +380,7 @@ type dmField struct {
 	carryAnchor   bool      // carried bullets were just anchored at a seek target and await forward playback
 	wallAt        time.Time // frame clock of the previous danmakuLayer paint (zero outside layer)
 	wallMove      bool      // whether playback was moving at wallAt
+	wallRate      float64   // playback rate at wallAt
 }
 
 // resetLayout clears transient lane assignments, repeat folds, held comments,
@@ -1192,7 +1193,9 @@ func flyDanmakuBulletsByRate[D any](a *app, f *dmField, list []D, key func(D) dm
 				wallDt := max(0, wallNow.Sub(f.wallAt))
 				var expected time.Duration
 				if wallMoving || f.wallMove {
-					rate := playRate
+					// A boost can end just before paint. The elapsed interval
+					// may have played entirely at the previous rate.
+					rate := max(playRate, f.wallRate)
 					if rate <= 0 {
 						rate = 1
 					}
@@ -1425,6 +1428,7 @@ func flyDanmakuBulletsByRate[D any](a *app, f *dmField, list []D, key func(D) dm
 	if !wallNow.IsZero() {
 		f.wallAt = wallNow
 		f.wallMove = wallMoving
+		f.wallRate = playRate
 	}
 	if len(f.lane) > dmPruneLaneLimit || len(f.repeat) > dmPruneRepeatLimit {
 		f.prune(at, flightDur)
