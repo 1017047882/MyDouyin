@@ -4785,6 +4785,9 @@ func (a *app) moreMenu(c *ui.Context, anchor ui.Element, s *slot) {
 					a.sendVideoFeedback(s, feedbackNotInterested)
 				}
 			}
+			if s.v.AuthorID != "" && menuItem(c, iconEyeOff, "屏蔽该作者").Clicked() {
+				a.dyBlockAuthor(s.v)
+			}
 		}
 		label, ic := onOff(s.v.IsAlbum(), "保存全部图片到「下载」", "下载到「下载」文件夹"), iconDownload
 		if s.v.Live != nil { // a stream has no file to keep
