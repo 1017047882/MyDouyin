@@ -147,6 +147,7 @@ import dev.margbug.mydouyin.tv.ui.LocalFillsScreen
 import dev.margbug.mydouyin.tv.ui.SleepTimerPreset
 import dev.margbug.mydouyin.tv.ui.sleepTimerButtonLabel
 import dev.margbug.mydouyin.tv.ui.designsystem.LocalOnAccent
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackRulesEffect
 import dev.margbug.mydouyin.tv.ui.designsystem.MediaArtworkView
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinColors
 import dev.margbug.mydouyin.tv.ui.designsystem.MyDouyinRadius
@@ -410,6 +411,8 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
         if (landscape && !tablet) pb.manualLandscape = false
     }
     BackHandler(enabled = fullscreen && sheet == null) { exitFullscreen() }
+    // iOS: no swipe back in landscape or full screen, nor under a sheet.
+    PhoneSwipeBackRulesEffect(blocked = fullscreen || landscape || sheet != null || pip?.inPip == true)
 
     if (pip?.inPip == true) {
         Box(Modifier.fillMaxSize().background(Color.Black)) { TouchPlayerSurface(pb, Modifier.fillMaxSize()) }

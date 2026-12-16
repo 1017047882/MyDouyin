@@ -65,6 +65,7 @@ import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
@@ -116,7 +117,9 @@ import dev.margbug.mydouyin.tv.ui.Cover
 import dev.margbug.mydouyin.tv.ui.LocalCoverUrl
 import dev.margbug.mydouyin.tv.ui.Load
 import dev.margbug.mydouyin.tv.ui.ShortDrawerTab
+import dev.margbug.mydouyin.tv.ui.designsystem.LocalPhoneSwipeBack
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcon
+import dev.margbug.mydouyin.tv.ui.designsystem.PhoneSwipeBackRulesEffect
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneIcons
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneText
 import dev.margbug.mydouyin.tv.ui.designsystem.PhoneTypography
@@ -305,6 +308,19 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     }
     LaunchedEffect(vm.playbackQueue?.index, card) { slide.follow() }
 
+    // The pushed feed follows a swipe back (iOS: 44pt edge, or anywhere the page leaves the drag),
+    // except in clean screen, while scrubbing, under its drawer or options, or from the scrubber zone.
+    val swipeBack = !host.embedded && LocalPhoneSwipeBack.current != null
+    val bottomGuardPx = with(LocalDensity.current) { SHORT_SWIPE_BACK_BOTTOM_GUARD.toPx() }
+    if (swipeBack) {
+        val outsideScrubber = { at: Offset -> at.y < slide.height - bottomGuardPx }
+        PhoneSwipeBackRulesEffect(
+            blocked = clean || scrubMs != null || drawer || options || !gestures,
+            shouldBegin = outsideScrubber,
+            allowFullWidth = outsideScrubber,
+        )
+    }
+
     BoxWithConstraints(
         Modifier.fillMaxSize().background(Color.Black).then(slots.wheel { scrubMs != null })
             .then(
@@ -314,7 +330,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                         setClean(out)
                     },
                     onCreator = if (canOpenCreatorPage(session, card)) vm::openCurrentPlayerCreator else null,
-                    onBack = host.back,
+                    // The swipe-back container moves the page with the finger instead.
+                    onBack = if (swipeBack) null else host.back,
                 ),
             ),
     ) {
@@ -503,6 +520,9 @@ private fun Modifier.feedEdgeGestures(
         if (fromLeft && dx > swipe) onBack?.invoke()
     }
 }
+
+/** iOS `isPointInBottomScrubberZone`: a swipe back never starts over the bottom scrubber. */
+private val SHORT_SWIPE_BACK_BOTTOM_GUARD = 96.dp
 
 private const val CLEAN_ENTER_ZOOM = 1.15f
 private const val CLEAN_EXIT_ZOOM = 0.88f
