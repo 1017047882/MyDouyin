@@ -457,6 +457,8 @@ data class PlaySession(
     val actions: PlayActions = PlayActions(),
     val nextCard: MediaCard? = null,
     val videoCodec: String = "",
+    /** Where the seek preview frames come from ([SeekPreview]), "" when there are none (#861). */
+    val seekPreviewEndpoint: String = "",
 ) {
     val streamKind: StreamType
         get() = when (streamType.lowercase()) {
@@ -755,6 +757,48 @@ val MediaCard.hongguoSubscribeItemId: String
 
 @Serializable
 data class DanmakuPage(val items: List<DanmakuItem> = emptyList())
+
+/**
+ * A video's seek preview (#861): [count] frames of [width]×[height] laid out [cols]×[rows] to a
+ * sprite sheet, the sheets at [sheets] in order. A moment's frame is the last of [timesMs] at or
+ * before it, or with [timesMs] empty the one every [intervalMs].
+ */
+@Serializable
+data class SeekPreview(
+    val sheets: List<String> = emptyList(),
+    val count: Int = 0,
+    val cols: Int = 0,
+    val rows: Int = 0,
+    val width: Int = 0,
+    val height: Int = 0,
+    val intervalMs: Long = 0,
+    val timesMs: List<Long> = emptyList(),
+) {
+    /** The frame for [positionMs]: its sheet and its box in the sheet's pixels; null where there is none. */
+    fun frameAt(positionMs: Long): SeekFrame? {
+        if (count <= 0 || cols <= 0 || rows <= 0 || width <= 0 || height <= 0) return null
+        val i = when {
+            timesMs.isNotEmpty() -> {
+                var lo = 0
+                var hi = timesMs.size // first index whose time is past positionMs
+                while (lo < hi) {
+                    val mid = (lo + hi) ushr 1
+                    if (timesMs[mid] > positionMs) hi = mid else lo = mid + 1
+                }
+                lo - 1
+            }
+            intervalMs > 0 -> (positionMs / intervalMs).toInt()
+            else -> return null
+        }.coerceIn(0, count - 1)
+        val perSheet = cols * rows
+        val sheet = sheets.getOrNull(i / perSheet)?.takeIf { it.isNotEmpty() } ?: return null
+        val k = i % perSheet
+        return SeekFrame(sheet, k % cols * width, k / cols * height, width, height, cols * width)
+    }
+}
+
+/** One seek preview frame: [x], [y], [width], [height] in pixels of a [sheetWidth]-wide sheet at [url]. */
+data class SeekFrame(val url: String, val x: Int, val y: Int, val width: Int, val height: Int, val sheetWidth: Int)
 
 @Serializable
 data class HistoryResponse(val items: List<MediaCard> = emptyList())

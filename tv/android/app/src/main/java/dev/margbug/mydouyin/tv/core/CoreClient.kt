@@ -217,6 +217,9 @@ class CoreClient(
         return get<DanmakuPage>(url).items
     }
 
+    /** Fetches a session's seek preview frames from its [PlaySession.seekPreviewEndpoint] (#861). */
+    suspend fun seekPreview(endpoint: String): SeekPreview = get(resolve(endpoint).newBuilder())
+
     suspend fun subtitleText(url: String): String = text(resolve(url))
 
     /** Opens a live danmaku stream; the caller closes the returned socket. */
