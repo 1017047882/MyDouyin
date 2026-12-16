@@ -393,6 +393,9 @@ func (a *app) hgSuspend() {
 		if a.hg.player != nil {
 			hp := a.hg.player
 			a.hgCheckpoint(true)
+			if hp.pl.vp != nil && !hp.finished {
+				hp.resume = hp.currentPos()
+			}
 			hp.releasePlayer()
 			hp.closePrefetch()
 		}
@@ -831,7 +834,7 @@ func (a *app) xmClose() {
 // releasing active media from the outgoing mode and lazily initializing the target mode.
 func (a *app) switchMode(next appMode) {
 	returningToBili := next == modeBili && a.mode != modeBili
-	a.switchMainMode(next)
+	a.changeMainMode(next, true)
 	if returningToBili && a.biliMultiWindow() && !a.settingsSave.biliFocusMainOnReturn {
 		if bw := a.bili.recentWindow(); bw != nil {
 			focusBiliOSWindow(bw)
@@ -841,8 +844,15 @@ func (a *app) switchMode(next appMode) {
 
 // Explicit navigation (browse, search, downloads) keeps the main window in front.
 func (a *app) switchMainMode(next appMode) {
+	a.changeMainMode(next, false)
+}
+
+func (a *app) changeMainMode(next appMode, returning bool) {
 	a.brandMenuOpen = false
 	if next == a.mode && (!next.isPlugin() || a.resolvePluginID(next) == a.activePluginID) {
+		if !returning {
+			a.applyModeStage(modeMemory{})
+		}
 		return
 	}
 	if next == modeTikTok && a.ensureTikTokClient() == nil {
@@ -859,9 +869,7 @@ func (a *app) switchMainMode(next appMode) {
 	if a.liveChat != nil {
 		a.liveChat.gifts.open = false
 	}
-	if a.theater || a.fullScreen() {
-		a.setFullScreen(false)
-	}
+	a.rememberModeStage()
 
 	out := a.mode
 	if a.split.on && next == a.split.side { // 分屏: the side's mode comes here, this one goes beside it
@@ -903,7 +911,7 @@ func (a *app) switchMainMode(next appMode) {
 		a.win.SetTitle(tl(a.windowTitle()))
 	}
 	a.syncSplitWindowTitle()
-	a.enterMode(next)
+	a.resumeMainMode(next, returning)
 	if a.isShortVideo() && len(a.pages) > 0 {
 		a.paused = a.cur().paused
 		a.fill()
@@ -1468,6 +1476,10 @@ func (a *app) enterMode(m appMode) {
 	case modeBili:
 		a.ensureBili()
 		a.biliEnsureActiveLoaded()
+		if lp := a.bili.live; a.biliLivePlaying() && lp != nil && lp.pl.vp == nil && !lp.loading {
+			a.biliLoadLiveStream(lp)
+			a.biliConnectLiveWS(lp)
+		}
 	case modeYouTube:
 		a.ensureYT()
 		a.ytEnsureActiveLoaded()

@@ -140,7 +140,7 @@ func (a *app) playLocalDownloadedVideo(dst, title, author string) {
 		a.yt.downloadsOpen = false
 	}
 	if !a.isShortVideo() {
-		a.switchMode(modeDouyin)
+		a.switchMainMode(modeDouyin)
 	}
 	info, _ := os.Stat(dst)
 	var size int64

@@ -205,6 +205,7 @@ func (f *biliCommentFeed) find(rpid int64) *bili.Comment {
 type biliPlayer struct {
 	owner     *biliWindow // non-nil when hosted in an independent multi-window video window (#541)
 	video     bili.Video
+	localPath string
 	frames    *media.Frames // the seek preview's frames of part framesCID (videoshot), nil until they came
 	framesCID int64         // the part frames are for, or are being asked for
 	detail    bili.VideoDetail
@@ -1419,7 +1420,9 @@ func (a *app) biliEnsurePlayerResumed() {
 	if bp.pl.vp != nil || bp.loading || bp.detailLoading || bp.errMsg != "" || bp.finished || (bp.pgc != nil && !bp.pgcStarted) {
 		return
 	}
-	if cid := bp.currentCID(); cid > 0 {
+	if bp.localPath != "" {
+		a.biliOpenLocalStream(b, bp)
+	} else if cid := bp.currentCID(); cid > 0 {
 		a.biliLoadStream(bp, cid, bp.resume)
 	}
 }

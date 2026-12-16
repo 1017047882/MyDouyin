@@ -1368,13 +1368,17 @@ func (a *app) biliPlayLocalFile(dst, title, author, bvid string) {
 		b.stack = append(b.stack, p)
 	}
 	b.player = bp
+	bp.localPath = dst
+	a.biliOpenLocalStream(b, bp)
+}
 
+func (a *app) biliOpenLocalStream(b *biliApp, bp *biliPlayer) {
 	ctx, cancel := context.WithCancel(context.Background())
 	bp.cancel = cancel
 	bp.loading = true
 	bp.loadGen++
 	gen := bp.loadGen
-	playURL := a.lv.files.playURL(dst)
+	playURL := a.lv.files.playURL(bp.localPath)
 	native := a.win != nil && media.NativeAvailable
 	openFn := a.biliStreamOpener("")
 	pauseOnOpen := a.pauseOnOpen()
@@ -1403,6 +1407,9 @@ func (a *app) biliPlayLocalFile(dst, title, author, bvid string) {
 				speed = 1
 			}
 			bp.applySpeed(speed)
+			if bp.resume > 0 {
+				bp.seekMedia(bp.resume)
+			}
 			bp.paused = pauseOnOpen()
 			if bp.paused {
 				bp.pauseMedia()
