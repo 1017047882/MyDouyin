@@ -404,22 +404,16 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
 
         val chrome = !clean && !hidden && !drawer && !options && !listening
         if (clean && !listening) {
-            ExitCleanPill(
-                { setClean(false) },
-                Modifier.align(Alignment.BottomCenter)
-                    .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
-                    .padding(bottom = 24.dp),
-            )
-        } else if (chrome && session != null) {
-            if (mode == ShortCellMode.DRAMA_BINGE && session.episodes.size > 1) {
-                BingeCapsule(
-                    title = session.title.ifBlank { card?.title.orEmpty() },
-                    episode = session.currentEpisodeIndex + 1,
-                    total = session.episodes.size,
-                    onClick = { host.openDrawer(ShortDrawerTab.EPISODES) },
-                    modifier = Modifier.align(Alignment.TopCenter).padding(top = topChrome),
+            // Landscape keeps the whole picture: the controls' tap or a pinch leaves clean screen (#882).
+            if (portrait) {
+                ExitCleanPill(
+                    { setClean(false) },
+                    Modifier.align(Alignment.BottomCenter)
+                        .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal))
+                        .padding(bottom = 24.dp),
                 )
             }
+        } else if (chrome && session != null) {
             if (mode == ShortCellMode.LIVE) {
                 LiveStreamerPill(
                     name = session.author.ifBlank { card?.author.orEmpty() },
@@ -664,6 +658,14 @@ private fun ShortBottomChrome(
                     )
                 }
                 ExpandableCaption(session.title.ifBlank { card?.title.orEmpty() })
+                // The episode sits with the drama's title, not over the picture (#882).
+                if (mode == ShortCellMode.DRAMA_BINGE && session.episodes.size > 1) {
+                    EpisodeTag(
+                        episode = session.currentEpisodeIndex + 1,
+                        total = session.episodes.size,
+                        onClick = { host.openDrawer(ShortDrawerTab.EPISODES) },
+                    )
+                }
                 if (session.description.isNotBlank()) {
                     ShortDescriptionExpandable(vm, session.sessionId, session.description)
                 }
