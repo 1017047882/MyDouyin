@@ -648,8 +648,10 @@ internal fun nextPrefetchRequest(
     request: PlayRequest?,
     queue: PlaybackQueue?,
     queuedRequest: (MediaCard) -> PlayRequest,
+    embeddedFeed: Boolean,
 ): PlayRequest? {
-    if (session != null) {
+    // The embedded feed's next page is always its next card (iOS `.dramaRecommend`).
+    if (session != null && !embeddedFeed) {
         if (session.episodes.size > 1) {
             val nextEp = session.nextEpisode()
             if (nextEp != null && request != null) {
@@ -2053,6 +2055,17 @@ class AppViewModel internal constructor(
     private val inShortFeed: Boolean
         get() = remote is RemoteState.ShortFeed || (embeddedFeedKey != null && remote !is RemoteState.LongPlayer)
 
+    /**
+     * The Discover channel's embedded feed is the one playing (iOS `.shortVideo` / `.dramaRecommend`): a
+     * swipe steps to the next card, a multi-episode drama included, and a page loops at its end (#896).
+     */
+    private val inEmbeddedFeed: Boolean
+        get() = embeddedFeedKey != null && playbackQueue?.feedKey == embeddedFeedKey
+
+    /** A multi-episode title opened on its own (iOS `.dramaBinge`): swipes step its episodes, not the queue. */
+    internal val swipeStepsEpisodes: Boolean
+        get() = !inEmbeddedFeed && (playback.session?.episodes?.size ?: 0) > 1
+
     /** A touch tap (iOS `AppRouter.openCard`): anything playable plays at once; the detail page comes from collections or the long-press 「查看详情」. */
     internal fun openCardForPhone(card: MediaCard, list: List<MediaCard> = listOf(card), feedKey: String? = null) {
         if (card.reservationOnly()) {
@@ -2903,8 +2916,9 @@ class AppViewModel internal constructor(
         if (sleepTimer.onMediaEnded()) return
         val s = playback.session ?: return
         val inShortFeed = inShortFeed
-        // On a phone a single short video loops, as the apps it comes from (iOS); a drama binges on.
-        if (touchRouting && inShortFeed && loopsOnPhone(s)) {
+        // On a phone a single short video loops, as the apps it comes from (iOS); a drama binges on, except
+        // in the embedded feed, where every page loops and the next drama is a swipe away (iOS `playbackEnded`).
+        if (touchRouting && inShortFeed && (loopsOnPhone(s) || (inEmbeddedFeed && !s.isLive))) {
             playback.player?.let {
                 it.repeatMode = Player.REPEAT_MODE_ONE
                 it.seekTo(0)
@@ -2968,8 +2982,24 @@ class AppViewModel internal constructor(
         resolve(queuedRequestFor(q.current), startAtSec)
     }
 
-    /** A swipe on the phone feed, modal or embedded: a drama steps episodes, a feed steps videos. */
+    /** A swipe on the phone feed, modal or embedded: the embedded feed steps cards, a drama opened alone its episodes. */
     internal fun stepShortFeed(delta: Int) = shortStep(delta)
+
+    /**
+     * 选集 in the embedded drama feed (iOS `openDramaBinge`): the drama on screen goes full screen on its own,
+     * where swipes step its episodes. [episodeIndex] is the episode picked, null keeps the one playing where
+     * it is. Back returns to the feed at this drama.
+     */
+    internal fun openDramaBinge(episodeIndex: Int? = null) {
+        val card = playbackQueue?.current ?: return
+        playbackQueue = PlaybackQueue(listOf(card), 0, null)
+        // A drama that looped in the embedded feed left REPEAT_MODE_ONE on the reused player; clear it so binge auto-advances.
+        playback.player?.repeatMode = Player.REPEAT_MODE_OFF
+        intent(UiIntent.PlayShort)
+        // The feed's next card was warming; the binge's next page is the next episode.
+        clearPrefetched()
+        if (episodeIndex != null && episodeIndex != playback.session?.currentEpisodeIndex) playEpisode(episodeIndex) else prefetchNext()
+    }
 
     /**
      * Plays the Discover channel [feedKey]'s swipe feed in place (iOS embedded `ShortFeedViewController`),
@@ -3052,14 +3082,9 @@ class AppViewModel internal constructor(
         return if (card.isLive) request else request.withDecodableQuality()
     }
 
-    /** ↑/↓ in the vertical stage: a drama steps episodes, a feed steps videos. */
+    /** ↑/↓ in the vertical stage: a drama opened alone steps episodes, a feed steps videos. */
     private fun shortStep(delta: Int) {
-        val s = playback.session
-        if (s != null && s.episodes.size > 1) {
-            episodeStep(delta)
-            return
-        }
-        stepQueue(delta)
+        if (swipeStepsEpisodes) episodeStep(delta) else stepQueue(delta)
     }
 
     private fun videoStep(delta: Int) {
@@ -3100,7 +3125,7 @@ class AppViewModel internal constructor(
     }
 
     private fun nextPrefetchRequest(): PlayRequest? =
-        nextPrefetchRequest(playback.session, playback.request, playbackQueue, ::queuedRequestFor)
+        nextPrefetchRequest(playback.session, playback.request, playbackQueue, ::queuedRequestFor, inEmbeddedFeed)
 
     /**
      * The session [prefetchNext] holds or is fetching for [request], started now if the feed's next

@@ -280,7 +280,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     var clean by rememberSaveable { mutableStateOf(false) }
     // The tap that does not pause hides the controls, and shows them again (#868).
     var hidden by rememberSaveable { mutableStateOf(false) }
-    val mode = shortCellMode(session, card, embedded = host.embedded || (queue?.cards?.size ?: 0) > 1)
+    val mode = shortCellMode(session, card, embedded = host.embedded)
     val live = session?.isLive == true
     val canShowProgress = session != null && !live
     var seekRevision by remember(session?.sessionId) { mutableIntStateOf(0) }
@@ -311,14 +311,13 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         if (clean) setClean(false) else hidden = !hidden
     }
 
-    val pool = rememberWarmPool(vm, queue?.cards, queue?.index, multiEpisode = (session?.episodes?.size ?: 0) > 1)
+    val pool = rememberWarmPool(vm, queue?.cards, queue?.index, stepsEpisodes = vm.swipeStepsEpisodes)
     val haptics = LocalHapticFeedback.current
     val gestures = host.interactive && session != null && !listening
     val slideScope = rememberCoroutineScope()
     val slide = remember(vm) {
         ShortSlide(slideScope, { vm.playbackQueue }) { dir ->
-            (vm.playback.session?.episodes?.size ?: 0) <= 1 &&
-                vm.playbackQueue?.let { it.cards.getOrNull(it.index + dir) } != null
+            !vm.swipeStepsEpisodes && vm.playbackQueue?.let { it.cards.getOrNull(it.index + dir) } != null
         }
     }
     LaunchedEffect(vm.playbackQueue?.index, card) { slide.follow() }
@@ -694,7 +693,7 @@ private fun ShortBottomChrome(
                 if (mode == ShortCellMode.DRAMA_RECOMMEND) {
                     DramaBar(
                         total = session.episodes.size,
-                        onEpisodes = { host.openDrawer(ShortDrawerTab.EPISODES) },
+                        onEpisodes = { vm.openDramaBinge() },
                         onDetail = vm::openCurrentPlayerDetail,
                     )
                 }
@@ -975,7 +974,8 @@ private fun ShortDrawerSheet(vm: AppViewModel, session: PlaySession, host: Short
             title = session.title,
             episodes = session.episodes,
             currentIndex = session.currentEpisodeIndex,
-            onPick = { vm.playEpisode(it) },
+            // The recommend feed opens the drama on its own at the episode picked (iOS `openDramaBinge`).
+            onPick = { if (host.embedded) vm.openDramaBinge(it) else vm.playEpisode(it) },
             onDismiss = host.closeSheet,
         )
         return
@@ -1048,7 +1048,7 @@ private fun share(context: Context, session: PlaySession, card: MediaCard?) {
 
 /** Owns the feed's warm pool for this screen's lifetime and keeps it on the queue's index. */
 @Composable
-private fun rememberWarmPool(vm: AppViewModel, cards: List<MediaCard>?, index: Int?, multiEpisode: Boolean): PhoneFeedPlayerPool {
+private fun rememberWarmPool(vm: AppViewModel, cards: List<MediaCard>?, index: Int?, stepsEpisodes: Boolean): PhoneFeedPlayerPool {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val coverOf = LocalCoverUrl.current
@@ -1071,8 +1071,8 @@ private fun rememberWarmPool(vm: AppViewModel, cards: List<MediaCard>?, index: I
         }
     }
     // A drama steps through its episodes, not the queue: the controller's own seamless switch covers it.
-    LaunchedEffect(pool, pages, index, multiEpisode) {
-        if (pages != null && index != null && !multiEpisode) pool.activate(index, pages)
+    LaunchedEffect(pool, pages, index, stepsEpisodes) {
+        if (pages != null && index != null && !stepsEpisodes) pool.activate(index, pages)
     }
     return pool
 }
