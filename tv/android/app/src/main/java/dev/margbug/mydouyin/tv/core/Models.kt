@@ -362,6 +362,8 @@ data class PlayRequest(
     val audioTrack: String = "",
     /** Keeps the older live sessions playing beside this live one (a live grid); null is omitted. */
     val keepLive: Boolean? = null,
+    /** On mobile data, the most lines a video may start in when [quality] names none (#875); null is omitted. */
+    val maxHeight: Int? = null,
 )
 
 enum class StreamType { HLS, DASH, PROGRESSIVE }

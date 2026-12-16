@@ -69,6 +69,9 @@ class CoreClient(
 ) {
     private val api: HttpUrl = endpoint.apiBaseUrl.trimEnd('/').toHttpUrl()
 
+    /** The quality cap [play] asks for when a request names no quality: 0 for none (#875). */
+    @Volatile var playMaxHeight: () -> Int = { 0 }
+
     /**
      * OkHttp client that signs every request to the core's own host:port. It only talks to the core on
      * loopback, so it skips the system proxy (a Wi-Fi or VPN proxy cannot reach this device's 127.0.0.1).
@@ -199,9 +202,11 @@ class CoreClient(
     // --- playback ---
 
     suspend fun play(request: PlayRequest): PlaySession {
-        val body = if (request.source == Mode.HONGGUO && legacyHevcDecoder) {
-            request.copy(extra = JsonObject(request.extra + ("legacyHevc" to JsonPrimitive(true))))
-        } else request
+        val cap = if (request.quality.isEmpty() && request.maxHeight == null) playMaxHeight() else 0
+        val capped = if (cap > 0) request.copy(maxHeight = cap) else request
+        val body = if (capped.source == Mode.HONGGUO && legacyHevcDecoder) {
+            capped.copy(extra = JsonObject(capped.extra + ("legacyHevc" to JsonPrimitive(true))))
+        } else capped
         return post(v1("play"), body)
     }
     suspend fun closePlay(sessionId: String) {

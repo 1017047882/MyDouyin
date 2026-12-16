@@ -86,6 +86,9 @@ import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.core.pickId
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.AudioLaneKind
+import dev.margbug.mydouyin.tv.player.PREF_MOBILE_DATA_MAX_HEIGHT
+import dev.margbug.mydouyin.tv.player.mobileDataCap
+import dev.margbug.mydouyin.tv.player.onMobileData
 import dev.margbug.mydouyin.tv.player.AudioPlaybackService
 import dev.margbug.mydouyin.tv.player.AudioTrack
 import dev.margbug.mydouyin.tv.player.PhoneAudioManager
@@ -1041,6 +1044,15 @@ class AppViewModel internal constructor(
 
     fun cycleTouchOrientation() = chooseTouchOrientation(TouchScreenOrientation.next(touchOrientation))
 
+    /** The most lines a video starts in on mobile data, 0 for no cap (#875); this phone's own choice. */
+    var mobileDataMaxHeight by mutableStateOf(modePreferences.getInt(PREF_MOBILE_DATA_MAX_HEIGHT, 0))
+        private set
+
+    fun chooseMobileDataMaxHeight(height: Int) {
+        modePreferences.edit().putInt(PREF_MOBILE_DATA_MAX_HEIGHT, height).apply()
+        mobileDataMaxHeight = height
+    }
+
     var tvPlayerClockMode by mutableStateOf(loadTvPlayerClockMode(modePreferences))
         private set
 
@@ -1294,6 +1306,7 @@ class AppViewModel internal constructor(
                 is CoreStart.Failed -> core = CoreUi.Failed(r.message)
                 is CoreStart.Ready -> {
                     val c = CoreClient(r.endpoint)
+                    c.playMaxHeight = { mobileDataCap(mobileDataMaxHeight, onMobileData(app)) }
                     client = c
                     imageLoader = CoverImages.loader(app, c)
                     remoteWebUrl = r.endpoint.remoteWebUrl
