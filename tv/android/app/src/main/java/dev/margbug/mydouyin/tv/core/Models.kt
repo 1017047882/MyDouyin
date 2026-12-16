@@ -756,6 +756,14 @@ val MediaCard.hongguoSubscribeItemId: String
 @Serializable
 data class DanmakuPage(val items: List<DanmakuItem> = emptyList())
 
+/** `POST /api/v1/live/comment`: a plain-text comment for the Douyin live room [id] of [source] (#864). */
+@Serializable
+data class LiveCommentRequest(val source: Mode, val id: String, val text: String)
+
+/** The comment as Douyin took it, for the room's chat. */
+@Serializable
+data class LiveCommentResult(val item: DanmakuItem)
+
 @Serializable
 data class HistoryResponse(val items: List<MediaCard> = emptyList())
 

@@ -42,6 +42,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
@@ -1158,7 +1159,16 @@ private fun LowerPanel(
                     }
                 }
                 LongPanelTab.COMMENTS -> comments?.let { PhoneCommentsInlineContent(it, vm.client, Modifier.fillMaxSize(), vm::startVerification) }
-                LongPanelTab.CHAT -> LiveChat(vm)
+                LongPanelTab.CHAT -> Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth()) { LiveChat(vm) }
+                    if (session != null) {
+                        LiveCommentBar(
+                            vm, session, onVideo = false,
+                            onSent = { vm.playback.echoLiveComment(session.sessionId, it) },
+                            modifier = Modifier.fillMaxWidth().imePadding().padding(horizontal = 12.dp, vertical = 8.dp),
+                        )
+                    }
+                }
             }
         }
     }

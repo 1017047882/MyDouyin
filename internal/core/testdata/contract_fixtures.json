@@ -700,6 +700,21 @@
     "action": "like",
     "on": true
   },
+  "liveCommentRequest": {
+    "source": "live",
+    "id": "douyin:123456",
+    "text": "主播好"
+  },
+  "liveCommentResult": {
+    "item": {
+      "timeSec": 0,
+      "text": "主播好",
+      "color": "",
+      "mode": 1,
+      "size": 0,
+      "user": "我"
+    }
+  },
   "liveGroups": {
     "groups": [
       {
