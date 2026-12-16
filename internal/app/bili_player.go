@@ -655,6 +655,9 @@ func (a *app) biliApplyVolume(gain float64, muted bool) {
 	if a.bili.player != nil {
 		a.bili.player.applyVolume(gain, muted)
 	}
+	if pv := a.bili.preview; pv != nil {
+		pv.player.applyVolume(gain, muted || !pv.sound)
+	}
 	for _, w := range a.bili.windows {
 		if w != nil && w.player != nil {
 			w.player.applyVolume(w.sound())
