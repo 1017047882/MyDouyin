@@ -103,6 +103,7 @@ var enTextHongguo = map[string]string{
 	"剧集播放":               "Episode playback",
 	"第 %d 集":             "Episode %d",
 	"第 %d/%d 集":          "Ep %d/%d",
+	"第 %d/%d 季":          "Season %d/%d",
 	"正在解析播放地址…":          "Getting the video URL…",
 	"正在加载剧集列表…":          "Loading episodes…",
 	"收起选集":               "Hide episodes",
