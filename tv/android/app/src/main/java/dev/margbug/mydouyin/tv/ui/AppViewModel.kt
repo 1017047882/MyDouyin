@@ -769,6 +769,9 @@ data class SearchSubmission(
     val loadingMoreKeys: Set<String> = emptySet(),
 )
 
+/** The core's answer for a list's cursor whose pager it no longer keeps. */
+internal fun Throwable?.isCursorExpired(): Boolean = (this as? CoreException)?.detail?.code == "cursor_expired"
+
 internal fun dedupCards(base: List<MediaCard>, extra: List<MediaCard>): List<MediaCard> {
     if (extra.isEmpty()) return base
     val seen = base.mapTo(HashSet(base.size + extra.size)) { "${it.source.id}:${it.id}" }
@@ -1851,7 +1854,16 @@ class AppViewModel internal constructor(
         val pending = st.copy(loadingMore = true)
         feeds[key] = pending
         viewModelScope.launch {
-            val next = runCatching { c.feed(m, channel, pageNow.nextCursor, st.filter) }.getOrNull()
+            var fetched = runCatching { c.feed(m, channel, pageNow.nextCursor, st.filter) }
+            if (fetched.exceptionOrNull().isCursorExpired()) {
+                // The core dropped this list's pager (its memory trim when the app went to the
+                // background, or a restart): start the list over, as the merge leaves out what is
+                // shown already. Without this, 正在加载更多 stayed for good (#874).
+                fetched = runCatching { c.feed(m, channel, "", st.filter) }
+            }
+            val next = fetched.getOrNull()
+            // A failure was silent, so the feed being played just stopped at its end.
+            if (next == null && key == playbackQueue?.feedKey) fetched.exceptionOrNull()?.let(::showError)
             val current = feeds[key] ?: return@launch
             val base = current.load.valueOrNull ?: return@launch
             // A dislike can remove cards while this one-use cursor is in flight.
