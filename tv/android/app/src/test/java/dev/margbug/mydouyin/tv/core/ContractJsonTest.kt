@@ -125,6 +125,8 @@ class ContractJsonTest {
         assertEquals(SubtitleFormat.VTT, session.subtitles.single().format)
         val actions: PlayActions = session.actions
         assertEquals(1234L, actions.likeCount)
+        assertEquals(listOf(321L, 456L, 78L), listOf(actions.coinCount, actions.favoriteCount, actions.shareCount))
+        assertFalse(actions.coined)
         assertNull(session.nextCard)
         assertEquals(session, CoreJson.decodeFromString(PlaySession.serializer(), CoreJson.encodeToString(PlaySession.serializer(), session)))
 
@@ -137,13 +139,42 @@ class ContractJsonTest {
         assertTrue(interact.on)
 
         val comments = fixture("commentPage", CommentPage.serializer())
-        assertEquals("c1", comments.items.single().id)
-        assertEquals("https://example.com/comment.jpg", comments.items.single().images.single())
-        assertEquals("https://example.com/reply.jpg", comments.items.single().replies.single().images.single())
-        assertEquals("作者", comments.items.single().replyTo)
-        val reply = comments.items.single().replies.single()
-        assertEquals(listOf("r1", "https://example.com/avatar.jpg", "观众"), listOf(reply.id, reply.avatar, reply.replyTo))
+        val comment: Comment = comments.items.single()
+        assertEquals("c1", comment.id)
+        assertEquals("https://example.com/comment.jpg", comment.images.single())
+        assertEquals("https://example.com/reply.jpg", comment.replies.single().images.single())
         assertTrue(comments.hasMore)
+        assertEquals(26000L, comments.total)
+        assertFalse(comments.canPost)
+        assertEquals(listOf("广东", "作者"), listOf(comment.location, comment.replyTo))
+        assertTrue(comment.liked && comment.pinned && comment.vip && comment.isAuthor)
+        assertEquals(6, comment.level)
+        assertEquals(CommentSegment("emote", "[doge]", "https://example.com/doge.png"), comment.segments[1])
+        val reply: CommentReply = comment.replies.single()
+        assertEquals(listOf("r1", "https://example.com/avatar.jpg", "观众", "刚刚", "浙江"), listOf(reply.id, reply.avatar, reply.replyTo, reply.timeText, reply.location))
+        assertEquals(2L, reply.likeCount)
+        assertEquals("mention", reply.segments.first().kind)
+
+        val postReq = fixture("commentPostRequest", CommentPostRequest.serializer())
+        assertEquals(CommentPostRequest("BV1xx411c7mD", "回复一下", "c1", "r1"), postReq)
+        assertEquals(fixtures["commentPostRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(CommentPostRequest.serializer(), postReq)))
+        // A top-level comment leaves the reply fields out, as Go's omitempty does.
+        val topLevel = CoreJson.parseToJsonElement(CoreJson.encodeToString(CommentPostRequest.serializer(), CommentPostRequest("BV1", "hi"))).jsonObject
+        assertEquals(setOf("id", "text"), topLevel.keys)
+        val likeReq = fixture("commentLikeRequest", CommentLikeRequest.serializer())
+        assertEquals(fixtures["commentLikeRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(CommentLikeRequest.serializer(), likeReq)))
+        assertTrue(fixture("commentLikeResult", CommentLikeResult.serializer()).liked)
+
+        val panel = fixture("emotePanel", EmotePanel.serializer())
+        val emotePkg: EmotePackage = panel.packages.first()
+        assertEquals(Emote("[doge]", "https://example.com/doge.png"), emotePkg.emotes.single())
+        assertTrue(panel.packages[1].text)
+        assertEquals("", panel.packages[1].emotes.single().url)
+
+        val playReq = CoreJson.parseToJsonElement(CoreJson.encodeToString(PlayRequest.serializer(), req)).jsonObject
+        assertFalse("keepLive is omitted unless set", "keepLive" in playReq)
+        val liveReq = CoreJson.parseToJsonElement(CoreJson.encodeToString(PlayRequest.serializer(), req.copy(keepLive = true))).jsonObject
+        assertEquals("true", liveReq["keepLive"]!!.jsonPrimitive.content)
 
         val search = fixture("searchResponse", SearchResponse.serializer())
         assertEquals(Mode.BILI, search.sections.single().source)
@@ -156,6 +187,7 @@ class ContractJsonTest {
 
         val danmaku: DanmakuItem = fixture("danmakuPage", DanmakuPage.serializer()).items.single()
         assertEquals("前方高能", danmaku.text)
+        assertEquals("观众A" to "荣誉 8", danmaku.user to danmaku.badge)
 
         val qrStart = fixture("qrStart", QrStart.serializer())
         assertEquals(5, qrStart.pollIntervalSec)
@@ -191,6 +223,15 @@ class ContractJsonTest {
         assertTrue(CoreJson.decodeFromString(TvboxSources.serializer(), "{}").localType3.isEmpty())
         assertEquals("sub-1", sources.activeSubId)
         assertEquals("sub-1", sources.subscriptions.single().id)
+        assertEquals("admin" to "/影视", sources.disks.single().let { it.username to it.rootPath })
+        val site: TvboxSiteSummary = sources.sites.single()
+        assertEquals(TvboxSiteSummary("csp_Douban", "豆瓣", "3", searchable = true, active = true), site)
+        assertEquals("http://192.168.1.10:43221", sources.engineUrl)
+        assertTrue(sources.filterAds)
+        val addDisk = fixture("addSourceRequest", AddSourceRequest.serializer())
+        assertEquals(listOf("webdav", "admin", "secret"), listOf(addDisk.type, addDisk.username, addDisk.password))
+        val sentDisk = CoreJson.parseToJsonElement(CoreJson.encodeToString(AddSourceRequest.serializer(), addDisk)).jsonObject
+        fixtures["addSourceRequest"]!!.jsonObject.forEach { (k, v) -> assertEquals(k, v, sentDisk[k]) }
 
         val disk = fixture("diskListing", DiskListing.serializer())
         val entry: DiskEntry = disk.entries.single()
@@ -207,6 +248,8 @@ class ContractJsonTest {
         assertEquals("user1", biliAuth.account)
         assertFalse(biliAuth.multiAccount)
         assertTrue(auth.modes["youtube"]!!.multiAccount)
+        assertTrue(biliAuth.canQr && !biliAuth.canImport)
+        assertTrue(auth.modes["live"]!!.canImport)
         val accounts: List<SavedAccount> = fixture("authAccounts", AccountsResponse.serializer()).accounts
         assertEquals(listOf("dev-a", "dev-b"), accounts.map { it.id })
         assertEquals("@alice", accounts.single { it.active }.handle)
@@ -255,6 +298,40 @@ class ContractJsonTest {
         val activateRes = fixture("activateCompanionResult", ActivateCompanionResult.serializer())
         assertTrue(activateRes.ok && activateRes.appliedSnapshot && !activateRes.online)
         assertEquals("MyDouyin NAS", activateRes.peerName)
+        assertEquals(CompanionSyncResult(3, 42), fixture("companionSyncResult", CompanionSyncResult.serializer()))
+    }
+
+    @Test
+    fun pluginsAiSearchAndDownloads() {
+        val market = fixture("pluginMarketResponse", PluginMarketResponse.serializer()).plugins
+        val dongpian: PluginMarketItem = market.first()
+        assertEquals("update_available", dongpian.state)
+        assertEquals("0.1.0", dongpian.installedVersion)
+        assertEquals(listOf("search", "ai_search"), dongpian.capabilities)
+        assertTrue(dongpian.official)
+        assertEquals("not_installed", market[1].state)
+
+        val ask = fixture("aiSearchRequest", AISearchRequest.serializer())
+        assertEquals(fixtures["aiSearchRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(AISearchRequest.serializer(), ask)))
+        val ai = fixture("aiSearchResponse", AISearchResponse.serializer())
+        assertEquals("推荐《三体》", ai.answer)
+        assertEquals("BV1xx411c7mD", ai.items.single().id)
+
+        val dlReq = fixture("downloadRequest", DownloadRequest.serializer())
+        assertEquals(Mode.BILI, dlReq.source)
+        assertEquals(fixtures["downloadRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(DownloadRequest.serializer(), dlReq)))
+        val item: DownloadItem = fixture("downloadsResponse", DownloadsResponse.serializer()).items.single()
+        assertEquals("dl-1", item.jobId)
+        assertEquals("completed" to "progressive", item.status to item.streamType)
+        assertEquals(1.0, item.progress, 0.0)
+        assertEquals(52428800L, item.bytesTotal)
+        assertTrue(item.fileUrl.endsWith("/api/v1/downloads/dl-1/file?token=abc"))
+
+        val event = CoreEvent.parse(raw("eventDownloadUpdated"))
+        val updated = (event as CoreEvent.DownloadUpdated).download
+        assertEquals(Mode.DOUYIN, updated.source)
+        assertEquals("downloading", updated.status)
+        assertEquals(0.42, updated.progress, 1e-9)
     }
 
     @Test

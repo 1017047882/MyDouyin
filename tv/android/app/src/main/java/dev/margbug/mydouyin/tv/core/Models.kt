@@ -357,6 +357,8 @@ data class PlayRequest(
     val audioQuality: String = "",
     /** The language track of a dubbed YouTube video (an [PlaySession.audioTracks] id); "" is the original. */
     val audioTrack: String = "",
+    /** Keeps the older live sessions playing beside this live one (a live grid); null is omitted. */
+    val keepLive: Boolean? = null,
 )
 
 enum class StreamType { HLS, DASH, PROGRESSIVE }
@@ -407,6 +409,10 @@ data class PlayActions(
     val followed: Boolean = false,
     val likeCount: Long = 0,
     val commentCount: Long = 0,
+    val coined: Boolean = false,
+    val coinCount: Long = 0,
+    val favoriteCount: Long = 0,
+    val shareCount: Long = 0,
 )
 
 @Serializable
@@ -520,8 +526,21 @@ data class Comment(
     val replyCount: Long = 0,
     val replies: List<CommentReply> = emptyList(),
     val images: List<String> = emptyList(),
+    val location: String = "",
     val replyTo: String = "",
+    val score: String = "",
+    val liked: Boolean = false,
+    val pinned: Boolean = false,
+    val level: Int = 0,
+    val vip: Boolean = false,
+    val isAuthor: Boolean = false,
+    /** [text] split into runs drawn differently; empty when the text is plain. */
+    val segments: List<CommentSegment> = emptyList(),
 )
+
+/** A run of a comment's text: kind is "text", "emote" (drawn from [url]), "mention", "url" or "search". */
+@Serializable
+data class CommentSegment(val kind: String = "text", val text: String = "", val url: String = "", val size: Int = 0)
 
 @Serializable
 data class CommentReply(
@@ -532,10 +551,134 @@ data class CommentReply(
     val avatar: String = "",
     val replyTo: String = "",
     val timeText: String = "",
+    val location: String = "",
+    val likeCount: Long = 0,
+    val liked: Boolean = false,
+    val segments: List<CommentSegment> = emptyList(),
 )
 
 @Serializable
-data class CommentPage(val items: List<Comment> = emptyList(), val nextCursor: String = "", val hasMore: Boolean = false)
+data class CommentPage(
+    val items: List<Comment> = emptyList(),
+    val nextCursor: String = "",
+    val hasMore: Boolean = false,
+    /** Whether `POST /modes/{mode}/comments` takes a comment here. */
+    val canPost: Boolean = false,
+    val total: Long = 0,
+)
+
+/** `POST /api/v1/modes/{mode}/comments`: a comment on [id], or with [replyId] a reply in that thread. */
+@Serializable
+data class CommentPostRequest(
+    val id: String,
+    val text: String,
+    val replyId: String? = null,
+    val replyToReplyId: String? = null,
+)
+
+/** `POST /api/v1/modes/{mode}/comments/like`: comment [commentId] under item [id]. */
+@Serializable
+data class CommentLikeRequest(val id: String, val commentId: String, val like: Boolean)
+
+@Serializable
+data class CommentLikeResult(val liked: Boolean = false)
+
+/** `GET /api/v1/modes/{mode}/emotes`: the comment emote panel's tabs. */
+@Serializable
+data class EmotePanel(val packages: List<EmotePackage> = emptyList())
+
+/** One tab; in a [text] tab (kaomoji) the emotes have no picture and go in as they read. */
+@Serializable
+data class EmotePackage(
+    val id: String = "",
+    val title: String = "",
+    val icon: String = "",
+    val text: Boolean = false,
+    val emotes: List<Emote> = emptyList(),
+)
+
+@Serializable
+data class Emote(val text: String = "", val url: String = "")
+
+/** `POST /api/v1/modes/{mode}/ai_search` for a plugin declaring `ai_search`. */
+@Serializable
+data class AISearchRequest(val prompt: String)
+
+@Serializable
+data class AISearchResponse(val answer: String = "", val items: List<MediaCard> = emptyList())
+
+/** One card of `GET /api/v1/plugins/market`; [state] is not_installed, installed or update_available. */
+@Serializable
+data class PluginMarketItem(
+    val id: String,
+    val label: String = id,
+    val description: String = "",
+    val author: String = "",
+    val version: String = "",
+    val installedVersion: String = "",
+    val state: String = "not_installed",
+    val group: String = "",
+    val accentColor: String = "",
+    val capabilities: List<String> = emptyList(),
+    val tags: List<String> = emptyList(),
+    val official: Boolean = false,
+    val iconUrl: String = "",
+)
+
+@Serializable
+data class PluginMarketResponse(val plugins: List<PluginMarketItem> = emptyList())
+
+/** `POST /api/v1/downloads`: one episode of a card at a quality, and the card shown while it saves. */
+@Serializable
+data class DownloadRequest(
+    val source: Mode,
+    val id: String,
+    val title: String = "",
+    val subtitle: String = "",
+    val author: String = "",
+    val cover: String = "",
+    val aspect: String = "",
+    val routeId: String = "",
+    val episodeIndex: Int = 0,
+    val episodeId: String = "",
+    val quality: String = "",
+    val audioQuality: String = "",
+)
+
+/**
+ * One offline download; the `download.updated` event carries the same shape. [status] is queued,
+ * downloading, completed, failed or canceled; [streamType] "progressive" is one file at [filePath],
+ * "hls" a local playlist the core serves at [fileUrl].
+ */
+@Serializable
+data class DownloadItem(
+    val jobId: String,
+    val source: Mode,
+    val id: String = "",
+    val title: String = "",
+    val subtitle: String = "",
+    val author: String = "",
+    val cover: String = "",
+    val aspect: String = "",
+    val episodeIndex: Int = 0,
+    val episodeId: String = "",
+    val quality: String = "",
+    val mediaType: String = "",
+    val streamType: String = "",
+    val status: String = "",
+    /** 0..1. */
+    val progress: Double = 0.0,
+    val bytesDone: Long = 0,
+    val bytesTotal: Long = 0,
+    val filePath: String = "",
+    val fileUrl: String = "",
+    val error: String = "",
+    val createdAt: String = "",
+    val updatedAt: String = "",
+)
+
+@Serializable
+data class DownloadsResponse(val items: List<DownloadItem> = emptyList())
 
 @Serializable
 data class SearchSection(
@@ -574,6 +717,8 @@ data class DanmakuItem(
     val color: String = "",
     val mode: String = "",
     val size: Int = 25,
+    val user: String = "",
+    val badge: String = "",
 )
 
 /** The 1-based episode number a card carries (0 = none) as the 0-based index [PlayRequest] wants. */
@@ -623,14 +768,22 @@ data class SourceEntry(
     val userAgent: String = "",
     val active: Boolean = false,
     val fromSub: Boolean = false,
+    /** Disks only. */
+    val username: String = "",
+    val rootPath: String = "",
 )
 
+/** `POST /api/v1/tvbox/sources`; [type] picks a disk's protocol (openlist or webdav). */
 @Serializable
 data class AddSourceRequest(
     val kind: String,
     val name: String = "",
     val url: String,
     val userAgent: String = "",
+    val type: String = "",
+    val username: String = "",
+    val password: String = "",
+    val token: String = "",
 )
 
 @Serializable
@@ -649,6 +802,19 @@ data class TvboxSources(
     val tmdbKey: String = "",
     val skippedType3: List<String> = emptyList(),
     val localType3: List<String> = emptyList(),
+    /** The active subscription's sites once it is loaded. */
+    val sites: List<TvboxSiteSummary> = emptyList(),
+    val engineUrl: String = "",
+    val filterAds: Boolean = false,
+)
+
+@Serializable
+data class TvboxSiteSummary(
+    val key: String,
+    val name: String = key,
+    val type: String = "",
+    val searchable: Boolean = false,
+    val active: Boolean = false,
 )
 
 /** [id] is a playable MyTV id (`remote:<disk>` + path): play it as `PlayRequest(tvbox, id)`. */
@@ -789,6 +955,9 @@ data class AuthModeStatus(
     val needsLogin: Boolean = false,
     /** The mode keeps several logins (`/auth/{mode}/accounts`); a QR login while signed in adds one. */
     val multiAccount: Boolean = false,
+    val canQr: Boolean = false,
+    /** Whether `POST /auth/{mode}/import` takes cookies. */
+    val canImport: Boolean = false,
 )
 
 /** One login a mode keeps (`GET /auth/{mode}/accounts`). */
@@ -978,6 +1147,10 @@ data class CompanionStatus(
     val lastSyncAt: String = "",
     val saved: List<SavedCompanion> = emptyList(),
 )
+
+/** `POST /api/v1/companion/sync`: how many config files and history rows came over. */
+@Serializable
+data class CompanionSyncResult(val files: Int = 0, val history: Int = 0)
 
 @Serializable
 data class ActivateCompanionRequest(val peerId: String)

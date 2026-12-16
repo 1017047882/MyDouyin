@@ -41,6 +41,7 @@ import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.WebLoginSite
 import dev.margbug.mydouyin.tv.core.collectCookiesForUrl
 import dev.margbug.mydouyin.tv.core.configureReverseWebView
+import dev.margbug.mydouyin.tv.ui.phone.PhoneWebLoginSheet
 import dev.margbug.mydouyin.tv.ui.theme.TvColors
 
 /**
@@ -67,6 +68,7 @@ internal fun openDouyinApp(context: Context, uri: Uri, onUnavailable: () -> Unit
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
 fun WebLoginDialog(vm: AppViewModel) {
+    if (!LocalIsTv.current) return PhoneWebLoginSheet(vm)
     val login = vm.webLogin ?: return
     val site = login.site
     key(site, login.startUrl) {

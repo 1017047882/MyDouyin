@@ -155,31 +155,11 @@ class ReaderPreferencesTest {
     }
 
     @Test
-    fun footerHintAdaptsToTouchModeAntiMistouchAutoScrollAndTv() {
-        assertEquals(
-            "← → 翻页 · 长按 OK 或菜单键：字号 · 目录",
-            readerFooterHint(isTv = true),
-        )
-        assertEquals(
-            "点击上左/下右翻页 · 长按中央：设置与目录",
-            readerFooterHint(isTv = false, mode = ReaderMode.PAGED, antiMistouch = true),
-        )
-        assertEquals(
-            "点击上左/下右翻页 · 点中央：设置与目录",
-            readerFooterHint(isTv = false, mode = ReaderMode.PAGED, antiMistouch = false),
-        )
-        assertEquals(
-            "上下滑动阅读 · 长按中央：设置与目录",
-            readerFooterHint(isTv = false, mode = ReaderMode.SCROLL, antiMistouch = true),
-        )
-        assertEquals(
-            "自动滚动中 · 轻触暂停 · 长按中央：设置",
-            readerFooterHint(isTv = false, mode = ReaderMode.SCROLL, antiMistouch = true, autoScrollActive = true, autoScrollPaused = false),
-        )
-        assertEquals(
-            "自动滚动已暂停 · 轻触继续 · 长按中央：设置",
-            readerFooterHint(isTv = false, mode = ReaderMode.SCROLL, antiMistouch = true, autoScrollActive = true, autoScrollPaused = true),
-        )
+    fun tvKeepsTheRemoteHintAndPhoneShowsLiveReadingMetadata() {
+        assertEquals("← → 翻页 · 长按 OK 或菜单键：字号 · 目录", TV_READER_HINT)
+        assertEquals("3/12章 · 2/4页   08:09 · ⚡71%", phoneReaderMeta(3, 12, "2/4页", "08:09", 71, true))
+        assertEquals("3/12章   08:10 · 70%", phoneReaderMeta(3, 12, "", "08:10", 70, false))
+        assertEquals("3/12章   08:11", phoneReaderMeta(3, 12, "", "08:11", -1, false))
     }
 
     @Test
