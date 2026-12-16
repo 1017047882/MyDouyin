@@ -103,6 +103,9 @@ class Mode private constructor(
             TVBOX, BILI, HONGGUO, RENREN, YOUTUBE, DOUYIN, TIKTOK, LIVE, FANQIE, XIMALAYA, DONGPIAN,
         )
 
+        /** Preinstalled plugins among [entries]: they can be uninstalled, and are then not among the core's modes (#879). */
+        val removable: Set<Mode> = setOf(DONGPIAN)
+
         /** Interns and returns a [Mode] for any built-in or runtime plugin [id]. */
         fun of(id: String): Mode {
             val key = id.trim().lowercase()

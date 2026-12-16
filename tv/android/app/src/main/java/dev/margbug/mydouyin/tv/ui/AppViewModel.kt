@@ -1613,8 +1613,19 @@ class AppViewModel internal constructor(
         runCatching { c.modes() }.onSuccess { list -> if (list.isNotEmpty()) modes = list }
     }
 
+    /**
+     * After a plugin is installed, updated or removed: the core has already dropped a removed
+     * mode from its settings, so take its settings too, or the next save would send the removed
+     * mode back and be refused with 未知模式 (#879). A mode that is gone is left for the default.
+     */
     internal fun reloadModes() {
-        viewModelScope.launch { loadModes() }
+        val c = client ?: return
+        viewModelScope.launch {
+            loadModes()
+            val prevSettings = settings
+            runCatching { c.settings() }.onSuccess { applySavedSettings(prevSettings, it) }
+            if (modes.none { it.id == mode }) switchActiveModeInBackground(settings.defaultMode)
+        }
     }
 
     val hiddenModes: Set<Mode> get() = settings.hiddenModes.toSet()
