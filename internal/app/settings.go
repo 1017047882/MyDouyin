@@ -58,6 +58,7 @@ type settings struct {
 	LiveQuality           string        `json:"liveQuality,omitempty"`      // "" or 智能 for live default
 	Volume                float64       `json:"volume"`
 	PlaybackSpeed         float64       `json:"playbackSpeed"`
+	DouyinDoubleClick     dyDoubleClick `json:"douyinDoubleClick,omitempty"`
 	DouyinDefaultSpeed    float64       `json:"douyinDefaultSpeed,omitempty"` // 抖音全局默认倍速 (#576); 0 = 记住上次
 	BiliAudioQuality      string        `json:"biliAudioQuality,omitempty"`
 	BiliDefaultSpeed      float64       `json:"biliDefaultSpeed,omitempty"` // B 站全局默认倍速 (#576); 0 = 记住上次
@@ -252,6 +253,7 @@ func (s settings) equal(other settings) bool {
 		s.LiveQuality == other.LiveQuality &&
 		s.Volume == other.Volume &&
 		s.PlaybackSpeed == other.PlaybackSpeed &&
+		s.DouyinDoubleClick == other.DouyinDoubleClick &&
 		s.DouyinDefaultSpeed == other.DouyinDefaultSpeed &&
 		s.BiliDefaultSpeed == other.BiliDefaultSpeed &&
 		s.BiliAudioQuality == other.BiliAudioQuality &&
@@ -711,6 +713,10 @@ func (a *app) loadSettings(file string) {
 			a.pluginSpeeds[k] = cs
 		}
 	}
+	a.douyinDoubleClick = s.DouyinDoubleClick
+	if a.douyinDoubleClick < doubleLike || a.douyinDoubleClick > doubleNone {
+		a.douyinDoubleClick = doubleLike
+	}
 	a.defaultSpeeds = [modeCount]float64{}
 	if s.DouyinDefaultSpeed > 0 && !math.IsNaN(s.DouyinDefaultSpeed) && !math.IsInf(s.DouyinDefaultSpeed, 0) {
 		a.defaultSpeeds[modeDouyin] = clampSpeed(s.DouyinDefaultSpeed)
@@ -910,6 +916,7 @@ func (a *app) current() settings {
 		LiveQuality:           a.liveQuality,
 		Volume:                a.volume,
 		PlaybackSpeed:         playbackSpeed,
+		DouyinDoubleClick:     a.douyinDoubleClick,
 		DouyinDefaultSpeed:    a.defaultSpeedOf(modeDouyin),
 		BiliDefaultSpeed:      a.defaultSpeedOf(modeBili),
 		BiliAudioQuality:      bili.NormalizeAudioTier(a.biliAudioQuality),
@@ -2039,6 +2046,12 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 				if ui.Switch(c.Key("skipAds"), &on).Label(tl("跳过广告带货开关")).Changed() {
 					a.setSkipAds(on)
 				}
+			})
+			s.row("双击视频画面", "仅影响鼠标左键，双击空格仍为点赞", func() {
+				labels := []string{doubleLike: "点赞", doubleFullscreen: "全屏", doublePlayPause: "播放/暂停", doubleNone: "无"}
+				s.seg("douyinDoubleClick", "双击视频画面", labels[a.douyinDoubleClick], labels, func(v string) {
+					a.douyinDoubleClick = dyDoubleClick(slices.Index(labels, v))
+				})
 			})
 			s.row("关注默认排序", "打开关注页时默认使用的视频排序方式", func() {
 				cur := onOff(a.followLatest, "最新发布", "综合排序")
