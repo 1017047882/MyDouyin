@@ -276,6 +276,7 @@ func (h *hongguoMode) rank(ctx context.Context, q FeedQuery) (FeedPage, error) {
 
 type hgMergedFav struct {
 	entry       hg.WatchEntry
+	shelfIndex  int
 	contentType int
 	inHG        bool
 	inFQ        bool
@@ -392,8 +393,8 @@ func (h *hongguoMode) track(ctx context.Context, filter url.Values) (FeedPage, e
 func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceFilter string) ([]MediaCard, []FilterGroup, error) {
 	local := h.hist.Favorites()
 	records := make(map[string]hgMergedFav, len(local))
-	for _, e := range local {
-		records[e.SeriesID] = hgMergedFav{entry: e, inHG: true}
+	for i, e := range local {
+		records[e.SeriesID] = hgMergedFav{entry: e, inHG: true, shelfIndex: i}
 	}
 	var cloudErr error
 	if signedIn {
@@ -411,11 +412,12 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 			h.mu.Lock()
 			h.cloudFavs = favSet
 			h.mu.Unlock()
-			for _, f := range cloud {
+			for i, f := range cloud {
 				if f.Series.ID == "" {
 					continue
 				}
 				rec := records[f.Series.ID]
+				rec.shelfIndex = i - len(cloud) // Phone shelf precedes device-only favorites.
 				if !rec.inHG {
 					rec.entry, _ = h.hist.Get(f.Series.ID)
 				}
@@ -439,6 +441,7 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 		}
 		rec, exists := records[vf.SeriesID]
 		if !exists {
+			rec.shelfIndex = len(local)
 			rec.entry, _ = h.hist.Get(vf.SeriesID)
 		}
 		vfTime := vf.UpdatedAt
@@ -461,6 +464,9 @@ func (h *hongguoMode) trackFavorites(ctx context.Context, signedIn bool, sourceF
 
 	ordered := slices.Collect(maps.Values(records))
 	slices.SortFunc(ordered, func(a, b hgMergedFav) int {
+		if sourceFilter != "fanqie" && a.shelfIndex != b.shelfIndex {
+			return cmp.Compare(a.shelfIndex, b.shelfIndex)
+		}
 		return cmp.Or(b.entry.UpdatedAt.Compare(a.entry.UpdatedAt), strings.Compare(a.entry.SeriesID, b.entry.SeriesID))
 	})
 	hasFQ := slices.ContainsFunc(ordered, func(r hgMergedFav) bool { return r.inFQ })

@@ -120,6 +120,7 @@ type WatchEntry struct {
 	Position     time.Duration `json:"position,omitempty"`
 	UpdatedAt    time.Time     `json:"updated_at,omitempty"`
 	Favorited    bool          `json:"favorited,omitempty"`
+	FavoritedAt  time.Time     `json:"favorited_at,omitzero"`
 	// Finished is set when EpisodeID, the series' last episode, played to
 	// its end; recording another episode clears it.
 	Finished  bool                     `json:"finished,omitempty"`
@@ -285,6 +286,9 @@ func NewHistoryStore(path string) (*HistoryStore, error) {
 		if e.SeriesID == "" {
 			continue
 		}
+		if e.Favorited && e.FavoritedAt.IsZero() {
+			e.FavoritedAt = e.UpdatedAt // Older files only stored the last activity.
+		}
 		if e.Positions == nil && e.Position > 0 {
 			e.SetEpisodeProgress(e.EpisodeID, e.EpisodeIndex, e.Position)
 		}
@@ -429,8 +433,13 @@ func (s *HistoryStore) ToggleFavorite(series Series) (bool, error) {
 	entry.SeriesID = series.ID
 	mergeSeriesMeta(&entry, series)
 	entry.Favorited = !entry.Favorited
-	if !hasWatchHistory(entry) || entry.UpdatedAt.IsZero() {
-		entry.UpdatedAt = s.now()
+	if entry.Favorited {
+		entry.FavoritedAt = s.now()
+		if !hasWatchHistory(entry) || entry.UpdatedAt.IsZero() {
+			entry.UpdatedAt = entry.FavoritedAt
+		}
+	} else {
+		entry.FavoritedAt = time.Time{}
 	}
 
 	if !entry.Favorited && !hasWatchHistory(entry) {
@@ -478,7 +487,12 @@ func (s *HistoryStore) Favorites() []WatchEntry {
 			out = append(out, cloneWatchEntry(entry))
 		}
 	}
-	sortEntriesNewestFirst(out)
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].FavoritedAt.Equal(out[j].FavoritedAt) {
+			return out[i].SeriesID < out[j].SeriesID
+		}
+		return out[i].FavoritedAt.After(out[j].FavoritedAt)
+	})
 	return out
 }
 
