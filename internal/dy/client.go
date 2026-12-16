@@ -2630,7 +2630,15 @@ func (c *Client) EmojiList() ([]Emoji, error) {
 			URL  addr   `json:"emoji_url"`
 		} `json:"emoji_list"`
 	}
-	if err := c.getJSON("/aweme/v1/web/emoji/list", "", &r); err != nil {
+	const path = "/aweme/v1/web/emoji/list"
+	if c.web != nil && c.onPage() {
+		// Right after its verification, Douyin answers the page that passed
+		// it, not the client: asking it directly would be held back (#761).
+		b, err := c.pageGet(path, "")
+		if err := decodeReply(path, b, err, &r); err != nil {
+			return nil, err
+		}
+	} else if err := c.getJSON(path, "", &r); err != nil {
 		return nil, err
 	}
 	out := make([]Emoji, 0, len(r.List))

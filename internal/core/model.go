@@ -198,6 +198,7 @@ type CommentSegment struct {
 	Kind string `json:"kind"`
 	Text string `json:"text"`
 	URL  string `json:"url,omitempty"`
+	Size int    `json:"size,omitempty"`
 }
 
 // EmotePackage is a tab of a mode's comment emote panel; in a Text tab

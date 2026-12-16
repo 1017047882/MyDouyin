@@ -198,7 +198,8 @@
           {
             "kind": "emote",
             "text": "[doge]",
-            "url": "https://example.com/doge.png"
+            "url": "https://example.com/doge.png",
+            "size": 2
           }
         ]
       }

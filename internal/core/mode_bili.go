@@ -1076,7 +1076,7 @@ func (b *biliMode) commentSegments(in []bili.CommentSegment) []CommentSegment {
 	}
 	out := make([]CommentSegment, 0, len(in))
 	for _, s := range in {
-		seg := CommentSegment{Kind: biliSegmentKinds[s.Kind], Text: s.Text, URL: s.URL}
+		seg := CommentSegment{Kind: biliSegmentKinds[s.Kind], Text: s.Text, URL: s.URL, Size: s.Size}
 		if s.Kind == bili.SegmentEmote {
 			seg.URL = b.e.ImageURL(ModeBili, s.URL)
 		}

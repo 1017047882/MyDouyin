@@ -493,6 +493,7 @@ type CommentSegment struct {
 	Text string
 	URL  string
 	MID  int64
+	Size int // Bilibili emote meta.size: 1 = inline face, 2 = large sticker (0 = unspecified)
 }
 
 // CommentPicture is a picture attached to a comment.

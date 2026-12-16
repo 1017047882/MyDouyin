@@ -30,9 +30,34 @@ const maxImageBytes = 12 << 20
 
 var imageProxy netproxy.Resolver
 
-// imageClient fetches covers the modes leave to the plain fetch, through
-// the TV's overseas proxy for YouTube and TikTok.
+// imageClient fetches overseas covers through the configured/system proxy.
 var imageClient = &http.Client{Timeout: 20 * time.Second, Transport: netproxy.NewTransport(imageProxy.Proxy)}
+
+// directImageClient fetches domestic covers directly without routing through
+// an overseas or system proxy.
+var directImageClient = &http.Client{Timeout: 20 * time.Second, Transport: netproxy.NewTransport(nil)}
+
+func closeIdleImageConnections() {
+	imageClient.CloseIdleConnections()
+	directImageClient.CloseIdleConnections()
+}
+
+// modeNeedsProxy reports whether m requires the overseas proxy for image
+// fetches: TikTok, YouTube, TVBox when TVBoxUseProxy is enabled, or plugins
+// whose manifest requests ProxyPolicy "proxy". All domestic modes go direct.
+func (c *Core) modeNeedsProxy(m Mode) bool {
+	switch m {
+	case ModeTikTok, ModeYouTube:
+		return true
+	case ModeTVBox:
+		return c.env != nil && c.env.settings != nil && c.env.settings.Get().TVBoxUseProxy
+	default:
+		if pm, ok := c.pluginManifest(m); ok {
+			return strings.EqualFold(strings.TrimSpace(pm.Network.ProxyPolicy), "proxy")
+		}
+		return false
+	}
+}
 
 // image is GET /api/v1/image: the mode fetches a cover it guards, else a
 // plain GET with its site's Referer. Both paths negotiate HEIC before caching.
@@ -62,7 +87,11 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	_ = imageProxy.Set(c.env.settings.Get().ProxyURL)
+	client := directImageClient
+	if c.modeNeedsProxy(m) {
+		_ = imageProxy.Set(c.env.settings.Get().ProxyURL)
+		client = imageClient
+	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, raw, nil)
 	req.Header.Set("User-Agent", "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
 	ref := imageReferer[m]
@@ -72,7 +101,7 @@ func (c *Core) image(w http.ResponseWriter, r *http.Request) {
 	if ref != "" {
 		req.Header.Set("Referer", ref)
 	}
-	resp, err := imageClient.Do(req)
+	resp, err := client.Do(req)
 	if err != nil {
 		writeError(w, ErrUpstream(err))
 		return
