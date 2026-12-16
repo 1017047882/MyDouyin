@@ -2250,6 +2250,13 @@ func (a *app) stage(c *ui.Context, p *page) {
 		if barH == 0 {
 			barH = 62
 		}
+		// With 沉浸播放 off the bar stays through playback: it sits under the
+		// picture, not over the bottom of it where subtitles are (#901). In
+		// 沉浸播放 it comes and goes, and the picture keeps the whole stage.
+		if a.keepOverlay && !a.clear && !s.v.IsAlbum() {
+			picture.Bottom(barH)
+			ui.Box(c.Key("bar-dock")).Absolute().Left(0).Right(0).Bottom(0).Height(barH).Background(ui.RGB(0, 0, 0)).PassThrough()
+		}
 		overBar := over && bounds.H > 0 && py >= bounds.H-barH-6
 		overOverlay := over && !a.clear && a.stageHUD.overlayHovered
 		pinned := (!a.clear && (a.keepOverlay || s.descOpen)) || a.paused || a.dragging || a.listen || a.pipOn ||
@@ -2290,7 +2297,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				a.albumPicture(c, s, &a.mainVideo, radius)
 			} else {
 				if s.vp != nil {
-					a.renderStageVideo(c, s.vp, box, radius)
+					a.renderStageVideo(c, s.vp, picture, radius)
 				}
 				if !videoPictureReady(s.vp) {
 					a.playbackCover(c, a.img.get(s.v.Poster), a.dyScale.fit())
@@ -2356,7 +2363,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 				}
 			}
 		}
-		if !a.clear && !a.pipOn && !a.dmHidden(a.shortMode()) && !s.v.IsAlbum() && (s.v.Live == nil || !a.paused) { // 小窗 flies them meanwhile
+		if !a.pipOn && a.dmShows(a.shortMode()) && !s.v.IsAlbum() && (s.v.Live == nil || !a.paused) { // 小窗 flies them meanwhile
 			isLive := s.v.Live != nil && a.liveChat != nil
 			clock := func(late time.Duration) time.Duration { // as at: the player's, read again as each frame paints, at the frame's time
 				if s.vp == nil {
@@ -2978,8 +2985,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 			groups[1] = group("danmaku-group").Children(func() {
 				if live {
 					if chat := a.liveChat; chat != nil {
-						if chip(c.Key("live-danmaku"), "弹幕", !a.dmHidden(a.shortMode())).Clicked() {
-							a.toggleDanmaku(a.shortMode())
+						if chip(c.Key("live-danmaku"), "弹幕", a.dmShows(a.shortMode())).Clicked() {
+							a.toggleStageDanmaku(a.shortMode())
 							s.clearDanmaku()
 						}
 						a.danmakuSettingsButton(c, "live-dm-set", &a.dmSettingsOpen, func() {
@@ -2997,8 +3004,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 					// A local video's are those saved beside it: shown, never sent.
 					if !a.isTikTok() && (!local || s.sidecars != nil && len(s.sidecars.danmaku) > 0) {
 						place(danmaku, func() {
-							if chip(c.Key("danmaku"), "弹幕", !a.dmHidden(a.shortMode())).Clicked() {
-								a.toggleDanmaku(a.shortMode())
+							if chip(c.Key("danmaku"), "弹幕", a.dmShows(a.shortMode())).Clicked() {
+								a.toggleStageDanmaku(a.shortMode())
 							}
 							a.danmakuSettingsButton(c, "dm-set", &a.dmSettingsOpen, func() {
 								a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.scaleOpen = false, false, false, false, false
@@ -3419,11 +3426,11 @@ func (a *app) pipView(c *ui.Context) {
 		case hp != nil:
 			dmShown = !a.dmHidden(modeHongguo)
 		case bp != nil:
-			dmShown = !a.dmHidden(modeBili)
+			dmShown = !a.dmHidden(modeBili) && !a.clear
 		case lcell == nil:
-			dmShown = !a.dmHidden(a.shortMode())
+			dmShown = a.dmShows(a.shortMode())
 		}
-		if fly != nil && dmShown && (hp != nil || lcell != nil || !a.clear) {
+		if fly != nil && dmShown {
 			a.danmakuLayer(c, "pip-danmaku", !paused, func(w, h float32, late time.Duration, _ dmPointer) ([]dmFlying, time.Duration) {
 				return fly(w, h, late)
 			})

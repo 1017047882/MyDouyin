@@ -323,9 +323,10 @@ func (h *stageHUD) want(now time.Time, px, py float32, over, pinned, clear bool)
 	return false, 0
 }
 
-// setClear switches 清屏 (#247): hides captions, rail, and danmaku, and drops
-// the idle controls timer so enabling it via J or settings immediately leaves
-// only the video (while hovering the bottom bar or pausing still shows it).
+// setClear switches 清屏 (#247): hides captions, rail, and danmaku (unless
+// kept there, clearDanmaku, #902), and drops the idle controls timer so
+// enabling it via J or settings immediately leaves only the video (while
+// hovering the bottom bar or pausing still shows it).
 func (a *app) setClear(on bool) {
 	a.clear = on
 	if on {
@@ -526,6 +527,7 @@ type app struct {
 	volume          float64 // 0 to 1
 	muted           bool
 	clear           bool // 清屏: the video alone, without its text, rail or bullet comments
+	clearDanmaku    bool // 清屏时保留弹幕: Douyin's bullet comments keep flying in 清屏 (#902)
 	keepOverlay     bool // 沉浸播放 off: Douyin's bar, caption and rail stay while it plays (#143)
 	revealOnSwitch  bool // 切换视频时显示文案: in 沉浸播放 a switch shows the caption and bar until they idle out again (#765)
 	keepIdleCaption bool // 空闲时保留标题: in 沉浸播放 keep a single unshaded author + title line after controls hide (#795)

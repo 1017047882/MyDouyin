@@ -1995,6 +1995,26 @@ func (a *app) setDanmakuHidden(m appMode, off bool) {
 
 func (a *app) toggleDanmaku(m appMode) { a.setDanmakuHidden(m, !a.dmHidden(m)) }
 
+// dmShows reports whether m's bullet comments fly over the short-video
+// stage: its 弹 on, and in 清屏 only once the user kept them there (#902).
+func (a *app) dmShows(m appMode) bool { return !a.dmHidden(m) && (!a.clear || a.clearDanmaku) }
+
+// toggleStageDanmaku is the stage's 弹幕 switch and B. In 清屏 it turns
+// the comments on or off there, remembered as clearDanmaku, and leaves the
+// caption and rail hidden; turning them on there turns m's 弹 on too.
+// Elsewhere it is m's 弹 (#902).
+func (a *app) toggleStageDanmaku(m appMode) {
+	if !a.clear {
+		a.toggleDanmaku(m)
+		return
+	}
+	on := !a.dmShows(m)
+	a.clearDanmaku = on
+	if on {
+		a.setDanmakuHidden(m, false)
+	}
+}
+
 // shortMode is the mode whose videos the short-video surface holds:
 // TikTok's while it shows, else Douyin's (swapVideoState).
 func (a *app) shortMode() appMode { return onOff(a.mode == modeTikTok, modeTikTok, modeDouyin) }

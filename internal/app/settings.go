@@ -118,6 +118,7 @@ type settings struct {
 	RevealOnSwitch        bool          `json:"revealOnSwitch,omitempty"`        // 切换视频时显示文案 in 沉浸播放 (#765)
 	KeepIdleCaption       bool          `json:"keepIdleCaption,omitempty"`       // 空闲时保留标题 in 沉浸播放 (#795)
 	ClearScreen           bool          `json:"clearScreen,omitempty"`           // 清屏模式: video alone, no title/rail/danmaku or bar flash on switch (#247)
+	ClearDanmaku          bool          `json:"clearDanmaku,omitempty"`          // 清屏时保留弹幕, as the bar's 弹幕 or B left it in 清屏 (#902)
 	CommentsBelow         bool          `json:"commentsBelow,omitempty"`         // 互动面板位置 下方: every mode's comments and live chat open under the video (#207, #325)
 	CommentsHeight        float32       `json:"commentsHeight,omitempty"`        // their height there, as the divider left it; 0 for the default
 	CommentsWidth         float32       `json:"commentsWidth,omitempty"`         // 抖音's comments' width beside the video, as its divider left it; 0 for the default (#226)
@@ -323,6 +324,7 @@ func (s settings) equal(other settings) bool {
 		s.RevealOnSwitch == other.RevealOnSwitch &&
 		s.KeepIdleCaption == other.KeepIdleCaption &&
 		s.ClearScreen == other.ClearScreen &&
+		s.ClearDanmaku == other.ClearDanmaku &&
 		s.CommentsBelow == other.CommentsBelow &&
 		s.CommentsHeight == other.CommentsHeight &&
 		s.CommentsWidth == other.CommentsWidth &&
@@ -788,6 +790,7 @@ func (a *app) loadSettings(file string) {
 	a.revealOnSwitch = s.RevealOnSwitch
 	a.keepIdleCaption = s.KeepIdleCaption
 	a.setClear(s.ClearScreen)
+	a.clearDanmaku = s.ClearDanmaku
 	a.commentsBelow, a.commentsH, a.commentsW = s.CommentsBelow, max(0, s.CommentsHeight), max(0, s.CommentsWidth)
 	a.biliDrawerW = max(0, s.BiliDrawerWidth)
 	a.dockLabels = s.DockLabels
@@ -1016,6 +1019,7 @@ func (a *app) current() settings {
 		RevealOnSwitch:        a.revealOnSwitch,
 		KeepIdleCaption:       a.keepIdleCaption,
 		ClearScreen:           a.clear,
+		ClearDanmaku:          a.clearDanmaku,
 		CommentsBelow:         a.commentsBelow,
 		CommentsHeight:        a.commentsH,
 		CommentsWidth:         a.commentsW,
