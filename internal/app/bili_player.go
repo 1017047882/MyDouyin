@@ -3426,8 +3426,13 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				bp.drawerTab = biliDrawerTabParts
 			}
 			tabs = append(tabs, tabSpec{idx: biliDrawerTabDanmaku, key: "danmaku", label: "弹幕"})
+			if a.subPanel.sidebar {
+				tabs = append(tabs, tabSpec{idx: subPanelTab, key: "subs", label: "字幕"})
+			} else if bp.drawerTab == subPanelTab {
+				bp.drawerTab = biliDrawerTabComments
+			}
 
-			ui.Row(c.Key("bili-drawer-tabs")).Height(42).PaddingX(onOff[float32](immersive, 12, 14)).Gap(onOff[float32](immersive, 12, 18)).AlignItems(ui.Center).Children(func() {
+			ui.Row(c.Key("bili-drawer-tabs")).Height(42).PaddingX(onOff[float32](immersive, 12, 14)).Gap(onOff[float32](immersive || a.subPanel.sidebar, 12, 18)).AlignItems(ui.Center).Children(func() {
 				for _, tb := range tabs {
 					on := bp.drawerTab == tb.idx
 					if a.biliUnderlineTab(c, "bili-dtab:"+tb.key, tb.label, on) {
@@ -3469,6 +3474,8 @@ func (a *app) biliDrawer(c *ui.Context, b *biliApp, bp *biliPlayer, sideW float3
 				a.biliRelatedDrawerBody(c, b, bp)
 			case biliDrawerTabDanmaku:
 				a.biliDanmakuDrawerBody(c, bp)
+			case subPanelTab:
+				a.subtitlePanel(c, "bili-subs")
 			default:
 				a.biliCommentsDrawerBody(c, b, bp.commentPanel())
 			}

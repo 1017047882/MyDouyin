@@ -3238,6 +3238,14 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 				{idx: hgDrawerTabComments, key: "comments", label: cmLabel},
 				{idx: hgDrawerTabDanmaku, key: "danmaku", label: dmLabel},
 			}
+			if a.subPanel.sidebar {
+				tabs = append(tabs, struct {
+					idx        int
+					key, label string
+				}{subPanelTab, "subs", "字幕"})
+			} else if hp.drawerTab == subPanelTab {
+				hp.drawerTab = hgDrawerTabEpisodes
+			}
 			for _, tb := range tabs {
 				on := hp.drawerTab == tb.idx
 				b := ui.ButtonBase(c.Key("hg-dtab:" + tb.key)).Column().Gap(4).AlignItems(ui.Center).FocusRing(false).Label(tl(tb.label))
@@ -3284,6 +3292,9 @@ func (a *app) hgEpisodeDrawer(c *ui.Context, h *hgApp, hp *hgPlayer) {
 			return
 		case hgDrawerTabDanmaku:
 			a.hgDanmakuDrawerBody(c, hp)
+			return
+		case subPanelTab:
+			a.subtitlePanel(c, "hg-subs")
 			return
 		}
 
