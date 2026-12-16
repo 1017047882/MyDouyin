@@ -5185,7 +5185,7 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 					a.replyThreadActions(c, sh, cm)
 				})
 			case rowFooter:
-				ui.Row(c.Key("comment-foot")).Padding(12, 16, 12+listFade, 16).Justify(ui.Center).Children(func() {
+				foot := ui.Row(c.Key("comment-foot")).Padding(12, 16, 12+listFade, 16).Justify(ui.Center).Children(func() {
 					switch {
 					case sh.fetching:
 						ui.Text(c, tl("载入中…")).FontSize(12).TextColor(pal.faint)
@@ -5206,6 +5206,8 @@ func (a *app) commentList(c *ui.Context, sh *sheet) {
 						ui.Text(c, tl("还没有评论")).FontSize(12).TextColor(pal.faint)
 					}
 				})
+				// A notice's comment being found and shown pages the list itself (locateNoticeComment).
+				sh.auto.load(c, foot, len(sh.items), sh.focus == nil && !sh.fetching && !sh.verifying && !sh.done && sh.msg == "", func() { a.moreComments(sh) })
 			}
 		}).Grow(1)
 	})
@@ -5461,7 +5463,7 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 		})
 		return b.Clicked()
 	}
-	ui.Row(c.Key("reply-actions")).Gap(16).AlignItems(ui.Center).Children(func() {
+	row := ui.Row(c.Key("reply-actions")).Gap(16).AlignItems(ui.Center).Children(func() {
 		switch {
 		case !open:
 			if link("open", fmt.Sprintf("展开 %d 条回复", cm.Replies)) {
@@ -5491,6 +5493,11 @@ func (a *app) replyThreadActions(c *ui.Context, sh *sheet, cm dy.Comment) {
 			a.toggleReplies(cm)
 		}
 	})
+	// TikTok's 展开更多 pages an open thread as its end shows; 抖音's
+	// 继续展开 reveals five at a time, as Douyin's does, at a press.
+	if open && a.isTikTok() {
+		th.auto.load(c, row, len(th.items), !th.fetching && !th.verifying && !th.done && th.msg == "" && len(th.items) < cm.Replies, func() { a.moreReplies(th) })
+	}
 }
 
 // searchPromptBar is the word Douyin suggests searching atop the comments,
@@ -5591,9 +5598,10 @@ func (a *app) sheetVideoList(c *ui.Context, sh *sheet, t sheetTab, panelW float3
 
 // feedFoot ends a tab's videos: loading, why they failed, the press for
 // more, or what the tab says with none. Scrolling near the end loads the
-// next page; 更多 is for a first page too short to scroll.
+// next page, and so does the end staying in view, as under a first page
+// too short to scroll (autoPager); 更多 is for when that stops.
 func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done bool, msg string) {
-	ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
+	foot := ui.Row(c).Padding(12, 0).Justify(ui.Center).Children(func() {
 		switch {
 		case busy:
 			ui.Text(c, tl("载入中…")).FontSize(12).TextColor(pal.faint)
@@ -5607,6 +5615,7 @@ func (a *app) feedFoot(c *ui.Context, sh *sheet, t sheetTab, n int, busy, done b
 			ui.Text(c, tl(sheetTabs[t].empty)).FontSize(12).TextColor(pal.faint)
 		}
 	})
+	sh.feed(t).auto.load(c, foot, n, !busy && !done && msg == "", func() { a.moreFeed(sh, t) })
 }
 
 // subLine is a side row's second line: lead (who posted it, or the
@@ -6204,12 +6213,17 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 					})
 				})
 			}
-			ui.Row(c).Padding(12, 16).Justify(ui.Center).Children(func() {
+			foot := ui.Row(c.Key("note-foot")).Padding(12, 16).Justify(ui.Center).Children(func() {
 				switch {
 				case n.fetching:
 					ui.Text(c, tl("载入中…")).FontSize(12).TextColor(pal.faint)
 				case n.msg != "":
-					ui.Text(c, tl(n.msg)).FontSize(12).TextColor(pal.faint)
+					ui.Column(c).Gap(6).AlignItems(ui.Center).Children(func() {
+						ui.Text(c, tl(n.msg)).FontSize(12).TextColor(pal.faint)
+						if !n.done && ui.Button(c.Key("retry"), tl("重试")).Clicked() {
+							a.moreNotes()
+						}
+					})
 				case !n.done:
 					if ui.Button(c.Key("more"), tl("更多通知")).Clicked() {
 						a.moreNotes()
@@ -6218,6 +6232,7 @@ func (a *app) notePanel(c *ui.Context, n *notes) {
 					ui.Text(c, tl("没有通知")).FontSize(12).TextColor(pal.faint)
 				}
 			})
+			n.auto.load(c, foot, len(n.items), !n.fetching && !n.done && n.msg == "", a.moreNotes)
 		})
 	})
 }

@@ -97,6 +97,7 @@ type biliReplyThread struct {
 	loading bool
 	err     string
 	gen     int
+	auto    autoPager
 }
 
 func (th *biliReplyThread) appendUnique(items []bili.Comment) {

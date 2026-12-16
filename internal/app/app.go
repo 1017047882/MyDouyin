@@ -640,6 +640,8 @@ type app struct {
 
 	posted chan func() // what post runs, in a test without a window
 
+	footPagers map[string]*autoPager // fqListFooter's, by key (footPager)
+
 	collectFolders *collectFolderMenu
 
 	// The rail's share panel: open, its search, whom Douyin's panel offers
@@ -896,6 +898,7 @@ type notes struct {
 	fetching  bool
 	done      bool
 	msg       string
+	auto      autoPager
 }
 
 // dms is the inbox, and the chat open in it, -1 for the list. works are
@@ -2600,6 +2603,7 @@ type sheet struct {
 	msg       string
 	verified  bool // Douyin's verification passed for comments once: not asked again
 	list      ui.ListState
+	auto      autoPager
 	rows      []commentRow
 	focus     *commentFocus
 
@@ -2675,6 +2679,7 @@ type sheetFeed struct {
 	// answers (loadAuthorProfile), and where the grid is scrolled to.
 	profile *dy.User
 	list    ui.ListState
+	auto    autoPager
 	order   worksSort
 
 	// TA的作品's 正在播放 pressed: the video playing is looked for until it
@@ -2760,6 +2765,7 @@ type thread struct {
 	done       bool
 	msg        string
 	verified   bool // Douyin's verification passed for it once: not asked again
+	auto       autoPager
 }
 
 // videoSheet reuses the tabs and any prefetched comments for this video.

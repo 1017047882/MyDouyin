@@ -477,6 +477,7 @@ type pluginCardList struct {
 	loading bool
 	err     string
 	scroll  ui.ScrollState
+	auto    autoPager
 	gen     int
 }
 
@@ -558,6 +559,7 @@ type pluginApp struct {
 	homeErr      string
 	homeGen      int
 	homeScroll   ui.ScrollState
+	homeAuto     autoPager
 
 	catFilters map[string]string
 	catalog    *pluginCardList
@@ -572,6 +574,7 @@ type pluginApp struct {
 	shortErr     string
 	shortGen     int
 	shortScroll  ui.ScrollState
+	shortAuto    autoPager
 
 	calKind    string
 	calDay     string
