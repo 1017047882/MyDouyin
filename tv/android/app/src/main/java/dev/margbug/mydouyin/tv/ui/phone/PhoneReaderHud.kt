@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
@@ -41,6 +42,8 @@ import androidx.compose.ui.unit.sp
 import androidx.tv.material3.MaterialTheme
 import androidx.tv.material3.Text
 import dev.margbug.mydouyin.tv.core.Mode
+import dev.margbug.mydouyin.tv.player.DEFAULT_READER_AUDIO_TONES
+import dev.margbug.mydouyin.tv.player.formatReaderAudioSpeed
 import dev.margbug.mydouyin.tv.ui.AppViewModel
 import dev.margbug.mydouyin.tv.ui.ReaderAutoScrollSpeed
 import dev.margbug.mydouyin.tv.ui.ReaderLineHeight
@@ -130,6 +133,18 @@ internal fun PhoneReaderHudOverlay(
                         )
                     }
                 }
+
+                val audioActive = vm.readerAudio.active
+                PhoneIconButton(
+                    icon = PhoneIcons.Headphones,
+                    contentDescription = if (audioActive) "停止听书" else "官方智能听书",
+                    onClick = { vm.toggleReaderAudio() },
+                    size = 38.dp,
+                    iconSize = 19.dp,
+                    containerColor = if (audioActive) accent.copy(alpha = 0.18f) else hudControl,
+                    borderColor = if (audioActive) accent.copy(alpha = 0.48f) else hudBorder,
+                    tint = if (audioActive) accent else hudInk,
+                )
 
                 PhoneIconButton(
                     icon = PhoneIcons.ListIcon,
@@ -302,6 +317,29 @@ internal fun PhoneReaderHudOverlay(
                 }
             }
 
+            val audio = vm.readerAudio
+            val showToneRow = audio.active || audio.tones.isNotEmpty()
+            if (showToneRow) {
+                val displayTones = audio.tones.ifEmpty { DEFAULT_READER_AUDIO_TONES }
+                LazyRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                ) {
+                    items(displayTones, key = { "tone:${it.id}" }) { tone ->
+                        ReaderHudSettingChip(
+                            label = tone.label,
+                            leadingIcon = if (vm.readerAudioToneId == tone.id && audio.active) PhoneIcons.Headphones else null,
+                            selected = vm.readerAudioToneId == tone.id,
+                            accent = accent,
+                            containerColor = hudControl,
+                            borderColor = hudBorder,
+                            contentColor = hudInk,
+                            onClick = { vm.selectReaderAudioTone(tone.id) },
+                        )
+                    }
+                }
+            }
+
             // Quick settings chips row
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -317,6 +355,29 @@ internal fun PhoneReaderHudOverlay(
                         borderColor = hudBorder,
                         contentColor = hudInk,
                         onClick = onOpenToc,
+                    )
+                }
+                item("audio_speed") {
+                    ReaderHudSettingChip(
+                        label = "语速·${formatReaderAudioSpeed(vm.readerAudioSpeed)}",
+                        leadingIcon = PhoneIcons.Headphones,
+                        selected = audio.active,
+                        accent = accent,
+                        containerColor = hudControl,
+                        borderColor = hudBorder,
+                        contentColor = hudInk,
+                        onClick = { vm.cycleReaderAudioSpeed() },
+                    )
+                }
+                item("audio_stream") {
+                    ReaderHudSettingChip(
+                        label = "逐句流式",
+                        selected = vm.readerAudioStreamTts,
+                        accent = accent,
+                        containerColor = hudControl,
+                        borderColor = hudBorder,
+                        contentColor = hudInk,
+                        onClick = { vm.toggleReaderAudioStreamTts() },
                     )
                 }
                 item("mode") {

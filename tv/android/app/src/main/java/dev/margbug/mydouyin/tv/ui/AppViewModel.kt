@@ -9,7 +9,9 @@ import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.SystemClock
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -79,6 +81,10 @@ import dev.margbug.mydouyin.tv.core.isUserCard
 import dev.margbug.mydouyin.tv.core.pickId
 import dev.margbug.mydouyin.tv.image.CoverImages
 import dev.margbug.mydouyin.tv.player.PlaybackController
+import dev.margbug.mydouyin.tv.player.READER_AUDIO_DEFAULT_TONE_ID
+import dev.margbug.mydouyin.tv.player.READER_AUDIO_SPEEDS
+import dev.margbug.mydouyin.tv.player.ReaderAudioController
+import dev.margbug.mydouyin.tv.player.normalizeReaderAudioSpeed
 import dev.margbug.mydouyin.tv.player.saveVideo
 import dev.margbug.mydouyin.tv.player.sessionShareUrl
 import dev.margbug.mydouyin.tv.player.shareIntent
@@ -101,6 +107,7 @@ import dev.margbug.mydouyin.tv.remote.UiIntent
 import dev.margbug.mydouyin.tv.remote.openActionFor
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import java.io.File
+import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -363,6 +370,9 @@ internal const val READER_PREF_LINE_HEIGHT = "lineHeight"
 internal const val READER_PREF_PAGE_TRANSITION = "pageTransition"
 internal const val READER_PREF_ANTI_MISTOUCH = "antiMistouch"
 internal const val READER_PREF_AUTO_SCROLL = "autoScrollSpeed"
+internal const val READER_PREF_AUDIO_TONE_ID = "audioToneId"
+internal const val READER_PREF_AUDIO_SPEED = "audioSpeed"
+internal const val READER_PREF_AUDIO_STREAM_TTS = "audioStreamTts"
 internal const val READER_PREF_ANCHOR_PREFIX = "anchor_"
 
 enum class ReaderMode(val id: String, val label: String) {
@@ -502,6 +512,33 @@ internal fun loadReaderAutoScrollSpeed(prefs: SharedPreferences): ReaderAutoScro
 internal fun saveReaderAutoScrollSpeed(prefs: SharedPreferences, speed: ReaderAutoScrollSpeed): ReaderAutoScrollSpeed {
     prefs.edit().putString(READER_PREF_AUTO_SCROLL, speed.id).apply()
     return speed
+}
+
+internal fun loadReaderAudioToneId(prefs: SharedPreferences): Long =
+    prefs.getLong(READER_PREF_AUDIO_TONE_ID, READER_AUDIO_DEFAULT_TONE_ID)
+        .takeIf { it > 0L } ?: READER_AUDIO_DEFAULT_TONE_ID
+
+internal fun saveReaderAudioToneId(prefs: SharedPreferences, toneId: Long): Long {
+    val safe = if (toneId > 0L) toneId else READER_AUDIO_DEFAULT_TONE_ID
+    prefs.edit().putLong(READER_PREF_AUDIO_TONE_ID, safe).apply()
+    return safe
+}
+
+internal fun loadReaderAudioSpeed(prefs: SharedPreferences): Float =
+    normalizeReaderAudioSpeed(prefs.getFloat(READER_PREF_AUDIO_SPEED, 1.0f))
+
+internal fun saveReaderAudioSpeed(prefs: SharedPreferences, speed: Float): Float {
+    val safe = normalizeReaderAudioSpeed(speed)
+    prefs.edit().putFloat(READER_PREF_AUDIO_SPEED, safe).apply()
+    return safe
+}
+
+internal fun loadReaderAudioStreamTts(prefs: SharedPreferences): Boolean =
+    prefs.getBoolean(READER_PREF_AUDIO_STREAM_TTS, false)
+
+internal fun saveReaderAudioStreamTts(prefs: SharedPreferences, enabled: Boolean): Boolean {
+    prefs.edit().putBoolean(READER_PREF_AUDIO_STREAM_TTS, enabled).apply()
+    return enabled
 }
 
 internal fun saveReaderAnchor(prefs: SharedPreferences, bookId: String, itemId: String, anchor: ReaderAnchor) {
@@ -976,6 +1013,24 @@ class AppViewModel internal constructor(
         onVodDecodeFailure = ::onVodDecodeFailure,
     )
     val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
+    private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
+    var readerAudioToneId by mutableLongStateOf(loadReaderAudioToneId(readerPrefs))
+        private set
+    var readerAudioSpeed by mutableFloatStateOf(loadReaderAudioSpeed(readerPrefs))
+        private set
+    var readerAudioStreamTts by mutableStateOf(loadReaderAudioStreamTts(readerPrefs))
+        private set
+    private var continueReaderAudioAfterLoad = false
+    val readerAudio: ReaderAudioController = ReaderAudioController(
+        context = app,
+        scope = viewModelScope,
+        client = { client },
+        onChapterFinished = ::onReaderAudioChapterFinished,
+        onNotice = { msg -> if (msg.isNotBlank()) showToast(msg) },
+        onError = { msg -> if (msg.isNotBlank()) showToast(msg, ToastLevel.ERROR) },
+    ).also {
+        it.initPreferences(readerAudioToneId, readerAudioSpeed)
+    }
     var playbackQueue by mutableStateOf<PlaybackQueue?>(null)
         private set
     var liveList by mutableStateOf<LiveList?>(null)
@@ -2086,6 +2141,7 @@ class AppViewModel internal constructor(
 
     private fun resolve(request: PlayRequest, startAtSec: Int? = null, beforeOpen: (() -> Unit)? = null) {
         val c = client ?: return
+        stopReaderAudio()
         resolveJob?.cancel()
         resolveJob = viewModelScope.launch {
             val key = prefetchKey(request)
@@ -2256,12 +2312,14 @@ class AppViewModel internal constructor(
         sleepTimer.clear()
         resolveJob?.cancel()
         clearPrefetched()
+        stopReaderAudio()
         playback.close()
         _exit.tryEmit(Unit)
     }
 
     private fun onSleepTimerExpired() {
         resolveJob?.cancel()
+        readerAudio.pause()
         playback.pauseForSleep()
         if ((remote as? RemoteState.Modal)?.kind == ModalKind.SLEEP_TIMER) {
             intent(UiIntent.CloseModal)
@@ -3893,7 +3951,6 @@ class AppViewModel internal constructor(
         private set
     var readerToc by mutableStateOf<ReaderTocUi?>(null)
         private set
-    private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
     var readerPaperTheme by mutableStateOf(loadReaderPaperTheme(readerPrefs))
         private set
 
@@ -3925,6 +3982,8 @@ class AppViewModel internal constructor(
 
     /** Opens [book] at [itemId], or where it was left when empty. */
     fun openReader(book: MediaCard, itemId: String = "") {
+        continueReaderAudioAfterLoad = false
+        readerAudio.stop()
         if (readerToc?.bookId != book.id) readerToc = null
         intent(UiIntent.OpenReader)
         loadChapter(book, itemId, atEnd = false)
@@ -3940,7 +3999,13 @@ class AppViewModel internal constructor(
         viewModelScope.launch {
             val r = runCatching { c.readChapter(book.id, itemId) }
             if (reader?.gen != gen) return@launch
-            r.fold({ showChapter(book, it, atEnd, gen) }, { reader = ReaderUi(book, Load.Failed(errorOf(it)), gen = gen) })
+            r.fold(
+                { showChapter(book, it, atEnd, gen) },
+                {
+                    continueReaderAudioAfterLoad = false
+                    reader = ReaderUi(book, Load.Failed(errorOf(it)), gen = gen)
+                },
+            )
         }
     }
 
@@ -3956,6 +4021,15 @@ class AppViewModel internal constructor(
             gen = gen,
         )
         saveReading()
+        readerAudio.loadTones(book.id)
+        if (continueReaderAudioAfterLoad) {
+            continueReaderAudioAfterLoad = false
+            if (!ch.locked && ch.paragraphs.isNotEmpty()) {
+                startReaderAudioFor(ch, startParagraph = 0)
+            } else if (ch.locked) {
+                showToast(ch.notice.ifBlank { "该章节需要登录后解锁" })
+            }
+        }
         if (ch.nextId.isEmpty()) return
         val c = client ?: return
         viewModelScope.launch {
@@ -3976,10 +4050,18 @@ class AppViewModel internal constructor(
 
     /** Past either end of a chapter: the next one from its top, the previous from its last page. */
     fun turnChapter(delta: Int, atEnd: Boolean = delta < 0) {
+        turnChapterInternal(delta, atEnd, stopAudio = true)
+    }
+
+    private fun turnChapterInternal(delta: Int, atEnd: Boolean, stopAudio: Boolean) {
         val r = reader ?: return
         val ch = r.chapter.valueOrNull ?: return
         val id = if (delta > 0) ch.nextId else ch.prevId
         if (id.isEmpty()) return showToast(if (delta > 0) "已经是最后一章了" else "已经是第一章了")
+        if (stopAudio) {
+            continueReaderAudioAfterLoad = false
+            readerAudio.stop()
+        }
         loadChapter(r.book, id, atEnd)
     }
 
@@ -4043,6 +4125,8 @@ class AppViewModel internal constructor(
         val r = reader ?: return
         intent(UiIntent.CloseReaderToc)
         if (itemId.isEmpty() || itemId == r.chapter.valueOrNull?.itemId) return
+        continueReaderAudioAfterLoad = false
+        readerAudio.stop()
         loadChapter(r.book, itemId, atEnd = false)
     }
 
@@ -4099,8 +4183,108 @@ class AppViewModel internal constructor(
         readerAutoScrollSpeed = saveReaderAutoScrollSpeed(readerPrefs, speed)
     }
 
+    // --- Fanqie official AI reading ---
+
+    fun toggleReaderAudio() {
+        if (readerAudio.active) {
+            stopReaderAudio()
+            return
+        }
+        val ch = reader?.chapter?.valueOrNull ?: return
+        if (ch.locked) {
+            showToast(ch.notice.ifBlank { "当前章节暂不可朗读" })
+            return
+        }
+        if (ch.paragraphs.isEmpty()) {
+            showToast("当前章节暂无可朗读正文")
+            return
+        }
+        val startPara = readerAnchor.paragraphIndex.coerceIn(0, ch.paragraphs.lastIndex)
+        startReaderAudioFor(ch, startPara)
+    }
+
+    fun toggleReaderAudioPlayPause() {
+        if (!readerAudio.active) {
+            toggleReaderAudio()
+        } else {
+            readerAudio.togglePlayPause()
+        }
+    }
+
+    fun stopReaderAudio() {
+        continueReaderAudioAfterLoad = false
+        readerAudio.stop()
+    }
+
+    fun stepReaderAudioParagraph(delta: Int) {
+        readerAudio.stepParagraph(delta)
+    }
+
+    fun cycleReaderAudioSpeed() {
+        val idx = READER_AUDIO_SPEEDS.indexOfFirst { abs(it - readerAudioSpeed) < 0.01f }
+        val next = READER_AUDIO_SPEEDS[(idx + 1) % READER_AUDIO_SPEEDS.size]
+        selectReaderAudioSpeed(next)
+    }
+
+    fun selectReaderAudioSpeed(speed: Float) {
+        readerAudioSpeed = saveReaderAudioSpeed(readerPrefs, speed)
+        readerAudio.updateSpeed(readerAudioSpeed)
+    }
+
+    fun selectReaderAudioTone(toneId: Long) {
+        val next = saveReaderAudioToneId(readerPrefs, toneId)
+        val changed = next != readerAudioToneId || (readerAudio.active && next != readerAudio.toneId)
+        readerAudioToneId = next
+        readerAudio.updateToneId(next)
+        if (readerAudio.active && changed) {
+            val ch = reader?.chapter?.valueOrNull ?: return
+            val startPara = (readerAudio.spokenParagraph ?: readerAnchor.paragraphIndex)
+                .coerceIn(0, ch.paragraphs.lastIndex.coerceAtLeast(0))
+            startReaderAudioFor(ch, startPara)
+        }
+    }
+
+    fun toggleReaderAudioStreamTts() {
+        readerAudioStreamTts = saveReaderAudioStreamTts(readerPrefs, !readerAudioStreamTts)
+        if (readerAudio.active) {
+            val ch = reader?.chapter?.valueOrNull ?: return
+            val startPara = (readerAudio.spokenParagraph ?: readerAnchor.paragraphIndex)
+                .coerceIn(0, ch.paragraphs.lastIndex.coerceAtLeast(0))
+            startReaderAudioFor(ch, startPara)
+        }
+    }
+
+    private fun startReaderAudioFor(ch: ReadChapter, startParagraph: Int) {
+        resolveJob?.cancel()
+        playback.close()
+        val bookId = ch.bookId.ifEmpty { reader?.book?.id.orEmpty() }
+        if (bookId.isEmpty() || ch.itemId.isEmpty()) return
+        readerAudio.start(
+            bookId = bookId,
+            itemId = ch.itemId,
+            paragraphs = ch.paragraphs,
+            startParagraph = startParagraph,
+            toneId = readerAudioToneId,
+            speed = readerAudioSpeed,
+            preferStreamTts = readerAudioStreamTts,
+        )
+    }
+
+    private fun onReaderAudioChapterFinished() {
+        val ch = reader?.chapter?.valueOrNull ?: return
+        if (ch.nextId.isEmpty()) {
+            readerAudio.stop()
+            showToast("已读完最新章节")
+            return
+        }
+        continueReaderAudioAfterLoad = true
+        turnChapterInternal(+1, atEnd = false, stopAudio = false)
+    }
+
     /** Leaving the reader: once the place is saved, the detail page and the shelves show it. */
     private fun closeReader() {
+        continueReaderAudioAfterLoad = false
+        readerAudio.stop()
         val book = reader?.book
         val saved = saveReading()
         reader = null
@@ -4271,6 +4455,7 @@ class AppViewModel internal constructor(
     override fun onCleared() {
         hongguoCloudSyncJob?.cancel()
         sleepTimer.clear()
+        readerAudio.release()
         playback.close()
         bridge?.stop()
         CoreRuntime.stop()

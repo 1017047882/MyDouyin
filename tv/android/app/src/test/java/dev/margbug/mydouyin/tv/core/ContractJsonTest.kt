@@ -613,4 +613,86 @@ class ContractJsonTest {
         assertTrue(snap.report.contains("SDK=28"))
         assertEquals(snap, CoreJson.decodeFromString(DiagnosticsSnapshot.serializer(), CoreJson.encodeToString(DiagnosticsSnapshot.serializer(), snap)))
     }
+
+    @Test
+    fun fanqieOfficialAudioModelsRoundTripAndMatchWireContract() {
+        val tones = CoreJson.decodeFromString(
+            FanqieAudioTones.serializer(),
+            """{"bookId":"720001","defaultToneId":80,"ttsStatus":"ok","tones":[{"id":80,"title":"多角色升级版","displayName":"多角色升级版","description":"AI多角色","badge":"热门","multiTone":true,"gender":0},{"id":51,"title":"经典多角色","displayName":""}]}""",
+        )
+        assertEquals("720001", tones.bookId)
+        assertEquals(80L, tones.defaultToneId)
+        assertEquals("ok", tones.ttsStatus)
+        assertEquals(2, tones.tones.size)
+        assertEquals("多角色升级版", tones.tones[0].label)
+        assertTrue(tones.tones[0].multiTone)
+        assertEquals("经典多角色", tones.tones[1].label)
+        assertEquals("", tones.tones[1].badge)
+
+        val nullTones = CoreJson.decodeFromString(
+            FanqieAudioTones.serializer(),
+            """{"bookId":"720001","defaultToneId":80,"tones":null}""",
+        )
+        assertTrue(nullTones.tones.isEmpty())
+
+        val play = CoreJson.decodeFromString(
+            FanqieAudioPlay.serializer(),
+            """{"sessionId":"aud-1","bookId":"720001","itemId":"9001","toneId":80,"toneTitle":"多角色升级版","streamUrl":"http://127.0.0.1:43210/s/1","durationMs":12345,"codec":"opus","bitrate":64000,"size":98765,"expiresAt":"2026-12-16T04:00:00Z"}""",
+        )
+        assertEquals("aud-1", play.sessionId)
+        assertEquals(12345L, play.durationMs)
+        assertEquals("opus", play.codec)
+        assertEquals("2026-12-16T04:00:00Z", play.expiresAt)
+        val minimalPlay = CoreJson.decodeFromString(
+            FanqieAudioPlay.serializer(),
+            """{"sessionId":"aud-2","streamUrl":"http://127.0.0.1:43210/s/2"}""",
+        )
+        assertNull(minimalPlay.expiresAt)
+        assertEquals(0L, minimalPlay.durationMs)
+
+        // Optional fields matching Go omitempty are omitted when at their defaults.
+        val minimalReq = FanqieAudioStreamRequest(bookId = "720001", itemId = "9001", toneId = 80L)
+        val minimalObj = CoreJson.parseToJsonElement(
+            CoreJson.encodeToString(FanqieAudioStreamRequest.serializer(), minimalReq),
+        ).jsonObject
+        assertEquals(setOf("bookId", "itemId", "toneId"), minimalObj.keys)
+        assertEquals("720001", minimalObj["bookId"]!!.jsonPrimitive.content)
+        assertEquals("9001", minimalObj["itemId"]!!.jsonPrimitive.content)
+        assertEquals("80", minimalObj["toneId"]!!.jsonPrimitive.content)
+
+        val fullReq = FanqieAudioStreamRequest(
+            sessionId = "st-1",
+            bookId = "720001",
+            itemId = "9001",
+            toneId = 80L,
+            taskId = "task-1",
+            isLocalBook = true,
+            blockReaderSentencePart = true,
+        )
+        val fullEncoded = CoreJson.encodeToString(FanqieAudioStreamRequest.serializer(), fullReq)
+        assertEquals(fullReq, CoreJson.decodeFromString(FanqieAudioStreamRequest.serializer(), fullEncoded))
+
+        val stream = CoreJson.decodeFromString(
+            FanqieAudioStream.serializer(),
+            """{"sessionId":"st-1","bookId":"720001","itemId":"9001","toneId":80,"toneTitle":"多角色升级版","taskId":"task-1","segments":[{"partNo":1,"sentenceIndex":0,"durationMs":3200,"predictDurationMs":3300,"streamUrl":"http://127.0.0.1:43210/s/p1","paraIndex":2,"hasParaIndex":true,"startOffset":0,"endOffset":18,"text":"落雪了。"}],"isEnd":false,"status":1,"reqGapMs":800,"predictDurationMs":45000,"startSentenceIndex":0,"notSupportAudioSync":false}""",
+        )
+        assertEquals("st-1", stream.sessionId)
+        assertEquals("task-1", stream.taskId)
+        assertNull(stream.offAudio)
+        assertEquals(1, stream.segments.size)
+        val seg: FanqieAudioStreamSegment = stream.segments.single()
+        assertEquals(1, seg.partNo)
+        assertEquals(3200L, seg.durationMs)
+        assertEquals(2, seg.paraIndex)
+        assertTrue(seg.hasParaIndex)
+        assertEquals("落雪了。", seg.text)
+
+        val offStream = CoreJson.decodeFromString(
+            FanqieAudioStream.serializer(),
+            """{"sessionId":"st-2","bookId":"720001","itemId":"9001","toneId":80,"toneTitle":"多角色升级版","offAudio":{"sessionId":"st-2","bookId":"720001","itemId":"9001","toneId":80,"toneTitle":"多角色升级版","streamUrl":"http://127.0.0.1:43210/s/off","durationMs":60000},"segments":null,"isEnd":true}""",
+        )
+        assertEquals("http://127.0.0.1:43210/s/off", offStream.offAudio?.streamUrl)
+        assertTrue(offStream.segments.isEmpty())
+        assertTrue(offStream.isEnd)
+    }
 }
