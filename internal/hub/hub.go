@@ -131,6 +131,7 @@ type Item struct {
 	Author        string        `json:"author,omitempty"`
 	UID           string        `json:"uid,omitempty"` // Douyin's numeric author id, which its watched report takes
 	Cover         string        `json:"cover,omitempty"`
+	ContentKind   string        `json:"contentKind,omitempty"`
 	Live          bool          `json:"live,omitempty"`
 	Duration      time.Duration `json:"dur,omitempty"`
 	Progress      time.Duration `json:"pos,omitempty"` // where playback stopped; 0 unknown
