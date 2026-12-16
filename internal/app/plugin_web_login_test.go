@@ -26,23 +26,16 @@ func TestPluginWebSessionScope(t *testing.T) {
 	}
 }
 
-func TestPluginWebLoginVerification(t *testing.T) {
+func webLoginTestPlugin(t *testing.T, source string) (*pluginTestEnv, *pluginApp) {
+	t.Helper()
 	env := newPluginTestEnv(t)
 	a := env.a
 	t.Cleanup(func() { hub.UnregisterSource("notes") })
 	t.Cleanup(a.pluginsClose)
 	_, err := a.applyInstalledBundle(plugin.Bundle{
 		ID:           "notes",
-		ManifestJSON: []byte(`{"id":"notes","version":"1.0.0","name":"Notes","label":"笔记","entry":"plugin.ts","capabilities":["web_login"],"network":{"baseUrl":"https://example.org","loginUrl":"https://example.org/login"}}`),
-		Files: map[string][]byte{"plugin.ts": []byte(`
-			export function authStatus() {
-				const n = Number(host.kvGet("attempt") || 0);
-				host.kvSet("attempt", String(n + 1));
-				if (n === 0) return {signed_in:true, is_guest:true, user_id:"guest"};
-				if (n === 1) return {signed_in:true, user_id:" "};
-				return {signed_in:true, user_id:"42", nickname:"读者"};
-			}
-		`)},
+		ManifestJSON: []byte(`{"id":"notes","version":"1.0.0","name":"Notes","label":"笔记","entry":"plugin.ts","capabilities":["web_login","search"],"network":{"baseUrl":"https://example.org","loginUrl":"https://example.org/login"}}`),
+		Files:        map[string][]byte{"plugin.ts": []byte(source)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -56,6 +49,64 @@ func TestPluginWebLoginVerification(t *testing.T) {
 	if !plugin.UseWebSession(p.inst, pluginWebsite{p.webSession}) {
 		t.Fatal("could not bind session")
 	}
+	return env, p
+}
+
+func TestPluginWebRestoreKeepsSearch(t *testing.T) {
+	env, p := webLoginTestPlugin(t, `
+		export function authStatus() {
+			host.kvSet("role", "member");
+			return {signed_in:true, user_id:"42"};
+		}
+		export function browseCatalog(q) {
+			return {cards:[{id:"post",title:q.query + "-" + (host.kvGet("role") || "guest")}]};
+		}
+	`)
+	a := env.a
+	a.pluginCheckWebLogin(p, nil, 0)
+	a.pluginSearchFor(p, "旅行")
+	env.wait(t, "restored account", func() bool { return a.activePlugin().authInfo.SignedIn })
+	fresh := a.activePlugin()
+	pg := fresh.top()
+	if pg == nil || pg.kind != pluginPageSearch || fresh.searchQuery != "旅行" {
+		t.Fatal("account restoration discarded the search")
+	}
+	env.wait(t, "member results", func() bool { return pg.search.loaded })
+	if len(pg.search.items) != 1 || pg.search.items[0].Title != "旅行-member" {
+		t.Fatalf("unexpected member results: %+v", pg.search.items)
+	}
+}
+
+func TestPluginWebLogoutFailedClear(t *testing.T) {
+	env, p := webLoginTestPlugin(t, `export function authStatus(){return {signed_in:true,user_id:"42"}}`)
+	a := env.a
+	p.webSession = &mygo.Session{}
+	p.authInfo = plugin.AuthInfo{SignedIn: true, UserID: "42"}
+	p.homeSections = []plugin.FeedSection{{ID: "private"}}
+	a.pluginWebLogout(p)
+	env.wait(t, "failed logout", func() bool { return !p.logoutBusy })
+	fresh := a.activePlugin()
+	if fresh.authInfo.SignedIn || len(fresh.homeSections) != 0 || fresh.webLogin != nil {
+		t.Fatal("failed store clear left the previous account visible")
+	}
+	a.pluginShowLogin(fresh)
+	if fresh.webLogin != nil || !fresh.logoutBusy {
+		t.Fatal("login reopened the uncleared store instead of retrying logout")
+	}
+	env.wait(t, "logout retry", func() bool { return !fresh.logoutBusy })
+}
+
+func TestPluginWebLoginVerification(t *testing.T) {
+	env, p := webLoginTestPlugin(t, `
+		export function authStatus() {
+			const n = Number(host.kvGet("attempt") || 0);
+			host.kvSet("attempt", String(n + 1));
+			if (n === 0) return {signed_in:true, is_guest:true, user_id:"guest"};
+			if (n === 1) return {signed_in:true, user_id:" "};
+			return {signed_in:true, user_id:"42", nickname:"读者"};
+		}
+	`)
+	a := env.a
 	a.pluginShowLogin(p)
 	if !a.pluginModalOpen() {
 		t.Fatal("login must block player shortcuts")
