@@ -1021,6 +1021,7 @@ private fun LazyListScope.generalSettingsItems(
             vm.cycleThemeMode()
         }
     }
+    item { SettingRow("界面模式", vm.interfaceMode.label) { vm.cycleInterfaceMode() } }
     item {
         if (isTv) {
             SettingRow("播放时间显示", vm.tvPlayerClockMode.label) { vm.cycleTvPlayerClockMode() }

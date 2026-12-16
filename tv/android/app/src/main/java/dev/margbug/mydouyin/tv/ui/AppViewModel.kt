@@ -325,6 +325,25 @@ internal const val YOUTUBE_WATCH_LATER = "VLWL"
 internal const val PREF_THEME_MODE = "themeMode"
 internal const val PREF_TOUCH_ORIENTATION = "touchOrientation"
 internal const val PREF_TV_PLAYER_CLOCK = "tvPlayerClock"
+internal const val PREF_INTERFACE_MODE = "interfaceMode"
+
+/** Which interface shows: the detected one, or the one 设置 › 界面模式 forces (#898). */
+enum class InterfaceMode(val id: String, val label: String, val hint: String) {
+    AUTO("auto", "自动适配", "按设备自动选择触屏或 TV 界面"),
+    TOUCH("touch", "触屏模式", "手机与平板的触屏界面"),
+    TV("tv", "TV 遥控模式", "大屏遥控界面，也支持触屏点按");
+
+    fun isTv(detected: Boolean): Boolean = when (this) {
+        AUTO -> detected
+        TOUCH -> false
+        TV -> true
+    }
+
+    companion object {
+        fun fromId(id: String?): InterfaceMode = entries.firstOrNull { it.id == id } ?: AUTO
+        fun next(cur: InterfaceMode): InterfaceMode = entries[(cur.ordinal + 1) % entries.size]
+    }
+}
 
 enum class TouchScreenOrientation(val id: String, val label: String) {
     AUTO("auto", "自动"),
@@ -1079,6 +1098,16 @@ class AppViewModel internal constructor(
     }
 
     fun cycleTvPlayerClockMode() = chooseTvPlayerClockMode(TvPlayerClockMode.next(tvPlayerClockMode))
+
+    var interfaceMode by mutableStateOf(InterfaceMode.fromId(modePreferences.getString(PREF_INTERFACE_MODE, null)))
+        private set
+
+    fun chooseInterfaceMode(mode: InterfaceMode) {
+        modePreferences.edit().putString(PREF_INTERFACE_MODE, mode.id).apply()
+        interfaceMode = mode
+    }
+
+    fun cycleInterfaceMode() = chooseInterfaceMode(InterfaceMode.next(interfaceMode))
 
     var modes by mutableStateOf(Mode.entries.map { ModeInfo(it) })
         private set
