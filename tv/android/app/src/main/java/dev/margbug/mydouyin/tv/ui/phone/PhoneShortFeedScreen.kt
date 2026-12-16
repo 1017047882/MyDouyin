@@ -77,6 +77,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewModelScope
+import dev.margbug.mydouyin.tv.core.DanmakuItem
 import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.InteractAction
 import dev.margbug.mydouyin.tv.core.MediaCard
@@ -592,6 +593,7 @@ private fun ShortBottomChrome(
     val canOpenCreator = canOpenCreatorPage(session, card)
     val verticalLive = mode == ShortCellMode.LIVE && (session.source == Mode.DOUYIN || session.source == Mode.TIKTOK)
     var chatOn by rememberSaveable(session.sessionId) { mutableStateOf(true) }
+    val chat = remember(session.sessionId) { ShortLiveChat() }
     Column(
         modifier.fillMaxWidth()
             .background(Brush.verticalGradient(listOf(Color.Transparent, Color(0x99000000))))
@@ -600,8 +602,20 @@ private fun ShortBottomChrome(
     ) {
         Row(verticalAlignment = Alignment.Bottom) {
             Column(Modifier.weight(1f).padding(end = 12.dp, bottom = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                if (verticalLive && chatOn) LiveChatStream(vm, session)
-                if (verticalLive) LiveChatToggle(chatOn) { chatOn = !chatOn }
+                if (verticalLive && chatOn) LiveChatStream(vm, session, chat)
+                if (verticalLive) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        LiveChatToggle(chatOn) { chatOn = !chatOn }
+                        LiveCommentBar(
+                            vm, session, onVideo = true,
+                            onSent = { item ->
+                                chatOn = true
+                                chat.sent(item)
+                            },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
                 if (author.isNotBlank() && mode != ShortCellMode.LIVE) {
                     PhoneText(
                         if (drama) author else "@$author",
@@ -713,27 +727,42 @@ private fun ShortDescriptionExpandable(vm: AppViewModel, sessionId: String, desc
 /** One line of a live room's chat: who said it, their fan badge, and what. */
 private data class ChatLine(val id: Long, val user: String, val badge: String, val text: String)
 
+/** The vertical live room's newest chat lines, the room's and the user's own (#864), whose echo from the room is left out once. */
+private class ShortLiveChat {
+    val lines = mutableStateListOf<ChatLine>()
+    private var next = 0L
+    private val echoes = LiveCommentEchoes()
+
+    fun fromRoom(items: List<DanmakuItem>) = add(items.filterNot { echoes.consume(it.text) })
+
+    fun sent(item: DanmakuItem) {
+        echoes.add(item.text)
+        add(listOf(item))
+    }
+
+    private fun add(items: List<DanmakuItem>) {
+        items.forEach { lines += ChatLine(next++, it.user, it.badge, it.text) }
+        if (lines.size > LIVE_CHAT_LINES) lines.removeRange(0, lines.size - LIVE_CHAT_LINES)
+    }
+}
+
 /**
  * The vertical live room's chat (iOS `LiveChatStreamView`): the newest six messages from the room's
  * danmaku socket at the bottom left, older ones fading out above, each with its user and badge pills.
  */
 @Composable
-private fun LiveChatStream(vm: AppViewModel, session: PlaySession) {
+private fun LiveChatStream(vm: AppViewModel, session: PlaySession, chat: ShortLiveChat) {
     val endpoint = session.danmaku.wsEndpoint
-    val lines = remember(session.sessionId) { mutableStateListOf<ChatLine>() }
+    val lines = chat.lines
     val scope = rememberCoroutineScope()
     DisposableEffect(session.sessionId, endpoint) {
         val core = vm.client
-        var next = 0L
         val socket: WebSocket? = if (core == null || endpoint.isEmpty()) null else runCatching {
             core.danmakuSocket(endpoint, object : WebSocketListener() {
                 override fun onMessage(webSocket: WebSocket, text: String) {
                     val items = PlaybackController.parseLiveFrame(text).filter { it.text.isNotBlank() }
                     if (items.isEmpty()) return
-                    scope.launch(Dispatchers.Main) {
-                        items.forEach { lines += ChatLine(next++, it.user, it.badge, it.text) }
-                        if (lines.size > LIVE_CHAT_LINES) lines.removeRange(0, lines.size - LIVE_CHAT_LINES)
-                    }
+                    scope.launch(Dispatchers.Main) { chat.fromRoom(items) }
                 }
             })
         }.getOrNull()

@@ -800,6 +800,14 @@ data class SeekPreview(
 /** One seek preview frame: [x], [y], [width], [height] in pixels of a [sheetWidth]-wide sheet at [url]. */
 data class SeekFrame(val url: String, val x: Int, val y: Int, val width: Int, val height: Int, val sheetWidth: Int)
 
+/** `POST /api/v1/live/comment`: a plain-text comment for the Douyin live room [id] of [source] (#864). */
+@Serializable
+data class LiveCommentRequest(val source: Mode, val id: String, val text: String)
+
+/** The comment as Douyin took it, for the room's chat. */
+@Serializable
+data class LiveCommentResult(val item: DanmakuItem)
+
 @Serializable
 data class HistoryResponse(val items: List<MediaCard> = emptyList())
 

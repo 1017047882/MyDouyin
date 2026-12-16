@@ -83,6 +83,7 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/seek-preview", c.seekPreview)
 	mux.HandleFunc("GET /api/v1/subtitle", c.subtitle)
 	mux.HandleFunc("GET /api/v1/danmaku/ws", c.liveDanmaku)
+	mode("POST /api/v1/live/comment", c.liveComment)
 	h("GET /api/v1/downloads", c.listDownloads)
 	h("POST /api/v1/downloads", c.addDownload)
 	h("POST /api/v1/downloads/{jobId}/cancel", c.cancelDownloadJob)

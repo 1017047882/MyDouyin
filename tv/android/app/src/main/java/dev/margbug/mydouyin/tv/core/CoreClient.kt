@@ -222,6 +222,12 @@ class CoreClient(
 
     suspend fun subtitleText(url: String): String = text(resolve(url))
 
+    /** Sends [text] to the Douyin live room [id]; returns the line Douyin took, for the room's chat (#864). */
+    suspend fun sendLiveComment(source: Mode, id: String, text: String): DanmakuItem {
+        val result: LiveCommentResult = post(v1("live", "comment"), LiveCommentRequest(source, id, text))
+        return result.item
+    }
+
     /** Opens a live danmaku stream; the caller closes the returned socket. */
     fun danmakuSocket(wsEndpoint: String, listener: WebSocketListener): WebSocket =
         http.newWebSocket(Request.Builder().url(resolve(wsEndpoint)).build(), listener)

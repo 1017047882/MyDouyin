@@ -169,6 +169,11 @@ class ContractJsonTest {
         val likeReq = fixture("commentLikeRequest", CommentLikeRequest.serializer())
         assertEquals(fixtures["commentLikeRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(CommentLikeRequest.serializer(), likeReq)))
         assertTrue(fixture("commentLikeResult", CommentLikeResult.serializer()).liked)
+        val liveReq = fixture("liveCommentRequest", LiveCommentRequest.serializer())
+        assertEquals(LiveCommentRequest(Mode.LIVE, "douyin:123456", "主播好"), liveReq)
+        assertEquals(fixtures["liveCommentRequest"], CoreJson.parseToJsonElement(CoreJson.encodeToString(LiveCommentRequest.serializer(), liveReq)))
+        val liveItem = fixture("liveCommentResult", LiveCommentResult.serializer()).item
+        assertEquals("主播好" to "我", liveItem.text to liveItem.user)
 
         val panel = fixture("emotePanel", EmotePanel.serializer())
         val emotePkg: EmotePackage = panel.packages.first()
