@@ -181,6 +181,32 @@ class ReaderPreferencesTest {
             readerFooterHint(isTv = false, mode = ReaderMode.SCROLL, antiMistouch = true, autoScrollActive = true, autoScrollPaused = true),
         )
     }
+
+    @Test
+    fun readerAudioToneSpeedAndStreamTtsPersistWithSafeDefaults() {
+        val prefs = InMemorySharedPreferences()
+
+        assertEquals(80L, loadReaderAudioToneId(prefs))
+        assertEquals(1.0f, loadReaderAudioSpeed(prefs), 0.001f)
+        assertFalse(loadReaderAudioStreamTts(prefs))
+
+        assertEquals(51L, saveReaderAudioToneId(prefs, 51L))
+        assertEquals(51L, loadReaderAudioToneId(prefs))
+
+        assertEquals(1.5f, saveReaderAudioSpeed(prefs, 1.5f), 0.001f)
+        assertEquals(1.5f, loadReaderAudioSpeed(prefs), 0.001f)
+
+        assertTrue(saveReaderAudioStreamTts(prefs, true))
+        assertTrue(loadReaderAudioStreamTts(prefs))
+
+        // Invalid persisted values fall back cleanly to defaults.
+        prefs.edit()
+            .putLong(READER_PREF_AUDIO_TONE_ID, -5L)
+            .putFloat(READER_PREF_AUDIO_SPEED, 9.9f)
+            .apply()
+        assertEquals(80L, loadReaderAudioToneId(prefs))
+        assertEquals(1.0f, loadReaderAudioSpeed(prefs), 0.001f)
+    }
 }
 
 private class InMemorySharedPreferences : SharedPreferences {
