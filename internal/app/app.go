@@ -84,6 +84,11 @@ type slot struct {
 	clock       albumClock // a 图文 post's slideshow (album.go)
 	photosFresh bool       // its pictures were read again once one failed to load
 
+	// sidecars are what a local video's file has beside it, nil until read
+	// (localSidecars).
+	sidecars        *localSidecars
+	sidecarsLoading bool
+
 	subRawCues      []tiktok.SubtitleCue
 	subTransCues    []tiktok.SubtitleCue
 	subTrack        int
@@ -2499,7 +2504,8 @@ func mergeDanmakuSegment(existing []dy.Danmaku, from, to time.Duration, incoming
 }
 
 // loadDanmaku loads s's bullet comments for the next 32 seconds, as Douyin's
-// page does, once the video nears where they end.
+// page does, once the video nears where they end. A local video's come from
+// the file beside it, a download's saved ones.
 func (a *app) loadDanmaku(s *slot, at time.Duration) {
 	flightDur := a.dmVideoFlight()
 	s.pruneDanmaku(at, flightDur)
@@ -2508,7 +2514,22 @@ func (a *app) loadDanmaku(s *slot, at time.Duration) {
 			s.dmFrom, s.dmTo = next, next
 		}
 	}
-	if a.dmHidden(a.shortMode()) || a.c == nil || s.dmLoading || isLocalVideo(s.v) || s.dmTo >= s.v.Duration || at+5*time.Second < s.dmTo {
+	local := isLocalVideo(s.v)
+	end := s.v.Duration
+	var sc *localSidecars
+	if local {
+		sc, end = a.localSidecars(s), slotDuration(s)
+	}
+	if a.dmHidden(a.shortMode()) || s.dmLoading || s.dmTo >= end || at+5*time.Second < s.dmTo ||
+		local && sc == nil || !local && a.c == nil {
+		return
+	}
+	if local {
+		from, to := s.dmTo, s.dmTo+32*time.Second
+		lo := sort.Search(len(sc.danmaku), func(i int) bool { return sc.danmaku[i].At >= from })
+		hi := sort.Search(len(sc.danmaku), func(i int) bool { return sc.danmaku[i].At >= to })
+		s.danmaku = mergeDanmakuSegment(s.danmaku, from, to, sc.danmaku[lo:hi])
+		s.dmFrom, s.dmTo = min(s.dmFrom, from), to
 		return
 	}
 	s.dmLoading = true

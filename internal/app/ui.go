@@ -2332,7 +2332,7 @@ func (a *app) stage(c *ui.Context, p *page) {
 			if !wantControls {
 				subBottom = 72
 			}
-			hasNative := a.isTikTok() && s.v.Live == nil && len(s.v.Subtitles) > 0
+			hasNative := a.nativeSubs(s)
 			if !a.syncAndDrawAISubtitle(c, "dy", a.slotAISubSource(s), subAt, a.paused, hasNative, subBottom, bounds.H) {
 				if s.v.Live == nil {
 					a.subtitleOverlay(c, s, subAt, subBottom, bounds.H)
@@ -2968,7 +2968,8 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 						}
 					}
 				} else {
-					if !a.isTikTok() && !local {
+					// A local video's are those saved beside it: shown, never sent.
+					if !a.isTikTok() && (!local || s.sidecars != nil && len(s.sidecars.danmaku) > 0) {
 						place(danmaku, func() {
 							if chip(c.Key("danmaku"), "弹幕", !a.dmHidden(a.shortMode())).Clicked() {
 								a.toggleDanmaku(a.shortMode())
@@ -2977,10 +2978,12 @@ func (a *app) controls(c *ui.Context, s *slot, at time.Duration, w, alpha float3
 								a.qualityOpen, a.speedOpen, a.volumeOpen, a.chaptersOpen, a.scaleOpen = false, false, false, false, false
 							})
 						})
-						place(input, func() {
-							danmakuField(c, "dm", &a.dmText, &a.dmBox, func() { a.sendBullet(s) }).
-								Width(fieldWidth)
-						})
+						if !local {
+							place(input, func() {
+								danmakuField(c, "dm", &a.dmText, &a.dmBox, func() { a.sendBullet(s) }).
+									Width(fieldWidth)
+							})
+						}
 					}
 					if len(s.v.Chapters) > 0 {
 						if single && !chapters && a.chaptersOpen {
