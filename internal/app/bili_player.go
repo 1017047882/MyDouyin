@@ -736,18 +736,14 @@ func (a *app) biliNewVideoPlayer(b *biliApp, owner *biliWindow, v bili.Video, re
 		}
 	}
 
-	drawerTab := biliDrawerTabComments
-	if pl != nil {
-		drawerTab = biliDrawerTabPlaylist
-	}
 	bp := &biliPlayer{
 		owner:        owner,
 		video:        v,
 		detail:       bili.VideoDetail{Video: v},
 		playlist:     pl,
 		wantQN:       biliPreferredQN(b),
-		drawerTab:    drawerTab,
-		autoTab:      pl == nil && keepDrawerFrom == nil,
+		drawerTab:    biliDrawerTabComments,
+		autoTab:      keepDrawerFrom == nil,
 		activeSubIdx: -1,
 		resume:       max(0, resume),
 		resumeHint:   hint,
