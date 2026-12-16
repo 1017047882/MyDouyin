@@ -108,6 +108,10 @@ type hgSeriesList struct {
 	err     hg.ErrorInfo
 	list    ui.ListState
 	gen     int
+	// footRows is how many card rows were above the grid's foot when it was
+	// last built; until a frame lays it out below new rows, where it showed
+	// before says nothing about where it is now.
+	footRows int
 }
 
 func newHGSeriesList() *hgSeriesList {
@@ -125,6 +129,7 @@ func (l *hgSeriesList) reset() {
 	l.stale = false
 	l.err = hg.ErrorInfo{}
 	l.list = ui.ListState{}
+	l.footRows = 0
 }
 
 func (l *hgSeriesList) appendUnique(items []hg.Series) int {
