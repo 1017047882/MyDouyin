@@ -799,6 +799,11 @@ func (a *app) liveKeys(c *ui.Context) {
 			a.liveToggleCellDanmaku(l.focusedPlaySlot())
 		}
 	})
+	c.OnShortcut(0, ui.KeyD, func() {
+		if !c.ShortcutRepeated() {
+			a.liveToggleDelayMenu(l.cells[l.focusedPlaySlot()])
+		}
+	})
 	c.OnShortcut(0, ui.KeyP, func() {
 		if !c.ShortcutRepeated() {
 			a.liveTogglePip(l.focusedPlaySlot())

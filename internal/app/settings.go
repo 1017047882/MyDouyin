@@ -140,14 +140,15 @@ type settings struct {
 	BiliGridDensity        string `json:"biliGridDensity,omitempty"`        // default large
 	BiliDynamicGridDensity string `json:"biliDynamicGridDensity,omitempty"` // default medium
 
-	BiliWatchLayout       string `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
-	BiliWindowMode        string `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
-	BiliFocusMainOnReturn bool   `json:"biliFocusMainOnReturn,omitempty"`
-	BiliNoHoverPreview    bool   `json:"biliNoHoverPreview,omitempty"`
-	LiveWindowSize        [2]int `json:"liveWindowSize,omitzero"`
-	BiliWindowSize        [2]int `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
-	BiliRightClick        string `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
-	BiliRightDouble       string `json:"biliRightDouble,omitempty"` // a right double click on it
+	BiliWatchLayout       string         `json:"biliWatchLayout,omitempty"` // MyBili watch page layout: "" (classic wide) or "immersive"
+	BiliWindowMode        string         `json:"biliWindowMode,omitempty"`  // MyBili window mode: "" (single window) or "multi" (independent video windows, #541)
+	BiliFocusMainOnReturn bool           `json:"biliFocusMainOnReturn,omitempty"`
+	BiliNoHoverPreview    bool           `json:"biliNoHoverPreview,omitempty"`
+	LiveWindowSize        [2]int         `json:"liveWindowSize,omitzero"`
+	LiveRoomDelays        map[string]int `json:"liveRoomDelays,omitempty"`  // MyLive per-room playback delay in seconds (1..30)
+	BiliWindowSize        [2]int         `json:"biliWindowSize,omitzero"`   // last normal video window size in DIPs
+	BiliRightClick        string         `json:"biliRightClick,omitempty"`  // a right click on the picture: a biliRightAction, "" for none (#361)
+	BiliRightDouble       string         `json:"biliRightDouble,omitempty"` // a right double click on it
 
 	// 空降助手 (#278): off with no server until the user fills one in, and
 	// each category's policy where not its default.
@@ -336,6 +337,7 @@ func (s settings) equal(other settings) bool {
 		s.BiliFocusMainOnReturn == other.BiliFocusMainOnReturn &&
 		s.BiliNoHoverPreview == other.BiliNoHoverPreview &&
 		s.LiveWindowSize == other.LiveWindowSize &&
+		maps.Equal(normalizeLiveRoomDelays(s.LiveRoomDelays), normalizeLiveRoomDelays(other.LiveRoomDelays)) &&
 		s.BiliWindowSize == other.BiliWindowSize &&
 		s.BiliSponsor == other.BiliSponsor &&
 		s.BiliSponsorServer == other.BiliSponsorServer &&
@@ -785,6 +787,7 @@ func (a *app) loadSettings(file string) {
 	a.settingsSave.biliFocusMainOnReturn = s.BiliFocusMainOnReturn
 	a.settingsSave.biliNoHoverPreview = s.BiliNoHoverPreview
 	a.settingsSave.liveWindowSize = s.LiveWindowSize
+	a.settingsSave.liveRoomDelays = normalizeLiveRoomDelays(s.LiveRoomDelays)
 	a.settingsSave.biliWindowSize = s.BiliWindowSize
 	a.sponsor.on, a.sponsor.server, a.sponsor.policy = s.BiliSponsor, s.BiliSponsorServer, loadSponsorPolicy(s.BiliSponsorPolicy)
 	a.fqFontSize = clampFQFontSize(s.FQFontSize)
@@ -1006,6 +1009,7 @@ func (a *app) current() settings {
 		BiliFocusMainOnReturn: a.settingsSave.biliFocusMainOnReturn,
 		BiliNoHoverPreview:    a.settingsSave.biliNoHoverPreview,
 		LiveWindowSize:        a.settingsSave.liveWindowSize,
+		LiveRoomDelays:        normalizeLiveRoomDelays(a.settingsSave.liveRoomDelays),
 		BiliWindowSize:        a.settingsSave.biliWindowSize,
 
 		BiliSponsor:       a.sponsor.on,
@@ -1060,6 +1064,7 @@ type settingsWriter struct {
 	biliFocusMainOnReturn bool
 	biliNoHoverPreview    bool
 	liveWindowSize        [2]int
+	liveRoomDelays        map[string]int
 	biliWindowSize        [2]int
 }
 
@@ -1109,6 +1114,7 @@ func (a *app) saveSettings() {
 	}
 	s.DanmakuBlock = slices.Clone(s.DanmakuBlock)
 	s.KeyBindings = maps.Clone(s.KeyBindings)
+	s.LiveRoomDelays = maps.Clone(s.LiveRoomDelays)
 	a.saved = s
 	w.mu.Lock()
 	defer w.mu.Unlock()
