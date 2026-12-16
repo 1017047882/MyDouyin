@@ -1055,7 +1055,10 @@ func (a *app) pluginEnsureLoadedFor(p *pluginApp) {
 	if p.hasCap(plugin.CapWebLogin) {
 		if !p.authChecked && !p.authLoading {
 			p.authChecked = true
-			if session := a.pluginLoginSession(p); session != nil && plugin.UseWebSession(p.inst, pluginWebsite{session}) {
+			if session := a.pluginLoginSession(p); session != nil && a.pluginLogoutBlocked(p, session) {
+				p.webSession = session
+				p.authInfo = plugin.AuthInfo{IsGuest: true}
+			} else if session != nil && plugin.UseWebSession(p.inst, pluginWebsite{session}) {
 				p.webSession = session
 				a.pluginCheckWebLogin(p, nil, 0)
 			}

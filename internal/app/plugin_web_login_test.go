@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"testing"
 	"time"
 
@@ -81,6 +82,7 @@ func TestPluginWebLogoutFailedClear(t *testing.T) {
 	env, p := webLoginTestPlugin(t, `export function authStatus(){return {signed_in:true,user_id:"42"}}`)
 	a := env.a
 	p.webSession = &mygo.Session{}
+	t.Cleanup(func() { pendingWebLogouts.Delete(p.webSession) })
 	p.authInfo = plugin.AuthInfo{SignedIn: true, UserID: "42"}
 	p.homeSections = []plugin.FeedSection{{ID: "private"}}
 	a.pluginWebLogout(p)
@@ -88,6 +90,13 @@ func TestPluginWebLogoutFailedClear(t *testing.T) {
 	fresh := a.activePlugin()
 	if fresh.authInfo.SignedIn || len(fresh.homeSections) != 0 || fresh.webLogin != nil {
 		t.Fatal("failed store clear left the previous account visible")
+	}
+	if _, err := os.Stat(a.pluginLogoutMarker(fresh)); err != nil {
+		t.Fatalf("missing pending sign-out marker: %v", err)
+	}
+	pendingWebLogouts.Delete(fresh.webSession)
+	if !a.pluginLogoutBlocked(fresh, fresh.webSession) {
+		t.Fatal("restart would restore an uncleared login")
 	}
 	a.pluginShowLogin(fresh)
 	if fresh.webLogin != nil || !fresh.logoutBusy {

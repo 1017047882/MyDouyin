@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -23,6 +26,32 @@ type pluginWebLogin struct {
 }
 
 type pluginWebsite struct{ session *mygo.Session }
+
+// mygo.NewSession returns the same store by name even after a plugin reload.
+var pendingWebLogouts sync.Map // *mygo.Session -> struct{}
+
+func webLogoutPending(session *mygo.Session) bool {
+	_, pending := pendingWebLogouts.Load(session)
+	return pending
+}
+
+func (a *app) pluginLogoutMarker(p *pluginApp) string {
+	dir := a.pluginProfileDir()
+	name := pluginWebSessionName(dir, p.id, plugin.LoginOrigin(p.manifest))
+	return filepath.Join(dir, name+".logout-pending")
+}
+
+// A failed WebKit clear can leave the site signed in across restarts.
+func (a *app) pluginLogoutBlocked(p *pluginApp, session *mygo.Session) bool {
+	if webLogoutPending(session) {
+		return true
+	}
+	if _, err := os.Stat(a.pluginLogoutMarker(p)); os.IsNotExist(err) {
+		return false
+	}
+	pendingWebLogouts.Store(session, struct{}{})
+	return true
+}
 
 func (w pluginWebsite) Cookies(u *url.URL) ([]*http.Cookie, error) {
 	items, err := w.session.Cookies.List(mygo.CookieFilter{URL: u.String()})
@@ -71,6 +100,10 @@ func (a *app) pluginLoginSession(p *pluginApp) *mygo.Session {
 
 func (a *app) pluginShowLogin(p *pluginApp) {
 	if p.webLogin != nil || p.authLoading || p.logoutBusy || p.webSession == nil {
+		return
+	}
+	if webLogoutPending(p.webSession) {
+		a.pluginWebLogout(p)
 		return
 	}
 	p.webLogin = &pluginWebLogin{status: "请在官网完成登录"}
@@ -148,6 +181,10 @@ func (a *app) pluginWebAccountChanged(p *pluginApp, info plugin.AuthInfo) {
 		fresh.webSession = p.webSession
 		fresh.authInfo = info
 		fresh.authChecked = true
+		if top := p.top(); info.SignedIn && top != nil && top.kind == pluginPageSearch {
+			fresh.searchQuery = top.query
+			fresh.push(&pluginPage{kind: pluginPageSearch, title: top.query, query: top.query, search: newPluginCardList()})
+		}
 		if a.activePlugin() == fresh {
 			a.pluginEnsureLoadedFor(fresh)
 		}
@@ -156,10 +193,20 @@ func (a *app) pluginWebAccountChanged(p *pluginApp, info plugin.AuthInfo) {
 
 func (a *app) pluginWebLogout(p *pluginApp) {
 	inst, session := p.inst, p.webSession
+	marker := a.pluginLogoutMarker(p)
 	p.logoutBusy = true
+	pendingWebLogouts.Store(session, struct{}{})
 	plugin.UseWebSession(inst, nil)
 	go func() {
+		if f, err := os.OpenFile(marker, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600); err == nil {
+			_ = f.Close()
+		}
 		err := session.ClearData(mygo.SiteDataAll)
+		if err == nil {
+			if removeErr := os.Remove(marker); removeErr != nil && !os.IsNotExist(removeErr) {
+				err = removeErr
+			}
+		}
 		a.post(func() {
 			if !a.pluginAlive(p) || p.inst != inst {
 				return
@@ -167,9 +214,10 @@ func (a *app) pluginWebLogout(p *pluginApp) {
 			p.logoutBusy = false
 			if err != nil {
 				a.toast = tl("退出登录失败")
-				return
+			} else {
+				pendingWebLogouts.Delete(session)
+				plugin.UseWebSession(inst, pluginWebsite{session})
 			}
-			plugin.UseWebSession(inst, pluginWebsite{session})
 			a.pluginWebAccountChanged(p, plugin.AuthInfo{IsGuest: true})
 		})
 	}()

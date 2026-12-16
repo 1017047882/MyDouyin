@@ -378,6 +378,8 @@ func (a *app) pluginTopRight(c *ui.Context, nameW float32) {
 		ui.Icon(c, iconUser).Size(14, 14).TextColor(onOff(signedIn, pal.accent, pal.text))
 		if p.webSession != nil && p.authLoading {
 			ui.Text(c, tl("正在验证登录…")).FontSize(12.5).TextColor(pal.text).SingleLine()
+		} else if p.webSession != nil && !p.logoutBusy && webLogoutPending(p.webSession) {
+			ui.Text(c, tl("重试退出")).FontSize(12.5).TextColor(pal.accent).SingleLine()
 		} else if signedIn && strings.TrimSpace(p.authInfo.Nickname) != "" {
 			rawText(c, p.authInfo.Nickname).FontSize(12.5).FontWeight(600).TextColor(pal.text).SingleLine().MaxWidth(nameW)
 		} else if p.webSession != nil {
