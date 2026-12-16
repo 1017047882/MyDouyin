@@ -938,7 +938,10 @@ func (a *app) pageBody(c *ui.Context, p *page, beside bool) {
 		}
 		switch {
 		case p == a.picks:
-			a.tabsRow(c)
+			ui.Row(c).AlignItems(ui.Start).Children(func() {
+				a.tabsRow(c)
+				a.pickLayoutSelect(c)
+			})
 		case p == a.live:
 			a.liveCategoriesRow(c)
 		case p == a.lv.page:
@@ -1472,6 +1475,9 @@ func (a *app) topBar(c *ui.Context, p *page) {
 					if refreshIconButton(c.Key("feed-refresh"), 16, pal.muted, "刷新推荐").Tooltip(tl("刷新推荐")).Clicked() {
 						a.refresh(p)
 					}
+					if p == a.feed {
+						a.feedViewToggle(c)
+					}
 				}
 				if p == a.follow { // 综合排序 as Douyin orders it, or 最新发布 first (#227), plus 全部/直播中/视频 filter (#467)
 					order := onOff(a.followLatest, "最新发布", "综合排序")
@@ -1518,7 +1524,7 @@ func (a *app) topBar(c *ui.Context, p *page) {
 // tabsRow is 精选's categories, the one shown marked, scrolling sideways
 // where the window is too narrow for them.
 func (a *app) tabsRow(c *ui.Context) {
-	ui.ScrollHorizontal(c.Key("tabs")).Height(40+barGutter).Padding(0, 24, barGutter, 24).Gap(22).AlignItems(ui.Center).Children(func() {
+	ui.ScrollHorizontal(c.Key("tabs")).Grow(1).MinWidth(0).Height(40+barGutter).Padding(0, 24, barGutter, 24).Gap(22).AlignItems(ui.Center).Children(func() {
 		for _, t := range dy.VisibleTabs(a.hiddenPickTabs) {
 			b := ui.ButtonBase(c.Key(t.Name)).Column().Gap(5).AlignItems(ui.Center).FocusRing(false).Label(tl(t.Name))
 			on := t.ID == a.tab
@@ -1596,7 +1602,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	// 精选's first video spans span columns and two rows; the next ones take
 	// the rest of those two rows, side to a row.
 	span, side, bigH := 0, 0, float32(0)
-	if p == a.picks && cols >= 3 && len(p.list) > 0 {
+	if p == a.picks && a.pickHero(cols) && len(p.list) > 0 {
 		bigH = 2*(colW/p.covers.ratio()+63) + 26
 		span = bigSpan(cols, colW, bigH)
 		side = cols - span
@@ -1613,7 +1619,7 @@ func (a *app) grid(c *ui.Context, p *page) {
 	}
 	totalRows := nCardRows + 1 // trailing status/footer row
 	if p == a.picks {
-		a.settlePickPreview(c)
+		a.settlePickPreview(c, hasBig || a.pickLayout == pickFeatured)
 	}
 	p.gridList.KeepOffset = true
 	p.gridList.Key = func(row int) any {
@@ -1761,6 +1767,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 			if b.Hovered() {
 				ui.Box(c).Absolute().Top(0).Left(0).Right(0).Bottom(0).Background(ui.RGBA(255, 255, 255, 0.06))
 			}
+			a.dislikeButton(c, p, i, b.Hovered())
 			if v.Live != nil {
 				liveBadge(c)
 			} else if p.authorID != "" && v.Pinned {
@@ -1882,9 +1889,10 @@ func (a *app) hoverPick(c *ui.Context, p *page, i int) {
 }
 
 // settlePickPreview plays the card the pointer rests on once it has rested
-// pickHoverDelay, and the big card's once it has left them that long. The
-// grid's rows are built after it (ui.List), so it goes by the frame before.
-func (a *app) settlePickPreview(c *ui.Context) {
+// pickHoverDelay, and the first card's once it has left them that long,
+// unless first is false: none then (#906). The grid's rows are built after
+// it (ui.List), so it goes by the frame before.
+func (a *app) settlePickPreview(c *ui.Context, first bool) {
 	pv := &a.pickPrev
 	if pv.seen < 0 && pv.hover >= 0 { // the pointer left the cards
 		pv.hover, pv.since = -1, c.Now()
@@ -1893,7 +1901,7 @@ func (a *app) settlePickPreview(c *ui.Context) {
 	if pv.hover >= 0 {
 		c.After(pickHoverDelay) // to find it gone, as no card says so
 	}
-	want := max(0, pv.hover)
+	want := max(onOff(first, 0, -1), pv.hover)
 	if want == pv.idx {
 		return
 	}

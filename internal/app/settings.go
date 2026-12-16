@@ -75,6 +75,8 @@ type settings struct {
 	DockOrder             []string      `json:"dockOrder,omitempty"`   // Douyin's sidebar order by dyDockID; nil for default (#449)
 	HiddenDock            []string      `json:"hiddenDock,omitempty"`  // Douyin's hidden sidebar entries (#449)
 	HiddenDouyinPickTabs  []int         `json:"hiddenDouyinPickTabs,omitempty"`
+	PickLayout            string        `json:"pickLayout,omitempty"` // 精选's first card: "" big, "auto" or "uniform" (#906)
+	FeedView              string        `json:"feedView,omitempty"`   // 推荐: "" one video at a time, "grid" as covers (#907)
 	BiliDockOrder         []string      `json:"biliDockOrder,omitempty"`
 	HiddenBiliDock        []string      `json:"hiddenBiliDock,omitempty"`
 	EdgeDockOff           bool          `json:"edgeDockOff,omitempty"` // the window's left edge brings no mode dock out
@@ -278,6 +280,7 @@ func (s settings) equal(other settings) bool {
 		slices.Equal(s.DockOrder, other.DockOrder) &&
 		slices.Equal(s.HiddenDock, other.HiddenDock) &&
 		slices.Equal(s.HiddenDouyinPickTabs, other.HiddenDouyinPickTabs) &&
+		s.PickLayout == other.PickLayout && s.FeedView == other.FeedView &&
 		slices.Equal(s.BiliDockOrder, other.BiliDockOrder) &&
 		slices.Equal(s.HiddenBiliDock, other.HiddenBiliDock) &&
 		s.EdgeDockOff == other.EdgeDockOff &&
@@ -653,6 +656,10 @@ func (a *app) loadSettings(file string) {
 	a.modes, a.dockOff = parseModeLayoutWithRegistry(s.ModeOrder, s.HiddenModes, reg), s.EdgeDockOff
 	a.dyDock = parseDyDockLayout(s.DockOrder, s.HiddenDock)
 	a.setHiddenPickTabs(s.HiddenDouyinPickTabs)
+	a.setPickLayout(pickLayout(s.PickLayout))
+	if s.FeedView != a.saved.FeedView { // read anew, as a restored backup is: the view it had before stays otherwise
+		a.setFeedGrid(s.FeedView == "grid")
+	}
 	a.biliSidebar = biliDockCatalog.parse(s.BiliDockOrder, s.HiddenBiliDock)
 	a.hgDirect = hgDirect
 	a.hgSignerURL = strings.TrimSpace(s.HGSignerURL)
@@ -961,6 +968,8 @@ func (a *app) current() settings {
 		DockOrder:             dockOrder,
 		HiddenDock:            hiddenDock,
 		HiddenDouyinPickTabs:  slices.Clone(a.hiddenPickTabs),
+		PickLayout:            string(a.pickLayout),
+		FeedView:              onOff(a.feedGrid(), "grid", ""),
 		BiliDockOrder:         biliOrder,
 		HiddenBiliDock:        hiddenBili,
 		EdgeDockOff:           a.dockOff,
@@ -2118,6 +2127,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setHideDouyinHot(on)
 				}
 			})
+			a.gridLayoutRows(s)
 			for _, dir := range a.lv.store.Folders {
 				s.row(dir, "本地视频目录", func() {
 					if ui.Button(c.Key("local-remove:"+dir), tl("移除")).Clicked() {

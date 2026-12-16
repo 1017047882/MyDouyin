@@ -404,6 +404,7 @@ type app struct {
 	relations      relationDialog // the 关注 / 粉丝 lists, opened from the counts (orbit.go)
 
 	pickPrev     pickPreview // which of 精选's covers plays, and how (#210)
+	pickLayout   pickLayout  // 精选's first card big, by the window, or as the others (#906)
 	searchSingle bool        // Douyin search layout for this session
 	searchInline *slot       // the one result playing inside the list
 
