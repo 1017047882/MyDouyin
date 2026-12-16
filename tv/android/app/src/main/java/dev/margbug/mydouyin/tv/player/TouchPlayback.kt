@@ -590,6 +590,34 @@ internal fun stageSeekTarget(startMs: Long, durationMs: Long, width: Int, dx: Fl
 
 private data class SeekPreview(val startMs: Long, val targetMs: Long, val durationMs: Long)
 
+/** What a tap or a double tap on a phone player's picture does (#868). */
+internal enum class StageTap { PLAY_PAUSE, TOGGLE_CONTROLS, LIKE, SEEK, NONE }
+
+/**
+ * The short feed: the [TapToPause] tap plays or pauses and the other one shows or hides the controls, except that
+ * under single-tap pause a double tap likes where liking exists. Live never pauses in the feed, so its tap shows
+ * or hides the controls and its double tap likes.
+ */
+internal fun shortFeedTap(double: Boolean, mode: TapToPause, live: Boolean, canLike: Boolean): StageTap = when {
+    live -> if (double) StageTap.LIKE else StageTap.TOGGLE_CONTROLS
+    (mode == TapToPause.SINGLE) != double -> StageTap.PLAY_PAUSE
+    double && canLike -> StageTap.LIKE
+    else -> StageTap.TOGGLE_CONTROLS
+}
+
+/**
+ * The long player: a double tap on a side of a seekable video seeks ([seekDelta] from `doubleTapSeekDelta`, 0 in
+ * the middle and on live). Elsewhere the [TapToPause] tap plays or pauses; under double-tap pause the single tap
+ * shows or hides the controls, and under single-tap pause the middle's double tap is no gesture, so a tap there
+ * pauses at once.
+ */
+internal fun longStageTap(double: Boolean, mode: TapToPause, seekDelta: Int): StageTap = when {
+    double && seekDelta != 0 -> StageTap.SEEK
+    (mode == TapToPause.SINGLE) != double -> StageTap.PLAY_PAUSE
+    double -> StageTap.NONE
+    else -> StageTap.TOGGLE_CONTROLS
+}
+
 @Composable
 internal fun TouchStageGestures(
     pb: PlaybackController,

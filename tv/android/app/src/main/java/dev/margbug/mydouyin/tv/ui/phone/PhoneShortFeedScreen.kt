@@ -99,7 +99,9 @@ import dev.margbug.mydouyin.tv.player.SHORT_SLIDE_NEIGHBOR_TAG
 import dev.margbug.mydouyin.tv.player.ShortSlide
 import dev.margbug.mydouyin.tv.player.TouchPlayerHeader
 import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
+import dev.margbug.mydouyin.tv.player.StageTap
 import dev.margbug.mydouyin.tv.player.TouchStageGestures
+import dev.margbug.mydouyin.tv.player.shortFeedTap
 import dev.margbug.mydouyin.tv.player.TouchStageLayout
 import dev.margbug.mydouyin.tv.player.WarmSlotFrame
 import dev.margbug.mydouyin.tv.player.canOpenCreatorPage
@@ -163,8 +165,8 @@ internal class ShortFeedHost(
 
 /**
  * The phone short feed, as iOS `ShortFeedViewController`: a full-bleed page with the caption and a
- * hairline scrubber at the bottom, the action rail on the right, tap to pause, double tap to like,
- * hold for 2×, swipe up/down for the next page, pinch for clean screen, a right-edge swipe to the
+ * hairline scrubber at the bottom, the action rail on the right, the 暂停手势 tap to pause and the other
+ * to show or hide the controls (or like), hold for 2×, swipe up/down for the next page, pinch for clean screen, a right-edge swipe to the
  * creator, and sheets for comments, episodes and share/more. A warm pool keeps frame 0 of the next
  * page so a swipe lands on a picture. This is the full-screen player; [EmbeddedPhoneShortFeed] is the
  * same feed inside a Discover tab.
@@ -272,6 +274,8 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
     val options = host.phase == ShortPhase.OPTIONS && session != null
     val listening = vm.audio.queue?.kind == AudioLaneKind.FEED
     var clean by rememberSaveable { mutableStateOf(false) }
+    // The tap that does not pause hides the controls, and shows them again (#868).
+    var hidden by rememberSaveable { mutableStateOf(false) }
     val mode = shortCellMode(session, card, embedded = host.embedded || (queue?.cards?.size ?: 0) > 1)
     val live = session?.isLive == true
     val canShowProgress = session != null && !live
@@ -285,7 +289,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         seekRevision++
     }
     // In the embedded feed, clean screen also hides the shell's header and the tablet sidebar (#866).
-    val hideShell = host.embedded && clean
+    val hideShell = host.embedded && (clean || hidden)
     DisposableEffect(hideShell) {
         vm.cleanScreenChromeHidden = hideShell
         onDispose { vm.cleanScreenChromeHidden = false }
@@ -294,6 +298,9 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         if (clean == on) return
         clean = on
         vm.showToast(if (on) "已进入清屏，双指捏合可退出" else "已退出清屏")
+    }
+    fun toggleControls() {
+        if (clean) setClean(false) else hidden = !hidden
     }
 
     val pool = rememberWarmPool(vm, queue?.cards, queue?.index, multiEpisode = (session?.episodes?.size ?: 0) > 1)
@@ -375,6 +382,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
                     pb.togglePlayPause()
                     userPaused = pausing
                 },
+                onToggleControls = ::toggleControls,
                 onHeart = { hearts += it },
                 onSeek = ::seekTo,
                 onStep = host.step,
@@ -394,7 +402,7 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
             ScrubClockPill(scrubClockText(target, durationMs, scrubStartMs), Modifier.align(Alignment.Center))
         }
 
-        val chrome = !clean && !drawer && !options && !listening
+        val chrome = !clean && !hidden && !drawer && !options && !listening
         if (clean && !listening) {
             ExitCleanPill(
                 { setClean(false) },
@@ -540,8 +548,8 @@ private fun rememberShortProgress(pb: PlaybackController, sessionId: String?, re
 }
 
 /**
- * Tap pauses (after the double-tap window, as iOS's 280ms debounce), double tap likes with a heart
- * where the finger was, a hold plays at 2× until release. Vertical swipes step the feed and a
+ * Taps follow [shortFeedTap] (a single tap waits out the double-tap window, as iOS's 280ms debounce); a like
+ * puts a heart where the finger was, a hold plays at 2× until release. Vertical swipes step the feed and a
  * horizontal drag seeks, both in [TouchStageGestures], which claims the first axis past slop.
  */
 @Composable
@@ -549,6 +557,7 @@ private fun StageGestures(
     vm: AppViewModel,
     live: Boolean,
     onPause: () -> Unit,
+    onToggleControls: () -> Unit,
     onHeart: (HeartBurst) -> Unit,
     onSeek: (Long) -> Unit,
     onStep: (Int) -> Unit,
@@ -558,18 +567,28 @@ private fun StageGestures(
     val pb = vm.playback
     val haptics = LocalHapticFeedback.current
     val pause by rememberUpdatedState(onPause)
+    val toggleControls by rememberUpdatedState(onToggleControls)
     val heart by rememberUpdatedState(onHeart)
+    val tapToPause by rememberUpdatedState(vm.settings.tapToPause)
     val sessionId = pb.session?.sessionId
     Box(
         modifier.pointerInput(pb, sessionId, live) {
             var boosted = false
+            fun tapped(double: Boolean, at: Offset) {
+                val actions = pb.session?.actions
+                when (shortFeedTap(double, tapToPause, live, canLike = actions?.canLike == true)) {
+                    StageTap.PLAY_PAUSE -> pause()
+                    StageTap.TOGGLE_CONTROLS -> toggleControls()
+                    StageTap.LIKE -> {
+                        heart(HeartBurst(System.nanoTime(), at, listOf(-14f, -6f, 6f, 14f).random()))
+                        if (actions?.canLike == true && !actions.liked) vm.interact(InteractAction.LIKE)
+                    }
+                    StageTap.SEEK, StageTap.NONE -> Unit
+                }
+            }
             detectTapGestures(
-                onTap = { if (!live) pause() },
-                onDoubleTap = { at ->
-                    heart(HeartBurst(System.nanoTime(), at, listOf(-14f, -6f, 6f, 14f).random()))
-                    val actions = pb.session?.actions
-                    if (actions?.canLike == true && !actions.liked) vm.interact(InteractAction.LIKE)
-                },
+                onTap = { at -> tapped(double = false, at) },
+                onDoubleTap = { at -> tapped(double = true, at) },
                 onLongPress = if (!live && sessionId != null) {
                     {
                         boosted = true
