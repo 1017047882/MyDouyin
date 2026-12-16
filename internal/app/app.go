@@ -2619,6 +2619,7 @@ type sheet struct {
 	auto      autoPager
 	rows      []commentRow
 	focus     *commentFocus
+	findBar   *commentFind
 
 	threads map[string]*thread       // the replies of comments, by comment ID, once asked for
 	liking  map[string]bool          // the comments, by ID, whose like is on its way
@@ -2850,6 +2851,7 @@ func (a *app) showSheetTab(sh *sheet, t sheetTab) {
 	if !a.tabShows(t, sh.v) {
 		t = sheetTabComments
 	}
+	sh.findBar = nil
 	sh.tab, sh.fading, sh.draft.emojiOpen = t, false, false
 	sh.draft.closeMention()
 	if t == sheetTabComments {
@@ -3429,7 +3431,7 @@ func (a *app) moreComments(sh *sheet) {
 			before := len(sh.items)
 			sh.items = appendCommentPage(sh.items, cs)
 			// EndReached won't fire again for the same row count.
-			if !sh.done && len(sh.items) == before {
+			if !sh.done && len(sh.items) == before && sh.findBar == nil {
 				a.moreComments(sh)
 			}
 		})
@@ -3619,6 +3621,10 @@ func (a *app) escape() {
 	if a.sheet != nil && (a.sheet.draft.emojiOpen || a.sheet.draft.mention.open) {
 		a.sheet.draft.emojiOpen = false
 		a.sheet.draft.dismissMention()
+		return
+	}
+	if a.sheet != nil && a.sheet.findBar != nil {
+		a.sheet.findBar = nil
 		return
 	}
 	if a.theater { // out of 网页全屏 or full screen first
