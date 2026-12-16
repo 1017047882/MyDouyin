@@ -100,6 +100,8 @@ func (c *Core) routes() http.Handler {
 	mode("GET /api/v1/tvbox/disk/list", c.tvDiskList)
 	mode("GET /api/v1/tvbox/live/groups", c.tvLiveGroups)
 	mode("GET /api/v1/fanqie/chapter", c.fqChapter)
+	mode("GET /api/v1/weread/chapter", c.wrChapter)
+	mode("POST /api/v1/weread/progress", c.wrProgress)
 	mode("POST /api/v1/fanqie/progress", c.fqProgress)
 	mode("GET /api/v1/fanqie/audio/tones", c.fqAudioTones)
 	mode("GET /api/v1/fanqie/audio/play", c.fqAudioPlay)

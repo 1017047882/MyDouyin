@@ -272,10 +272,21 @@ class CoreClient(
         get<DiskListing>(v1("tvbox", "disk", "list").addQueryParameter("sourceId", sourceId).addQueryParameter("path", path)).entries
     suspend fun liveGroups(): List<LiveGroup> = get<LiveGroups>(v1("tvbox", "live", "groups")).groups
 
-    /** An empty [item] is where the book was left, else its first chapter. */
-    suspend fun readChapter(book: String, item: String = ""): ReadChapter =
-        get(v1("fanqie", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
-    suspend fun saveReadProgress(p: ReadProgress) { post<ReadProgress, Map<String, Boolean>>(v1("fanqie", "progress"), p) }
+    /** An empty [item] is where the book was left, else its first chapter. Literal
+     * segments keep TestCoreRoutesCoverKotlinClientPaths able to see both families. */
+    suspend fun readChapter(book: String, item: String = "", source: Mode = Mode.FANQIE): ReadChapter =
+        if (source == Mode.WEREAD) {
+            get(v1("weread", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
+        } else {
+            get(v1("fanqie", "chapter").addQueryParameter("book", book).addQueryParameter("item", item))
+        }
+    suspend fun saveReadProgress(p: ReadProgress, source: Mode = Mode.FANQIE) {
+        if (source == Mode.WEREAD) {
+            post<ReadProgress, Map<String, Boolean>>(v1("weread", "progress"), p)
+        } else {
+            post<ReadProgress, Map<String, Boolean>>(v1("fanqie", "progress"), p)
+        }
+    }
     suspend fun fanqieAudioTones(book: String): FanqieAudioTones =
         get(v1("fanqie", "audio", "tones").addQueryParameter("book", book))
     suspend fun fanqieAudioPlay(book: String, item: String, tone: Long = 0L): FanqieAudioPlay =

@@ -82,6 +82,7 @@ MyDouyin 基于 Go 与 [MyGo](https://github.com/egoist/mygo) 构建，在一个
 | `⌘6` / `Ctrl+6` | **番茄小说（MyFanqie）** | 免登录直读免费章节、段评/章评/书评同步、50–2000 字/分自动阅读、云书架与进度自动推进、离线/OpenAI 听书、分栏伴读与自定义书源 | [番茄 / 喜马拉雅指南](guides/fanqie-ximalaya.md) |
 | `⌘6` / `Ctrl+6` | **喜马拉雅（MyXimalaya）** | 有声书与播客、文稿抽屉、`nyx` 云端历史跨端续播、切去读小说时底部迷你条后台常驻播放、极速版收听时长解锁 | [番茄 / 喜马拉雅指南](guides/fanqie-ximalaya.md#喜马拉雅模式myximalaya) |
 | 按清单归组 | **插件市场 / 懂片帝（Dongpian）** | 纯 Go `moejs` TypeScript 插件运行时按需安装与更新；首批上线懂片帝插件，支持秒开切线与毫秒级全量弹幕 | [插件生态与懂片帝指南](guides/plugins.md) |
+| 按清单归组 | **小红书（MyXHS，插件）** | 小红书图文与视频笔记：推荐/频道信息流、搜索筛选、图文图集、视频多码率播放、扫码登录与 Cookie 导入 | [插件生态与懂片帝指南](guides/plugins.md#小红书-myxhs-插件) |
 
 ---
 

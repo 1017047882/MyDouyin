@@ -24,14 +24,15 @@ const (
 	ModeLive     Mode = "live"
 	ModeFanqie   Mode = "fanqie"
 	ModeXimalaya Mode = "ximalaya"
+	ModeWeread   Mode = "weread"
 	ModeDongpian Mode = "dongpian"
 )
 
 // builtinModes are the 10 compiled-in Go modes before dynamic plugins.
-var builtinModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya}
+var builtinModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya, ModeWeread}
 
 // AllModes is the default mode order (built-ins plus built-in dongpian plugin).
-var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya, ModeDongpian}
+var AllModes = []Mode{ModeTVBox, ModeBili, ModeHongguo, ModeRenren, ModeYouTube, ModeDouyin, ModeTikTok, ModeLive, ModeFanqie, ModeXimalaya, ModeWeread, ModeDongpian}
 
 // modes is the default mode list; each Core instance maintains its own dynamic list.
 var modes = AllModes

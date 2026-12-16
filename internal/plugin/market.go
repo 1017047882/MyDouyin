@@ -96,6 +96,18 @@ func SeedMarketItems() []MarketItem {
 			}
 		}
 	}
+	var xhsPNG []byte
+	var xhsCaps []string
+	xhsVer := "0.1.0"
+	if sub, err := fs.Sub(builtinFS, "builtin/xhs"); err == nil {
+		if m, merr := readManifestFromFS(sub, true, ""); merr == nil {
+			xhsPNG = m.PNGBytes
+			xhsCaps = slices.Clone(m.Capabilities)
+			if strings.TrimSpace(m.Version) != "" {
+				xhsVer = strings.TrimSpace(m.Version)
+			}
+		}
+	}
 	return []MarketItem{
 		{
 			ID:            "dongpian",
@@ -150,6 +162,24 @@ func SeedMarketItems() []MarketItem {
 			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/cctv-" + cctvVer + ".mdp",
 			Official:      true,
 			IconPNG:       cctvPNG,
+		},
+		{
+			ID:            "xhs",
+			Name:          "MyXHS",
+			Label:         "小红书",
+			LabelEn:       "Xiaohongshu",
+			Version:       xhsVer,
+			Author:        "MyDouyin Official",
+			Description:   "小红书图文与视频笔记：推荐/频道信息流、综合与视频搜索、图文图集浏览、视频多码率播放，支持扫码登录与 Cookie 导入",
+			DescriptionEn: "Xiaohongshu (RED) image-and-video notes: recommended feed and category channels, search with sort and type filters, gallery reader, multi-bitrate playback, QR login and cookie import",
+			Group:         GroupVideoCommunity,
+			AccentColor:   "#FF2442",
+			Capabilities:  xhsCaps,
+			Tags:          []string{"官方精选", "小红书", "图文笔记", "视频笔记", "扫码登录"},
+			TagsEn:        []string{"Official", "Xiaohongshu", "RED Notes", "Video Notes", "QR Login"},
+			DownloadURL:   "https://raw.githubusercontent.com/margbug01/mydouyin-plugins/main/dist/xhs-" + xhsVer + ".mdp",
+			Official:      true,
+			IconPNG:       xhsPNG,
 		},
 	}
 }

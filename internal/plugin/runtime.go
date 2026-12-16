@@ -927,3 +927,31 @@ func (s *scriptInstance) ImportCookie(raw string) error {
 func (s *scriptInstance) Logout(ctx context.Context) error {
 	return s.callHook(ctx, s.compiled.hooks.logout, nil, nil)
 }
+
+// QRSessionStart implements QRAuthenticator when the plugin exports qrStart.
+func (s *scriptInstance) QRSessionStart(ctx context.Context) (QRSessionStart, error) {
+	if !s.compiled.hooks.qrStart.ok {
+		return QRSessionStart{}, ErrUnsupported
+	}
+	var out QRSessionStart
+	err := s.callHook(ctx, s.compiled.hooks.qrStart, nil, &out)
+	if err != nil {
+		return QRSessionStart{}, err
+	}
+	return out, nil
+}
+
+// QRSessionPoll implements QRAuthenticator when the plugin exports qrPoll.
+func (s *scriptInstance) QRSessionPoll(ctx context.Context, sessionID string) (QRSessionPoll, error) {
+	if !s.compiled.hooks.qrPoll.ok {
+		return QRSessionPoll{}, ErrUnsupported
+	}
+	var out QRSessionPoll
+	err := s.callHook(ctx, s.compiled.hooks.qrPoll, func(*moejs.Runtime) ([]moejs.Value, error) {
+		return []moejs.Value{moejs.String(sessionID)}, nil
+	}, &out)
+	if err != nil {
+		return QRSessionPoll{}, err
+	}
+	return out, nil
+}

@@ -1608,16 +1608,57 @@ func (p *pluginMode) Auth(ctx context.Context) AuthState {
 	}
 	m := p.manifest()
 	canImport := len(m.Capabilities) == 0 || m.HasCapability(plugin.CapCookieAuth)
+	canQR := m.HasCapability(plugin.CapQRLogin)
+	if _, ok := p.inst.(plugin.QRAuthenticator); !ok {
+		canQR = false
+	}
 	return AuthState{
 		SignedIn:  signedIn,
 		Account:   account,
-		CanQR:     false,
+		CanQR:     canQR,
 		CanImport: canImport,
 	}
 }
 
-func (p *pluginMode) QRStart(context.Context) (QRStart, error) {
-	return QRStart{}, ErrUnsupported(p.label() + "不支持直接扫码登录，请用手机扫码助手导入 Cookie，或在左侧「桌面伴侣」一键同步电脑登录")
+func (p *pluginMode) QRStart(ctx context.Context) (QRStart, error) {
+	qa, ok := p.inst.(plugin.QRAuthenticator)
+	if !ok || !p.manifest().HasCapability(plugin.CapQRLogin) {
+		return QRStart{}, ErrUnsupported(p.label() + "不支持直接扫码登录，请用手机扫码助手导入 Cookie，或在左侧「桌面伴侣」一键同步电脑登录")
+	}
+	s, err := qa.QRSessionStart(ctx)
+	if err != nil {
+		return QRStart{}, err
+	}
+	return QRStart{
+		SessionID:       s.SessionID,
+		QRURL:           s.QRURL,
+		ExpiresInSec:    s.ExpiresInSec,
+		PollIntervalSec: s.PollIntervalSec,
+		Hint:            adaptFirst(s.Hint, "打开"+p.label()+" App 扫码登录"),
+	}, nil
+}
+
+func (p *pluginMode) QRPoll(ctx context.Context, sessionID string) (QRPoll, error) {
+	qa, ok := p.inst.(plugin.QRAuthenticator)
+	if !ok || !p.manifest().HasCapability(plugin.CapQRLogin) {
+		return QRPoll{}, ErrUnsupported(p.label() + "不支持扫码登录")
+	}
+	r, err := qa.QRSessionPoll(ctx, sessionID)
+	if err != nil {
+		return QRPoll{}, err
+	}
+	switch strings.ToLower(strings.TrimSpace(r.Status)) {
+	case QRConfirmed:
+		return QRPoll{Status: QRConfirmed, Account: r.Account, Message: r.Message}, nil
+	case QRScanned:
+		return QRPoll{Status: QRScanned, Message: adaptFirst(r.Message, "已扫码，请在手机上确认")}, nil
+	case QRExpired:
+		return QRPoll{Status: QRExpired, Message: adaptFirst(r.Message, "二维码已过期，请刷新")}, nil
+	case QRFailed:
+		return QRPoll{Status: QRFailed, Message: adaptFirst(r.Message, "扫码登录失败")}, nil
+	default:
+		return QRPoll{Status: QRWaiting, Message: adaptFirst(r.Message, "等待扫码…")}, nil
+	}
 }
 
 func (p *pluginMode) ImportAuth(ctx context.Context, raw []byte) (AuthState, error) {
