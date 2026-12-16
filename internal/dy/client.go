@@ -1065,6 +1065,8 @@ func (c *Client) callWithLoginContext(ctx context.Context, l login, method, path
 	case err != nil:
 	case resp.StatusCode == http.StatusForbidden && path == videoDetailPath:
 		err = &VideoForbiddenError{SignedIn: hasLoggedInOrTicketGuardCookie(l.cookie)}
+	case resp.StatusCode == http.StatusForbidden:
+		err = &GatewayForbiddenError{Path: path, Status: resp.Status}
 	case resp.StatusCode != 200:
 		if path == "/aweme/v1/web/user/profile/self/" {
 			log.Printf("dy: login profile HTTP %d", resp.StatusCode)
@@ -1625,11 +1627,17 @@ func (c *Client) getJSONOrPage(path, q string, v interface{ code() int }) error 
 	l := c.requestCookies()
 	b, err := c.callWithLogin(l, "GET", path, q, "")
 	_, forbidden := errors.AsType[*VideoForbiddenError](err)
+	_, gateway := errors.AsType[*GatewayForbiddenError](err)
 	empty := err == nil && len(b) == 0
 	blocked := forbidden || errors.Is(err, ErrVerify)
 	verified := c.web != nil && c.onPage()
 	switch {
 	case verified && (blocked || empty):
+		b, err = c.pageGet(path, q)
+	case gateway && c.web != nil:
+		// The gateway refuses a login whose cookies lack what the official
+		// page adds (UIFID on an Android WebView sign-in, #862); the page
+		// signs and sends its own cookies.
 		b, err = c.pageGet(path, q)
 	case path == videoDetailPath && (blocked || empty) && !hasLoggedInOrTicketGuardCookie(l.cookie):
 		c.refreshAnonymous(l)
@@ -2233,7 +2241,7 @@ func (c *Client) posts(secUID, strategy string, cursor int64) Pager[Video] {
 			Cursor  int64 `json:"max_cursor"`
 		}
 		q := fmt.Sprintf("sec_user_id=%s&max_cursor=%d&count=18&locate_query=false&show_live_replay_strategy=1&need_time_list=1&time_list_query=0&whale_cut_token=&cut_version=1%s", url.QueryEscape(secUID), cursor, strategy)
-		if err := c.getJSON("/aweme/v1/web/aweme/post/", q, &r); err != nil {
+		if err := c.getJSONOrPage("/aweme/v1/web/aweme/post/", q, &r); err != nil {
 			return nil, false, err
 		}
 		cursor = r.Cursor
@@ -2284,7 +2292,7 @@ func (c *Client) postsNewer(secUID, strategy string, afterMs, ceilMs, hintSpanMs
 		} else {
 			q = fmt.Sprintf("sec_user_id=%s&max_cursor=%d&min_cursor=%d&count=18&locate_query=false&show_live_replay_strategy=1&need_time_list=0&time_list_query=0&whale_cut_token=&cut_version=1%s", escapedUID, maxMs, minMs, strategy)
 		}
-		if err := c.getJSON("/aweme/v1/web/aweme/post/", q, &r); err != nil {
+		if err := c.getJSONOrPage("/aweme/v1/web/aweme/post/", q, &r); err != nil {
 			return nil, false, 0, err
 		}
 		return videos(r.List), r.HasMore != 0, r.Cursor, nil
@@ -2487,7 +2495,7 @@ func (c *Client) Following(secUID string) Pager[User] {
 			HasMore bool      `json:"has_more"`
 		}
 		q := fmt.Sprintf("user_id=&sec_user_id=%s&offset=%d&min_time=0&max_time=0&count=20&source_type=4&gps_access=0&address_book_access=0", url.QueryEscape(secUID), offset)
-		if err := c.getJSON("/aweme/v1/web/user/following/list/", q, &r); err != nil {
+		if err := c.getJSONOrPage("/aweme/v1/web/user/following/list/", q, &r); err != nil {
 			return nil, false, err
 		}
 		out := make([]User, len(r.List))
@@ -2514,7 +2522,7 @@ func (c *Client) Followers(secUID string) Pager[User] {
 			MinTime int64     `json:"min_time"`
 		}
 		q := fmt.Sprintf("user_id=&sec_user_id=%s&offset=0&min_time=0&max_time=%d&count=20&source_type=%d&gps_access=0&address_book_access=0", url.QueryEscape(secUID), maxTime, sourceType)
-		if err := c.getJSON("/aweme/v1/web/user/follower/list/", q, &r); err != nil {
+		if err := c.getJSONOrPage("/aweme/v1/web/user/follower/list/", q, &r); err != nil {
 			return nil, false, err
 		}
 		out := make([]User, len(r.List))
@@ -3108,7 +3116,7 @@ func (c *Client) Liked(secUID string) Pager[Video] {
 			HasMore int   `json:"has_more"`
 		}
 		q := fmt.Sprintf("sec_user_id=%s&max_cursor=%d&min_cursor=0&whale_cut_token=&cut_version=1&count=18&publish_video_strategy_type=2", url.QueryEscape(secUID), cursor)
-		if err := c.getJSON("/aweme/v1/web/aweme/favorite/", q, &r); err != nil {
+		if err := c.getJSONOrPage("/aweme/v1/web/aweme/favorite/", q, &r); err != nil {
 			return nil, false, err
 		}
 		more := r.HasMore != 0 && r.Cursor != cursor
@@ -3259,6 +3267,11 @@ const videoDetailPath = "/aweme/v1/web/aweme/detail/"
 type VideoForbiddenError struct{ SignedIn bool }
 
 func (*VideoForbiddenError) Error() string { return "抖音拒绝了视频详情请求（403）" }
+
+// GatewayForbiddenError is Douyin's gateway refusing a read with HTTP 403.
+type GatewayForbiddenError struct{ Path, Status string }
+
+func (e *GatewayForbiddenError) Error() string { return "dy: " + e.Path + " " + e.Status }
 
 // Video reads one video as it is now, the user's like and save of it included.
 func (c *Client) Video(id string) (Video, error) {
@@ -3418,7 +3431,7 @@ func (c *Client) History() Pager[Video] {
 			Cursor  int64 `json:"max_cursor"`
 			HasMore int   `json:"has_more"`
 		}
-		if err := c.getJSON("/aweme/v1/web/history/read/", fmt.Sprintf("max_cursor=%d&count=20", cursor), &r); err != nil {
+		if err := c.getJSONOrPage("/aweme/v1/web/history/read/", fmt.Sprintf("max_cursor=%d&count=20", cursor), &r); err != nil {
 			return nil, false, err
 		}
 		more := r.HasMore != 0 && r.Cursor != cursor
