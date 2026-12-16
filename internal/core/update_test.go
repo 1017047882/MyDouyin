@@ -507,3 +507,33 @@ func TestUpdateMobileMirrorFallbackUsesMobileLatestReleaseTag(t *testing.T) {
 		t.Fatalf("github mirror paths = %v, want [%s %s]", paths, wantManifest, wantAPK)
 	}
 }
+
+func TestUpdateFallsBackToSumsWhenMobileManifestHasOnlyIOS(t *testing.T) {
+	apkName := "mydouyin-tv-0.4.0-arm64-v8a.apk"
+	apkHash := strings.Repeat("b", 64)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/") {
+		case "mobile-latest.json":
+			fmt.Fprintf(w, `{"version":"0.4.1","notes":"- iOS only","assets":{"mydouyin-ios-0.4.1-unsigned.ipa":{"sha256":%q}}}`, strings.Repeat("c", 64))
+		case "SHA256SUMS":
+			fmt.Fprintf(w, "%s  %s\n", apkHash, apkName)
+		case "update-linux-amd64.json":
+			http.NotFound(w, r)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	old := releaseBase
+	releaseBase = srv.URL + "/"
+	t.Cleanup(func() { releaseBase = old })
+
+	c := startCore(t, Config{AppVersion: "0.3.19-tv"})
+	var u TVUpdate
+	if st := call(t, c, "GET", "/api/v1/update?abis=arm64-v8a", nil, &u); st != 200 {
+		t.Fatalf("check = %d", st)
+	}
+	if !u.Newer || u.Latest != "0.4.0" || u.Asset != apkName {
+		t.Fatalf("update = %+v, want fallback to %s", u, apkName)
+	}
+}

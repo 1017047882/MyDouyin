@@ -866,4 +866,27 @@ for name in want_assets:
 assert len(latest_edit) == 1 and "--latest=false" in latest_edit[0], gh_lines
 PY
 
+# 12. Partial mobile release (--only ios) preserves live Android APKs in mobile-latest.json and SHA256SUMS.
+ios_only_out="$tmp/mobile-ios-only"
+ios_only_log="$tmp/mobile-ios-only.log"
+: >"$ios_only_log"
+PATH="$fake_bin:$PATH" MYDOUYIN_REPO="$mob_repo" MOCK_PUB_LOG="$ios_only_log" \
+  EXISTING_MOBILE_MANIFEST_FILE="$mob_out/mobile-latest.json" \
+  EXISTING_SHA256SUMS_FILE="$mob_existing_sums" \
+  BUILD_ANDROID_TV_SCRIPT="$mob_repo/scripts/build-android-tv.sh" \
+  BUILD_IOS_IPA_SCRIPT="$mob_repo/scripts/build-ios-ipa.sh" \
+  R2_PRUNE=0 \
+  "$script_dir/release-mobile.sh" --only ios --version 0.4.1 --no-upload --out "$ios_only_out" >/dev/null
+python3 - "$ios_only_out/mobile-latest.json" "$ios_only_out/SHA256SUMS" <<'PY'
+import json, pathlib, sys
+m = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
+sums = pathlib.Path(sys.argv[2]).read_text(encoding="utf-8")
+assert m["version"] == "0.4.1", m
+assert "mydouyin-ios-0.4.1-unsigned.ipa" in m["assets"], m["assets"]
+assert "mydouyin-tv-0.4.0-arm64-v8a.apk" in m["assets"], m["assets"]
+assert "mydouyin-tv-api22-0.4.0-universal.apk" in m["assets"], m["assets"]
+assert "mydouyin-ios-0.4.0-unsigned.ipa" not in m["assets"], m["assets"]
+assert "mydouyin-tv-0.4.0-arm64-v8a.apk" in sums and "mydouyin-ios-0.4.1-unsigned.ipa" in sums, sums
+PY
+
 echo "PASS: test-build-release.sh"

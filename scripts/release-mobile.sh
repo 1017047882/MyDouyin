@@ -187,7 +187,28 @@ done < <(find "$stage_dir" -maxdepth 2 -type f \( -name '*.apk' -o -name '*.ipa'
 manifest_path="$stage_dir/mobile-latest.json"
 sums_path="$stage_dir/SHA256SUMS"
 
-python3 - "$version" "$repo/CHANGELOG.md" "$manifest_path" "$sums_path" "${asset_files[@]}" <<'PY'
+# When publishing only one mobile OS (--only android or --only ios), carry forward
+# the other OS's live entries from existing mobile-latest.json so partial hotfixes
+# never wipe Android APKs or iOS .ipa from R2/SHA256SUMS.
+existing_manifest=""
+if [[ -n $only ]]; then
+  existing_manifest="$work/existing-mobile-latest.json"
+  if [[ -n ${EXISTING_MOBILE_MANIFEST_FILE+x} ]]; then
+    if [[ -n $EXISTING_MOBILE_MANIFEST_FILE && -f $EXISTING_MOBILE_MANIFEST_FILE ]]; then
+      cp "$EXISTING_MOBILE_MANIFEST_FILE" "$existing_manifest"
+    else
+      existing_manifest=""
+    fi
+  elif [[ $dry_run -eq 0 && $no_upload -eq 0 ]]; then
+    if ! curl -fsSL --connect-timeout 5 --max-time 15 "${public_url%/}/mobile-latest.json" -o "$existing_manifest" 2>/dev/null; then
+      existing_manifest=""
+    fi
+  else
+    existing_manifest=""
+  fi
+fi
+
+python3 - "$version" "$repo/CHANGELOG.md" "$manifest_path" "$sums_path" "$only" "$existing_manifest" "${asset_files[@]}" <<'PY'
 import hashlib
 import json
 import os
@@ -199,7 +220,9 @@ ver = sys.argv[1]
 changelog_path = pathlib.Path(sys.argv[2])
 manifest_path = pathlib.Path(sys.argv[3])
 sums_path = pathlib.Path(sys.argv[4])
-files = sys.argv[5:]
+only_os = sys.argv[5]
+existing_manifest_path = sys.argv[6]
+files = sys.argv[7:]
 
 changelog = changelog_path.read_text(encoding="utf-8") if changelog_path.is_file() else ""
 notes = ""
@@ -213,7 +236,22 @@ for pattern in (
         break
 
 assets = {}
-sum_lines = []
+if only_os and existing_manifest_path and os.path.isfile(existing_manifest_path):
+    try:
+        prev = json.loads(pathlib.Path(existing_manifest_path).read_text(encoding="utf-8"))
+        for name, entry in (prev.get("assets") or {}).items():
+            if not isinstance(entry, dict):
+                continue
+            sha = str(entry.get("sha256") or "").strip().lower()
+            if len(sha) != 64:
+                continue
+            if only_os == "ios" and name.startswith("mydouyin-tv-") and name.endswith(".apk"):
+                assets[name] = {"sha256": sha}
+            elif only_os == "android" and name.startswith("mydouyin-ios-") and name.endswith(".ipa"):
+                assets[name] = {"sha256": sha}
+    except Exception:
+        pass
+
 for fpath in sorted(files, key=lambda p: os.path.basename(p)):
     base = os.path.basename(fpath)
     h = hashlib.sha256()
@@ -222,7 +260,9 @@ for fpath in sorted(files, key=lambda p: os.path.basename(p)):
             h.update(chunk)
     digest = h.hexdigest()
     assets[base] = {"sha256": digest}
-    sum_lines.append(f"{digest}  {base}\n")
+
+assets = dict(sorted(assets.items()))
+sum_lines = [f"{entry['sha256']}  {name}\n" for name, entry in assets.items()]
 
 manifest = {
     "version": ver,

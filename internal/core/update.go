@@ -231,10 +231,20 @@ func (c *Core) checkUpdate(r *http.Request) (any, error) {
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 
+	legacy := legacyBuild(c.cfg.AppVersion)
+	current, _, _ := strings.Cut(c.cfg.AppVersion, "-")
+
 	mobileCtx, mobileCancel := context.WithTimeout(ctx, 12*time.Second)
 	sums, notes, fromMobileManifest := fetchMobileManifest(mobileCtx)
 	mobileCancel()
 
+	latest := ""
+	if fromMobileManifest {
+		latest = latestTVVersion(sums, legacy)
+		if latest == "" {
+			fromMobileManifest = false
+		}
+	}
 	if !fromMobileManifest {
 		resp, err := releaseGet(ctx, "SHA256SUMS")
 		if err != nil {
@@ -242,11 +252,9 @@ func (c *Core) checkUpdate(r *http.Request) (any, error) {
 		}
 		sums = parseSums(resp.Body)
 		resp.Body.Close()
+		latest = latestTVVersion(sums, legacy)
 	}
 
-	legacy := legacyBuild(c.cfg.AppVersion)
-	current, _, _ := strings.Cut(c.cfg.AppVersion, "-")
-	latest := latestTVVersion(sums, legacy)
 	if latest == "" {
 		return nil, ErrUpstream(errors.New("最新的发布里没有电视版安装包"))
 	}

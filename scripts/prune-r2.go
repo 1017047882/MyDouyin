@@ -252,7 +252,7 @@ func isReleaseManifest(relKey string) bool {
 	return !strings.Contains(relKey, "/") && strings.HasPrefix(relKey, "update-") && strings.HasSuffix(relKey, ".json")
 }
 
-func pruneChecksumLines(sumsData []byte, objects map[string]int64, deleteSet map[string]bool, keepVersion string, parseFn func(string) (string, bool)) ([]byte, int) {
+func pruneChecksumLines(sumsData []byte, objects map[string]int64, keep map[string]bool, deleteSet map[string]bool, keepVersion string, parseFn func(string) (string, bool)) ([]byte, int) {
 	if len(sumsData) == 0 {
 		return nil, 0
 	}
@@ -271,7 +271,7 @@ func pruneChecksumLines(sumsData []byte, objects map[string]int64, deleteSet map
 		fileName := m[3]
 		if ver, managed := parseFn(fileName); managed {
 			_, exists := objects[fileName]
-			if ver != keepVersion || !exists || deleteSet[fileName] {
+			if (!keep[fileName] && ver != keepVersion) || !exists || deleteSet[fileName] {
 				removed++
 				continue
 			}
@@ -347,7 +347,7 @@ func planDesktopPrune(objects map[string]int64, manifests map[string][]byte, sum
 		deleteSet[name] = true
 	}
 
-	plan.updatedSums, plan.removedSumLines = pruneChecksumLines(sumsData, objects, deleteSet, expectedVersion, func(name string) (string, bool) {
+	plan.updatedSums, plan.removedSumLines = pruneChecksumLines(sumsData, objects, keep, deleteSet, expectedVersion, func(name string) (string, bool) {
 		return parseDesktopReleaseArtifact(name, slug)
 	})
 	return plan, nil
@@ -396,7 +396,7 @@ func planMobilePrune(objects map[string]int64, manifestData []byte, sumsData []b
 		deleteSet[name] = true
 	}
 
-	plan.updatedSums, plan.removedSumLines = pruneChecksumLines(sumsData, objects, deleteSet, targetVer, func(name string) (string, bool) {
+	plan.updatedSums, plan.removedSumLines = pruneChecksumLines(sumsData, objects, keep, deleteSet, targetVer, func(name string) (string, bool) {
 		return parseMobileArtifact(name, slug)
 	})
 	return plan, nil
