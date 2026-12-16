@@ -278,3 +278,51 @@ func TestMyLiveDelaySetReloadRestoreAndDanmakuSync(t *testing.T) {
 		t.Fatalf("expected empty liveRoomDelays map after reset, got %+v", env.a.settingsSave.liveRoomDelays)
 	}
 }
+
+func TestMyLiveDelaySuperChatFollowsDelayedPicture(t *testing.T) {
+	env := newMyLiveTestEnv(t)
+	env.tt.Key(ui.Cmd, ui.Key5)
+	env.settle()
+	cell := env.a.ml.cells[0]
+	env.a.liveOpenRoomForCell(cell, livepkg.PlatformBili, "10086", "", "", "", "")
+	env.settle()
+	env.a.liveSetRoomDelayForCell(cell, 10)
+	env.settle()
+
+	t0 := env.a.clockNow()
+	// 8 s left on the live edge, less than the 10 s delay.
+	env.a.liveHandleDanmakuForCell(cell, livepkg.DanmakuMsg{
+		ID: "bili:1", Platform: livepkg.PlatformBili, User: "老板", Text: "[SC ¥30] 快结束的",
+		SuperChat: true, PriceCNY: 30, DurationSec: 60,
+		At: t0.Add(-52 * time.Second), ExpiresAt: t0.Add(8 * time.Second),
+	})
+	env.a.liveHandleDanmakuForCell(cell, livepkg.DanmakuMsg{
+		ID: "bili:2", Platform: livepkg.PlatformBili, User: "粉丝", Text: "[SC ¥50] 被撤回的",
+		SuperChat: true, PriceCNY: 50, DurationSec: 60,
+		At: t0, ExpiresAt: t0.Add(60 * time.Second),
+	})
+	env.advance(time.Second)
+	env.a.liveHandleDanmakuForCell(cell, livepkg.DanmakuMsg{
+		ID: "bili:2", Platform: livepkg.PlatformBili, SuperChat: true, SuperChatDelete: true,
+	})
+
+	if vis := cell.sc.Visible(env.a.clockNow()); len(vis) != 0 {
+		t.Fatalf("SC shown before the delayed picture reached it: %+v", vis)
+	}
+	env.advance(9500 * time.Millisecond) // t0+10.5s
+	if vis := cell.sc.Visible(env.a.clockNow()); len(vis) != 2 {
+		t.Fatalf("at +10.5s want both SCs on the delayed panel, got %+v", vis)
+	}
+	env.advance(time.Second) // t0+11.5s: the revoke reaches the delayed picture
+	if vis := cell.sc.Visible(env.a.clockNow()); len(vis) != 1 || vis[0].ID != "bili:1" {
+		t.Fatalf("at +11.5s want only bili:1 after the delayed revoke, got %+v", vis)
+	}
+	env.advance(6 * time.Second) // t0+17.5s: still inside 8 s + 10 s delay
+	if vis := cell.sc.Visible(env.a.clockNow()); len(vis) != 1 {
+		t.Fatalf("SC expired on the live-edge clock instead of the delayed one: %+v", vis)
+	}
+	env.advance(time.Second) // t0+18.5s
+	if vis := cell.sc.Visible(env.a.clockNow()); len(vis) != 0 {
+		t.Fatalf("SC outlived its delayed expiry: %+v", vis)
+	}
+}

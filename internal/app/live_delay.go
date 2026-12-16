@@ -160,6 +160,15 @@ func (q *liveDanmakuDelayQueue) enqueue(msg livepkg.DanmakuMsg, delay time.Durat
 		}
 		q.items = append(q.items[:dropIdx], q.items[dropIdx+1:]...)
 	}
+	if msg.SuperChat {
+		// The SC panel counts down against the delayed picture, not the live edge.
+		if !msg.At.IsZero() {
+			msg.At = msg.At.Add(delay)
+		}
+		if !msg.ExpiresAt.IsZero() {
+			msg.ExpiresAt = msg.ExpiresAt.Add(delay)
+		}
+	}
 	q.items = append(q.items, delayedLiveMsg{dueAt: now.Add(delay), msg: msg})
 }
 
