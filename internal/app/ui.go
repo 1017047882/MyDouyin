@@ -817,6 +817,9 @@ func (a *app) view(c *ui.Context) {
 		}
 		a.autoScrollFrame(c, root)
 	})
+	if !modalOpen {
+		a.searchKeys(c, textFocused || c.FocusTakesText())
+	}
 	if a.split.search && !a.split.detached { // 副栏搜索 opened the side's picker
 		a.split.search = false
 		c.Resolve(a.split.picker.searchBox).Focus()
