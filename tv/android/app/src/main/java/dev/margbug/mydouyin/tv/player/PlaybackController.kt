@@ -364,7 +364,7 @@ class PlaybackController(
     }
 
     fun close() {
-        if (!switching) reportProgress(flush = true)
+        if (!switching && !endedFired) reportProgress(flush = true)
         progressJob?.cancel()
         firstFrameJob?.cancel()
         firstFrameJob = null
@@ -737,12 +737,16 @@ class PlaybackController(
         val p = player ?: return
         val dur = p.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
         p.seekTo((p.currentPosition + seconds * 1000L).coerceIn(0, dur))
+        if (!switching && session?.source == Mode.HONGGUO) reportProgress(flush = true)
     }
 
     fun seekTo(positionMs: Long) {
         if (session?.isLive != false) return
         val duration = durationMs()
-        if (duration > 0) player?.seekTo(positionMs.coerceIn(0, duration))
+        if (duration > 0) {
+            player?.seekTo(positionMs.coerceIn(0, duration)) ?: return
+            if (!switching && session?.source == Mode.HONGGUO) reportProgress(flush = true)
+        }
     }
 
     fun setPlaybackSpeed(value: Float) {
@@ -1000,6 +1004,9 @@ class PlaybackController(
         if (!ep.watched) session = s.copy(episodes = s.episodes.withWatched(setOf(ep.id)))
     }
 
+    internal var hongguoReport: Job? = null
+        private set
+
     private fun reportProgress(finished: Boolean = false, flush: Boolean = false) {
         val s = session ?: return
         val r = request ?: return
@@ -1020,21 +1027,27 @@ class PlaybackController(
             episode = if (s.episodes.isNotEmpty()) s.currentEpisodeIndex + 1 else base.episode,
             totalEpisodes = s.episodes.size.takeIf { it > 0 } ?: base.totalEpisodes,
         )
+        val episode = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex }
         val report = ProgressReport(
             sessionId = s.sessionId,
             source = s.source,
             id = s.id,
             episodeIndex = r.episodeIndex.takeIf { s.episodes.isEmpty() } ?: s.currentEpisodeIndex,
-            ref = s.episodes.firstOrNull { it.index == s.currentEpisodeIndex }?.ref ?: 0,
+            episodeId = if (s.source == Mode.HONGGUO) episode?.id.orEmpty() else "",
+            ref = episode?.ref ?: 0,
             positionSec = pos,
             durationSec = dur,
             finished = finished,
             flush = flush,
             card = card,
         )
-        scope.launch {
+        // Keep a periodic report from landing after a later seek, switch or close.
+        val previous = if (s.source == Mode.HONGGUO) hongguoReport else null
+        val saved = scope.launch {
+            previous?.join()
             runCatching { c.reportProgress(report) }.onFailure { Log.w("Playback", "progress report failed: ${it.message}") }
         }
+        if (s.source == Mode.HONGGUO) hongguoReport = saved
     }
 
     companion object {

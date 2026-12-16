@@ -771,7 +771,7 @@ private fun LazyListScope.phoneDetailBody(
                         PhoneEpisodeTile(
                             episode = ep,
                             active = highlighted,
-                            onClick = { vm.playFromDetail(ep.index, resume = isResume) },
+                            onClick = { vm.playFromDetail(ep.index, resume = card.source == Mode.HONGGUO || isResume) },
                             modifier = Modifier.weight(1f),
                         )
                     }
