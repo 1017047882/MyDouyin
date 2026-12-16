@@ -2292,6 +2292,7 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 			s.row("动态卡片密度", "控制 B 站关注动态页每行卡片列数（默认 4 列）", func() {
 				density("dynamic", "biliDynamicGridDensity", "动态卡片密度选择")
 			})
+			a.biliCDNSection(s)
 			s.row("视频卡片悬停预览", "鼠标停在封面上时静音播放视频片段", func() {
 				on := !a.settingsSave.biliNoHoverPreview
 				if ui.Switch(c.Key("biliHoverPreview"), &on).Label(tl("视频卡片悬停预览开关")).Changed() {

@@ -764,6 +764,7 @@ type app struct {
 	dragTrack           modeDragTrack // a mode dragged out of the menu or the dock, to go beside (split_drag.go)
 	hg                  *hgApp
 	bili                *biliApp
+	biliCDN             biliCDNSettings
 	biliAudioQuality    string
 	pgcQuery            bili.PGCIndexQuery
 	pgcFilterOpen       bool
