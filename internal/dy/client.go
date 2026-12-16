@@ -279,10 +279,8 @@ type SubtitleTrack struct {
 	Original bool   // true when this track is the video's original spoken-language caption
 }
 
-// Quality is a definition a video comes in: 4K, 2K, 1080P, 720P or 540P
-// with its sound. 1080P and below prefer H.264; 4K and 2K allow HEVC MP4
-// because Douyin only serves UHD gears in H.265, and only on a machine that
-// decodes HEVC (#127).
+// Quality is a video stream with audio. Resolutions above 1080P can use
+// HEVC MP4 when the machine has a decoder (#127).
 type Quality struct {
 	Name       string
 	URL        string
@@ -1151,6 +1149,7 @@ type qualityClass struct {
 }
 
 var qualityClasses = []qualityClass{
+	{name: "8K", minShort: 4320, minLong: 7680, allowH265: true},
 	{name: "4K", minShort: 2000, minLong: 3840, allowH265: true},
 	{name: "2K", minShort: 1400, minLong: 2560, allowH265: true},
 	{name: "1080P", minShort: 1080},
@@ -1169,9 +1168,9 @@ func matchQualityClass(w, h int) (qualityClass, bool) {
 }
 
 // playURL is the address of an H.264 stream with audio for 智能, plus the
-// selectable definitions (4K, 2K, 1080P, 720P, 540P). The top play_addr can
+// selectable definitions (8K through 540P). The top play_addr can
 // be 1080p and 100 MB+ for a long video, so 智能 picks the smallest H.264 mp4
-// of at least 540p; dash gears have no audio. 4K and 2K accept muxed H.265 mp4
+// of at least 540p; dash gears have no audio. 2K and up accept muxed H.265 mp4
 // when no H.264 gear exists for that resolution and hevc says this machine
 // decodes it: without a decoder Windows fails it with 0xc00d5212 (#127).
 func playURL(top addr, gears []struct {

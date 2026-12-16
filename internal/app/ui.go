@@ -4314,24 +4314,13 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 	if cur == "" {
 		cur = "智能"
 	}
-	shown := cur
-	if live && cur != "智能" && len(s.v.Qualities) > 0 {
-		found := false
-		for _, q := range s.v.Qualities {
-			if q.Name == cur {
-				found = true
-				break
-			}
+	shown := "智能"
+	if live {
+		if st := preferredLiveStream(s.v.Live, cur); st != nil {
+			shown = st.Name
 		}
-		if !found {
-			shown = "智能"
-		}
-	}
-	if !live { // what this video plays in, as 1080P with 4K chosen where it has none
-		shown = videoQuality(s.v, cur).Name
-		if shown == "" {
-			shown = "智能"
-		}
+	} else if q := videoQuality(s.v, cur); q.Name != "" {
+		shown = q.Name
 	}
 	b := chip(c.Key("quality"), shown, shown != "智能")
 	b.Label(tl("清晰度：" + shown))
@@ -4349,7 +4338,7 @@ func (a *app) qualityMenu(c *ui.Context, s *slot) {
 		for _, n := range names {
 			if choice(c, n, n == shown).Clicked() {
 				a.qualityOpen = false
-				if n != shown || (live && n != cur) {
+				if n != cur {
 					if live {
 						a.setLiveQuality(n)
 					} else {

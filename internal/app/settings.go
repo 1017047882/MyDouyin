@@ -1239,9 +1239,6 @@ func writeSettingsWithUnknown(path string, s *settings, extra map[string]json.Ra
 	return nil
 }
 
-// qualityChoices are the settings dialog's definitions, Douyin's pick first.
-var qualityChoices = []string{"智能", "4K", "2K", "1080P", "720P", "540P"}
-
 // liveQualityChoices are 聚合直播's default quality choices in settings.
 var liveQualityChoices = []string{"智能", "原画", "蓝光", "超清", "高清"}
 
@@ -2047,6 +2044,18 @@ func (a *app) settingsModeSection(s *settingsUI, m appMode, isCurrent, collapsib
 					a.setSkipAds(on)
 				}
 			})
+			qualityRow := func(key, title, label, cur string, choices []string, set func(string)) {
+				s.row(title, "所选档位不可用时优先选择较低档位，播放栏显示实际档位", func() {
+					if cur == "" {
+						cur = "智能"
+					}
+					if trSelect(c.Key(key), &cur, choices).Width(140).Label(tl(label)).Changed() {
+						set(cur)
+					}
+				})
+			}
+			qualityRow("douyinQuality", "视频清晰度", "视频清晰度选择", a.quality, qualityChoices, a.setQuality)
+			qualityRow("douyinLiveQuality", "直播清晰度", "直播清晰度选择", a.liveQuality, dyLiveQualityChoices, a.setLiveQuality)
 			s.row("双击视频画面", "仅影响鼠标左键，双击空格仍为点赞", func() {
 				labels := []string{doubleLike: "点赞", doubleFullscreen: "全屏", doublePlayPause: "播放/暂停", doubleNone: "无"}
 				s.seg("douyinDoubleClick", "双击视频画面", labels[a.douyinDoubleClick], labels, func(v string) {
