@@ -2990,7 +2990,11 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 					Comment   noticeComment
 					Root      noticeComment `json:"level1_comment"`
 					Reply     noticeComment `json:"reply_comment"`
-					Aweme     struct {
+					// A reply's top-level comment, or the video for a top-level
+					// comment; Douyin's notices send no reply_id, and no cid in
+					// level1_comment or reply_comment (#867).
+					ParentID flexID `json:"parent_id"`
+					Aweme    struct {
 						ID flexID `json:"aweme_id"`
 					}
 				}
@@ -3040,7 +3044,11 @@ func (c *Client) notices(markRead bool) Pager[Notice] {
 				n.User, n.Text = cm.User.user(), cm.Text
 				n.VideoID = noticeID(x.VideoID, cm.VideoID, x.Comment.Aweme.ID, root.VideoID, reply.VideoID)
 				n.CommentID = noticeID(cm.CID, cm.CommentID, x.Comment.CommentID, x.CommentID)
-				n.RootCommentID = noticeID(root.CID, root.CommentID, cm.ReplyID, reply.ReplyID, reply.CID, reply.CommentID)
+				parent := x.Comment.ParentID
+				if string(parent) == n.VideoID {
+					parent = ""
+				}
+				n.RootCommentID = noticeID(root.CID, root.CommentID, cm.ReplyID, parent, reply.ReplyID, reply.CID, reply.CommentID)
 				if n.RootCommentID == n.CommentID {
 					n.RootCommentID = ""
 				}
