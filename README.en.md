@@ -32,7 +32,8 @@
 
 [![Listed on Awesome MyGo](https://awesomemygo.dev/badge.svg)](https://awesomemygo.dev/apps/mydouyin)
 
-**[💻 Download Desktop](https://github.com/margbug01/MyDouyin/releases/latest)** · **[📱 Download Android APK / iOS IPA](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** · **[🌐 Website Mirror](https://mydouyin.pages.dev/#install)** · [Platforms](#platform-and-endpoint-compatibility) · [Modes & Guides](#supported-modes-and-guide-directory) · [Install](#quick-download-and-installation) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+**[Download Desktop](https://github.com/margbug01/MyDouyin/releases/latest)** · **[Download Android APK / iOS IPA](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** · **[Website Mirror](https://mydouyin.pages.dev/#install)**<br>
+[Platforms](#platform-and-endpoint-compatibility) · [Modes & Guides](#supported-modes-and-guide-directory) · [Install](#quick-download-and-installation) · [Global Features](#global-features-and-shortcuts) · [Performance](#measured-performance-highlights) · [Changelog](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 <br>
 
@@ -87,8 +88,8 @@ Desktop organizes the ten built-in modes into six content groups (`Cmd+1`–`Cmd
 
 > [!TIP]
 > **Separate release tracks**: Desktop and mobile builds ship independently, mirrored to Cloudflare R2 (`https://dl.imclawd.tech/mydouyin/`), the [download website](https://mydouyin.pages.dev/#install), and GitHub Releases (`SHA256SUMS` included):
-> - **💻 Desktop (macOS / Windows / Linux) & Linux Companion**: **[GitHub Desktop Latest (`releases/latest`)](https://github.com/margbug01/MyDouyin/releases/latest)**
-> - **📱 Mobile (Android Phone / Tablet / TV `.apk` & iOS `.ipa`)**: **[GitHub Mobile Latest (`mobile-latest`)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)**
+> - **Desktop (macOS / Windows / Linux) & Linux Companion**: **[GitHub Desktop Latest (`releases/latest`)](https://github.com/margbug01/MyDouyin/releases/latest)**
+> - **Mobile (Android Phone / Tablet / TV `.apk` & iOS `.ipa`)**: **[GitHub Mobile Latest (`mobile-latest`)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)**
 
 ### 1. Desktop (macOS / Windows / Linux)
 
@@ -116,7 +117,7 @@ curl -fsSL https://dl.imclawd.tech/mydouyin/install.sh | sh
 
 ### 2. Android Phone / Tablet / TV and iOS (Mobile Release Track)
 
-👉 **Direct downloads**: **[GitHub Mobile Latest (`mobile-latest`)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** · **[Website R2 Mirror](https://mydouyin.pages.dev/#install)**
+**Direct downloads**: **[GitHub Mobile Latest (`mobile-latest`)](https://github.com/margbug01/MyDouyin/releases/tag/mobile-latest)** · **[Website R2 Mirror](https://mydouyin.pages.dev/#install)**
 
 - **Android Standard (Android 6.0+)**: Install `mydouyin-tv-<version>-universal.apk` if unsure, or the smaller `arm64-v8a` (64-bit) / `armeabi-v7a` (32-bit) build matching your OS ABI.
 - **Legacy Android 5.1 (API 22) TVs**: Install `mydouyin-tv-api22-<version>-<abi>.apk` (separate package `dev.margbug.mydouyin.tv.legacy`).

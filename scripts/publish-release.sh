@@ -296,9 +296,9 @@ mobile_url = f"https://github.com/{gh_repo}/releases/tag/mobile-latest"
 m = re.search(rf'^##\s+\[?v?{re.escape(ver)}\]?.*?\n(.*?)(?=^##\s+|\Z)', changelog, re.M | re.S)
 body = m.group(1).strip() if m else f"MyDouyin v{ver}"
 print("> [!TIP]")
-print("> **📱 下载 Android（手机 / 平板 / TV `.apk`）或 iOS（侧载 `.ipa`）？**")
+print("> **下载 Android（手机 / 平板 / TV `.apk`）或 iOS（侧载 `.ipa`）？**")
 print(f"> 桌面端与移动端已拆分独立发版，本页仅包含桌面端（macOS / Windows / Linux）与 Linux 伴侣安装包。")
-print(f"> 👉 **[点此直达移动端最新版（`mobile-latest`）下载 APK / IPA]({mobile_url})** · [🌐 官网全平台加速下载](https://mydouyin.pages.dev/#install)")
+print(f"> **[点此直达移动端最新版（`mobile-latest`）下载 APK / IPA]({mobile_url})** · [官网全平台加速下载](https://mydouyin.pages.dev/#install)")
 print(">")
 print(f"> **Looking for Android APKs or iOS IPA?** Mobile builds are published separately on **[`mobile-latest`]({mobile_url})**.")
 print()

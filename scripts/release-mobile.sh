@@ -429,9 +429,9 @@ desktop_url = f"https://github.com/{gh_repo}/releases/latest"
 
 header = (
     "> [!TIP]\n"
-    f"> **📱 选包速查**：Android 手机 / 平板 / TV 不确定位数请直接下载 `mydouyin-tv-{ver}-universal.apk`（Android 6.0+）；"
+    f"> **选包速查**：Android 手机 / 平板 / TV 不确定位数请直接下载 `mydouyin-tv-{ver}-universal.apk`（Android 6.0+）；"
     f"确认架构可选更小的 `arm64-v8a`（64 位）或 `armeabi-v7a`（32 位）；Android 5.1 老电视选 `api22`；iOS 侧载选 `mydouyin-ios-{ver}-unsigned.ipa`。\n"
-    f"> 💻 找 **macOS / Windows / Linux 桌面端**？👉 **[点此前往桌面端最新版]({desktop_url})** · [🌐 官网全平台加速下载](https://mydouyin.pages.dev/#install)\n\n"
+    f"> 找 **macOS / Windows / Linux 桌面端**？**[点此前往桌面端最新版]({desktop_url})** · [官网全平台加速下载](https://mydouyin.pages.dev/#install)\n\n"
 )
 body = (m.get("notes") or "").strip() or f"MyDouyin Mobile v{ver}"
 footer = (
