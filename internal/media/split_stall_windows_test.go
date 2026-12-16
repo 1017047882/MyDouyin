@@ -77,6 +77,17 @@ func (p *loadingVideo) Ready() bool             { return p.ready }
 func (p *loadingVideo) Duration() time.Duration { return 518 * time.Second }
 func (p *loadingVideo) Seek(at time.Duration)   { p.seeks = append(p.seeks, at) }
 
+// A native audio-only stream never presents a picture (#437).
+func TestNativeAudioSeekWithDuration(t *testing.T) {
+	l, _ := reenteringLive(t)
+	vp := &loadingVideo{windowsPlayer: l.vp}
+	l.vp = vp
+	l.Seek(time.Minute)
+	if len(vp.seeks) != 1 || vp.seeks[0] != time.Minute {
+		t.Fatalf("audio-only seeks %v, want [1m0s]", vp.seeks)
+	}
+}
+
 func TestSplitResumeWaitsForFirstPicture(t *testing.T) {
 	l, _ := reenteringLive(t)
 	vp := &loadingVideo{windowsPlayer: l.vp}
