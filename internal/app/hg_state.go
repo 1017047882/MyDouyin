@@ -962,6 +962,11 @@ func (a *app) hgSearchWithFilter(query string, filter hg.SearchFilter, forceFilt
 	a.cancelSuggestions()
 	h := a.ensureHG()
 	a.query = q
+	if top := h.top(); top != nil && top.kind == hgPagePlayer {
+		// The results open in the drama's place, as in the other modes,
+		// not over it still playing (#899).
+		a.hgLeavePlayerPage()
+	}
 	p := h.top()
 	if p == nil || p.search == nil {
 		p = &hgPage{kind: hgPageSearch}
