@@ -260,7 +260,7 @@ func (c *Client) GuestLogin(ctx context.Context) (*LoginInfo, error) {
 	s := c.session
 	c.mu.Unlock()
 	ts := int(c.now().Unix())
-	rnd := secureRandInt(1 << 31)
+	rnd := secureRandInt(1 << 30) // fits int32 on 32-bit arm
 	sig := c.sign([]string{strconv.Itoa(rnd), strconv.Itoa(ts), s.DeviceID})
 	body := map[string]interface{}{
 		"deviceId": s.DeviceID, "newDeviceId": s.NewDeviceID,
