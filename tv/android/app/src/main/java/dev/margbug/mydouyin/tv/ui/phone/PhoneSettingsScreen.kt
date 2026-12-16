@@ -368,8 +368,8 @@ private fun SettingsMainList(
                 SettingsValueRow(
                     PhoneIcons.Timer,
                     "定时关闭",
-                    sleepTimerSettingsSummary(vm.sleepTimer.state),
-                    valueColor = if (vm.sleepTimer.state.isActive) accent else tokens.textSecondary,
+                    sleepTimerSettingsSummary(vm.sleepTimer.state, vm.sleepSettings),
+                    valueColor = if (vm.sleepTimer.state.isActive || vm.sleepSettings.daily) accent else tokens.textSecondary,
                     onClick = vm::openSleepTimerModal,
                 )
                 PhoneHairlineDivider()

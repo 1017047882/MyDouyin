@@ -128,6 +128,7 @@ import dev.margbug.mydouyin.tv.ui.phone.PhoneNavStack
 import dev.margbug.mydouyin.tv.ui.phone.PhoneRoute
 import dev.margbug.mydouyin.tv.ui.theme.AppThemeMode
 import java.io.File
+import java.util.Calendar
 import kotlin.math.abs
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -137,10 +138,12 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonPrimitive
@@ -965,6 +968,7 @@ class AppViewModel internal constructor(
     app: Application,
     sleepScope: CoroutineScope? = null,
     sleepClockMs: () -> Long = SystemClock::elapsedRealtime,
+    private val localTime: () -> Calendar = { Calendar.getInstance() },
     private val startRuntime: suspend (Context, String) -> CoreStart = CoreRuntime::start,
 ) : AndroidViewModel(app) {
     constructor(app: Application) : this(app, null, SystemClock::elapsedRealtime)
@@ -988,8 +992,9 @@ class AppViewModel internal constructor(
     private val _injectKeys = MutableSharedFlow<String>(extraBufferCapacity = 8)
     /** Phone-remote keys (`remote.key`) the activity replays as real key events. */
     val injectKeys: SharedFlow<String> = _injectKeys
-    private val _exit = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
-    val exitRequests: SharedFlow<Unit> = _exit
+    enum class ExitReason { BACK, SLEEP }
+    private val _exit = Channel<ExitReason>(Channel.BUFFERED)
+    val exitRequests = _exit.receiveAsFlow()
     private var lastBackAt = 0L
 
     // --- browsing ---
@@ -1107,7 +1112,16 @@ class AppViewModel internal constructor(
         onSkip = ::skipFromNotification,
         onVodDecodeFailure = ::onVodDecodeFailure,
     )
-    val sleepTimer = SleepTimerController(sleepScope ?: viewModelScope, sleepClockMs, ::onSleepTimerExpired)
+    private val sleepPrefs = app.getSharedPreferences("sleep", Context.MODE_PRIVATE)
+    internal var sleepSettings by mutableStateOf(SleepSettings.load(sleepPrefs))
+        private set
+    private val timerScope = sleepScope ?: viewModelScope
+    private var dailyJob: Job? = null
+    private var started = false
+    val sleepTimer = SleepTimerController(
+        timerScope, sleepClockMs, ::onSleepTimerExpired,
+        autoExit = { sleepSettings.autoExit }, onExit = ::exitForSleep,
+    )
     private val readerPrefs = app.getSharedPreferences("reader", Context.MODE_PRIVATE)
     var readerAudioToneId by mutableLongStateOf(loadReaderAudioToneId(readerPrefs))
         private set
@@ -1471,7 +1485,7 @@ class AppViewModel internal constructor(
             }
             Effect.RequestExit -> {
                 val now = SystemClock.uptimeMillis()
-                if (now - lastBackAt < 2_000) _exit.tryEmit(Unit) else showToast("再按一次返回键退出")
+                if (now - lastBackAt < 2_000) _exit.trySend(ExitReason.BACK) else showToast("再按一次返回键退出")
                 lastBackAt = now
             }
             Effect.ClosePlayer -> {
@@ -2790,11 +2804,38 @@ class AppViewModel internal constructor(
         playEpisode(next.index)
     }
 
+    internal fun updateSleepSettings(settings: SleepSettings) {
+        sleepSettings = settings
+        settings.save(sleepPrefs)
+        scheduleDailySleep()
+    }
+
+    private fun scheduleDailySleep() {
+        dailyJob?.cancel()
+        if (!sleepSettings.daily) return
+        dailyJob = timerScope.launch {
+            while (true) {
+                val now = localTime()
+                val wait = dailySleepDelayMs(now, sleepSettings.minuteOfDay, sleepPrefs.getInt("lastDate", 0))
+                if (wait == 0L && (started || playback.isPlaying || audio.isPlaying || readerAudio.playing)) {
+                    sleepPrefs.edit().putInt("lastDate", now.sleepDate).apply()
+                    sleepTimer.expire()
+                }
+                // Recheck the local clock after timezone and system time changes.
+                delay(if (wait > 0) minOf(wait, 60_000L) else 60_000L)
+            }
+        }
+    }
+
     fun selectSleepTimer(preset: SleepTimerPreset) {
         val wasActive = sleepTimer.state.isActive
         sleepTimer.select(preset)
         if (preset != SleepTimerPreset.OFF || wasActive) {
-            showToast(sleepTimerSelectedToast(preset))
+            showToast(when {
+                preset == SleepTimerPreset.OFF && sleepSettings.daily -> "已关闭单次定时，每天 ${sleepSettings.timeLabel} 仍生效"
+                preset != SleepTimerPreset.OFF && sleepSettings.autoExit -> "已设置：${preset.label}后倒计时退出"
+                else -> sleepTimerSelectedToast(preset)
+            })
         }
     }
 
@@ -2827,8 +2868,11 @@ class AppViewModel internal constructor(
         resolveJob?.cancel()
         clearPrefetched()
         stopReaderAudio()
+        dailyJob?.cancel()
+        audio.stop()
         playback.close()
-        _exit.tryEmit(Unit)
+        CoreRuntime.stop()
+        _exit.trySend(ExitReason.SLEEP)
     }
 
     private fun onSleepTimerExpired() {
@@ -5116,6 +5160,8 @@ class AppViewModel internal constructor(
     // ---------------------------------------------------------------- lifecycle
 
     fun onStart() {
+        started = true
+        scheduleDailySleep()
         val reopen = playback.reopenRequestAfterSuspend()
         if (reopen != null) {
             if (!sleepTimer.state.isExpired) resolve(reopen.first, reopen.second)
@@ -5123,7 +5169,10 @@ class AppViewModel internal constructor(
             playback.resume()
         }
     }
-    fun onStop() = playback.suspend()
+    fun onStop() {
+        started = false
+        playback.suspend()
+    }
 
     /** 上一个 / 下一个 in the background-playback notification act as the media keys would in the player. */
     private fun skipFromNotification(step: Int) {
@@ -5156,6 +5205,7 @@ class AppViewModel internal constructor(
 
     override fun onCleared() {
         hongguoCloudSyncJob?.cancel()
+        dailyJob?.cancel()
         sleepTimer.clear()
         readerAudio.release()
         audio.stop()

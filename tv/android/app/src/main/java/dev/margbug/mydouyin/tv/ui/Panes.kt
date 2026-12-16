@@ -1009,8 +1009,8 @@ private fun LazyListScope.generalSettingsItems(
     item {
         SettingRow(
             label = "定时关闭",
-            value = sleepTimerSettingsSummary(vm.sleepTimer.state),
-            valueColor = if (vm.sleepTimer.state.isActive) LocalAccent.current else TvColors.textDim,
+            value = sleepTimerSettingsSummary(vm.sleepTimer.state, vm.sleepSettings),
+            valueColor = if (vm.sleepTimer.state.isActive || vm.sleepSettings.daily) LocalAccent.current else TvColors.textDim,
         ) {
             vm.openSleepTimerModal()
         }
