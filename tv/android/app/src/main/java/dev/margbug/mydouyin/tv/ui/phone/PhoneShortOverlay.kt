@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -54,6 +55,7 @@ import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -113,27 +115,42 @@ private fun RailButton(
     icon: ImageVector,
     label: String,
     description: String,
+    metrics: ShortRailMetrics,
     tint: Color = Color.White,
     selected: Boolean = false,
     onClick: () -> Unit,
 ) {
     Column(
-        Modifier.widthIn(min = 52.dp).clip(RoundedCornerShape(12.dp))
+        // The whole item, icon and count, is one generous target (iOS ShortRailActionButton).
+        Modifier.widthIn(min = 56.dp).clip(RoundedCornerShape(12.dp))
             .semantics {
                 contentDescription = description
                 if (selected) this.selected = true
             }
             .clickable(role = Role.Button, onClick = onClick)
-            .padding(vertical = 2.dp),
+            .padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(1.dp),
     ) {
         Box(contentAlignment = Alignment.Center) {
-            PhoneIcon(icon, null, Modifier.size(34.dp).offset(0.dp, 1.dp), tint = Color(0x59000000))
-            PhoneIcon(icon, null, Modifier.size(34.dp), tint = tint)
+            PhoneIcon(icon, null, Modifier.size(metrics.icon).offset(0.dp, 1.dp), tint = Color(0x59000000))
+            PhoneIcon(icon, null, Modifier.size(metrics.icon), tint = tint)
         }
         PhoneText(label, style = onVideo(PhoneTypography.meta.copy(fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFeatureSettings = "tnum")), maxLines = 1)
     }
+}
+
+/** Rail sizes: iOS's 32 dp glyphs beside a 48 dp avatar, tightened where the screen is short. */
+internal data class ShortRailMetrics(val icon: Dp, val avatar: Dp, val spacing: Dp, val listen: Dp)
+
+/**
+ * The rail for a screen [heightDp] tall. Six items at full size need about 470 dp, so a landscape
+ * phone (or a short split-screen window) gets the compact set instead of pushing the avatar off the top.
+ */
+internal fun shortRailMetrics(heightDp: Int): ShortRailMetrics = when {
+    heightDp in 1 until 480 -> ShortRailMetrics(icon = 24.dp, avatar = 36.dp, spacing = 2.dp, listen = 32.dp)
+    heightDp in 1 until 640 -> ShortRailMetrics(icon = 30.dp, avatar = 44.dp, spacing = 8.dp, listen = 40.dp)
+    else -> ShortRailMetrics(icon = 32.dp, avatar = 48.dp, spacing = 14.dp, listen = 44.dp)
 }
 
 /**
@@ -157,7 +174,8 @@ internal fun PhoneShortRail(
     modifier: Modifier = Modifier,
 ) {
     val a: PlayActions = session.actions
-    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+    val m = shortRailMetrics(LocalConfiguration.current.screenHeightDp)
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(m.spacing)) {
         val drama = mode == ShortCellMode.DRAMA_BINGE || mode == ShortCellMode.DRAMA_RECOMMEND
         if (!drama) {
             Box(Modifier.padding(bottom = 6.dp), contentAlignment = Alignment.BottomCenter) {
@@ -167,7 +185,7 @@ internal fun PhoneShortRail(
                         .semantics { contentDescription = "作者主页" }
                         .then(if (onAvatar != null) Modifier.clickable(role = Role.Button, onClick = onAvatar) else Modifier),
                     url = avatarUrl,
-                    size = 48.dp,
+                    size = m.avatar,
                 )
                 if (a.canFollow) {
                     Box(
@@ -190,6 +208,7 @@ internal fun PhoneShortRail(
                 if (a.followed) PhoneIcons.HeartFilled else PhoneIcons.Heart,
                 if (a.followed) "已追" else "追剧",
                 if (a.followed) "取消追剧" else "追剧",
+                m,
                 tint = if (a.followed) ShortLikeRed else Color.White,
                 selected = a.followed,
                 onClick = onFollow,
@@ -200,29 +219,31 @@ internal fun PhoneShortRail(
                 if (a.liked) PhoneIcons.HeartFilled else PhoneIcons.Heart,
                 if (a.likeCount > 0) compactCount(a.likeCount) else "点赞",
                 if (a.liked) "取消点赞" else "点赞",
+                m,
                 tint = if (a.liked) ShortLikeRed else Color.White,
                 selected = a.liked,
                 onClick = onLike,
             )
         }
-        RailButton(PhoneIcons.Comment, if (a.commentCount > 0) compactCount(a.commentCount) else "评论", "评论", onClick = onComments)
+        RailButton(PhoneIcons.Comment, if (a.commentCount > 0) compactCount(a.commentCount) else "评论", "评论", m, onClick = onComments)
         if (drama) {
-            if (session.episodes.size > 1) RailButton(PhoneIcons.ListIcon, "选集", "选集", onClick = onEpisodes)
+            if (session.episodes.size > 1) RailButton(PhoneIcons.ListIcon, "选集", "选集", m, onClick = onEpisodes)
         } else if (a.canCollect) {
             RailButton(
                 if (a.collected) PhoneIcons.StarFilled else PhoneIcons.Star,
                 if (a.favoriteCount > 0) compactCount(a.favoriteCount) else if (a.collected) "已藏" else "收藏",
                 if (a.collected) "取消收藏" else "收藏",
+                m,
                 tint = if (a.collected) CollectAmber else Color.White,
                 selected = a.collected,
                 onClick = onCollect,
             )
         }
-        RailButton(PhoneIcons.Share, if (a.shareCount > 0) compactCount(a.shareCount) else "分享", "分享和更多", onClick = onShare)
+        RailButton(PhoneIcons.Share, if (a.shareCount > 0) compactCount(a.shareCount) else "分享", "分享和更多", m, onClick = onShare)
         if (onListen != null && !drama) {
             val label = if (session.source == Mode.TIKTOK) "听音频" else "听抖音"
             Box(
-                Modifier.size(44.dp).clip(CircleShape).background(Color(0x66000000)).border(1.dp, Color(0x47FFFFFF), CircleShape)
+                Modifier.size(m.listen).clip(CircleShape).background(Color(0x66000000)).border(1.dp, Color(0x47FFFFFF), CircleShape)
                     .semantics { contentDescription = label }
                     .clickable(role = Role.Button, onClick = onListen),
                 contentAlignment = Alignment.Center,

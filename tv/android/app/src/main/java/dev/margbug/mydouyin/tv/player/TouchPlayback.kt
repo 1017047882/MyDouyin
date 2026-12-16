@@ -74,6 +74,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.media3.common.C
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
@@ -93,11 +94,22 @@ import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.roundToLong
 
+/**
+ * The PlayerView resize mode for a touch stage. 铺满裁切 keeps the view at the stage's size
+ * (RESIZE_MODE_FILL) and lets the decoder crop ([videoScalingMode]): RESIZE_MODE_ZOOM grows the
+ * SurfaceView past the stage, and a SurfaceView ignores Compose clipping, so on a tablet the
+ * overflow covered the sidebar and the header (#866).
+ */
 @OptIn(UnstableApi::class)
 internal fun VideoScaleMode.playerResizeMode(): Int = when (this) {
     VideoScaleMode.FIT_CENTER, VideoScaleMode.FIT_TOP -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-    VideoScaleMode.CROP_ZOOM -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-    VideoScaleMode.STRETCH_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    VideoScaleMode.CROP_ZOOM, VideoScaleMode.STRETCH_FILL -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+}
+
+/** The decoder scaling for a touch stage: 铺满裁切 crops the frame to the view, keeping its aspect (#866). */
+internal fun VideoScaleMode.videoScalingMode(): Int = when (this) {
+    VideoScaleMode.CROP_ZOOM -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT_WITH_CROPPING
+    else -> C.VIDEO_SCALING_MODE_SCALE_TO_FIT
 }
 
 internal fun VideoScaleMode.coverContentScale(): ContentScale = when (this) {
@@ -174,6 +186,7 @@ internal fun TouchPlayerSurface(
     keepContentOnReset: Boolean = false,
 ) {
     val targetResizeMode = scale.playerResizeMode()
+    val targetScaling = scale.videoScalingMode()
     AndroidView(
         factory = { context -> PlayerView(context).apply {
             useController = false
@@ -188,6 +201,7 @@ internal fun TouchPlayerSurface(
             if (view.resizeMode != targetResizeMode) view.resizeMode = targetResizeMode
             view.setKeepContentOnPlayerReset(keepContentOnReset)
             if (view.player !== pb.player) view.player = pb.player
+            pb.player?.let { if (it.videoScalingMode != targetScaling) it.videoScalingMode = targetScaling }
         },
     )
 }

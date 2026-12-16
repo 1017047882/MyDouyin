@@ -280,6 +280,12 @@ private fun ShortFeedContent(vm: AppViewModel, host: ShortFeedHost, slots: Short
         pb.seekTo(targetMs)
         seekRevision++
     }
+    // In the embedded feed, clean screen also hides the shell's header and the tablet sidebar (#866).
+    val hideShell = host.embedded && clean
+    DisposableEffect(hideShell) {
+        vm.cleanScreenChromeHidden = hideShell
+        onDispose { vm.cleanScreenChromeHidden = false }
+    }
     fun setClean(on: Boolean) {
         if (clean == on) return
         clean = on

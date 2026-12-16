@@ -1975,6 +1975,12 @@ class AppViewModel internal constructor(
     /** Set by an embedded swipe-feed tab (推荐 / For You / 刷剧): the phone shell hides its dock and floats a dark header. */
     var immersiveBrowseChrome by mutableStateOf(false)
 
+    /**
+     * Set while the embedded swipe feed is in clean screen (iOS `setCleanScreenChromeHidden`): the
+     * shell hides its header, and the tablet its sidebar, so the video goes full screen (#866).
+     */
+    var cleanScreenChromeHidden by mutableStateOf(false)
+
     /** The Discover channel (its feed key) whose swipe feed plays on [playback] inside the tabs. */
     internal var embeddedFeedKey by mutableStateOf<String?>(null)
         private set
