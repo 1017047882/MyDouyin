@@ -99,6 +99,9 @@ type liveCell struct {
 	danmakuOn   bool
 	dm          dmField
 	bullets     []dmBullet
+	sc          livepkg.SuperChatStore
+	scOpen      bool
+	scList      ui.ListState
 	msgSeq      uint64
 	messages    []liveChatItem
 	chatList    ui.ListState
@@ -296,6 +299,9 @@ func (cell *liveCell) clearRoom() {
 	cell.occludedSince = time.Time{}
 	cell.occludedSuspended = false
 	cell.clearBullets()
+	cell.sc.Reset()
+	cell.scOpen = false
+	cell.scList = ui.ListState{}
 	cell.messages = nil
 	cell.chatList = ui.ListState{}
 	cell.chatDraft = ""
@@ -945,6 +951,9 @@ func (a *app) liveOpenRoomForCell(cell *liveCell, platform livepkg.Platform, roo
 		cell.fallbackStage = 0
 		cell.forceFlvFallback = false
 		cell.clearBullets()
+		cell.sc.Reset()
+		cell.scOpen = false
+		cell.scList = ui.ListState{}
 		cell.messages = nil
 		cell.chatList = ui.ListState{}
 		cell.chatDraft = ""
@@ -1354,9 +1363,19 @@ func (a *app) liveHandleDanmakuForCell(cell *liveCell, msg livepkg.DanmakuMsg) {
 	if cell == nil {
 		return
 	}
+	if msg.SuperChatDelete {
+		cell.sc.Delete(msg.ID)
+		return
+	}
 	txt := strings.TrimSpace(msg.Text)
 	if txt == "" {
 		return
+	}
+	if msg.SuperChat {
+		added := cell.sc.Upsert(msg, a.clockNow())
+		if msg.SuperChatBackfill || !added {
+			return
+		}
 	}
 	if msg.ID != "" {
 		if i := slices.Index(cell.echoed, msg.ID); i >= 0 {
@@ -1367,14 +1386,19 @@ func (a *app) liveHandleDanmakuForCell(cell *liveCell, msg livepkg.DanmakuMsg) {
 	cell.msgSeq++
 	kind := liveChatMessage
 	badge := livePlatformLabel(cell.platform)
+	priceCNY := livepkg.NormalizeSuperChatPrice(msg.PriceCNY)
+	if priceCNY <= 0 && msg.Price > 0 {
+		priceCNY = float64(msg.Price)
+	}
 	if msg.SuperChat {
 		kind = liveChatSuperChat
 		badge = "[SC]"
-		if msg.Price > 0 {
-			badge = fmt.Sprintf("[SC ¥%d]", msg.Price)
+		if priceCNY > 0 {
+			badge = fmt.Sprintf("[SC %s]", livepkg.FormatSuperChatPrice(priceCNY))
 		}
 		// The Douyu and Bilibili adapters already prepend this tag.
 		txt = strings.TrimSpace(strings.TrimPrefix(txt, badge))
+		txt = strings.TrimSpace(strings.TrimPrefix(txt, "[SC]"))
 	}
 	cell.messages = append(cell.messages, liveChatItem{
 		Key:   cell.msgSeq,
@@ -1386,7 +1410,7 @@ func (a *app) liveHandleDanmakuForCell(cell *liveCell, msg livepkg.DanmakuMsg) {
 			uint32(livePlatformColor(cell.platform).B),
 		Text:  txt,
 		Color: msg.Color,
-		Price: float64(msg.Price),
+		Price: priceCNY,
 	})
 	if len(cell.messages) > liveMaxCellMessages {
 		cell.messages = cell.messages[len(cell.messages)-liveMaxCellMessages:]
@@ -2230,6 +2254,9 @@ func (a *app) liveCellStage(c *ui.Context, l *liveApp, cell *liveCell, paneKey s
 				})
 			}
 		})
+
+		// Floating SuperChat overlay pill / expandable card panel (hidden when 0 active SCs).
+		a.liveCellSuperChatOverlay(c, l, cell, paneKey, inFullScreen && (alpha > 0.01 || wantControls), bounds.W, bounds.H)
 
 		// Center state overlays: Loading / Offline / Error / Paused Resume Button
 		switch {

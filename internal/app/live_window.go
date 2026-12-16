@@ -398,6 +398,8 @@ func (lw *liveWindow) shortcuts(c *ui.Context, root ui.Element) {
 	c.OnShortcut(0, ui.KeyEscape, once(func() {
 		if cell.menuOpen != "" {
 			cell.menuOpen = ""
+		} else if cell.scOpen {
+			cell.scOpen = false
 		} else if lw.fullScreen() {
 			lw.toggleFullScreen()
 		}
