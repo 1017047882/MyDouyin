@@ -571,6 +571,10 @@ func (a *app) view(c *ui.Context) {
 		onArrow(c, ui.KeyDown, true, func() { a.pluginStepEpisode(1) })
 		onArrow(c, ui.KeyUp, true, func() { a.pluginStepEpisode(-1) })
 	}
+	if a.autoScroll.on() {
+		// Before the page's Esc, which would go back too.
+		c.OnShortcut(0, ui.KeyEscape, a.autoScroll.stop)
+	}
 	c.OnShortcut(0, ui.KeyEscape, func() {
 		if a.biliCloseChaptersOnEscape() {
 			return
@@ -606,6 +610,7 @@ func (a *app) view(c *ui.Context) {
 	c.OnWindowShortcut(ui.Cmd, ui.Key0, func() { a.stepZoom(0) })
 	root := ui.Box(c).Fill().Font(t.Font)
 	a.dragTrack.watch(root)
+	root.ObserveInput(func(ev ui.InputEvent) { a.autoScrollInput(c, ev) })
 	shortVideoBlocked := modalOpen || textFocused
 	if toggle := a.playPause(modalOpen || textFocused, shortVideoBlocked); toggle != nil {
 		// 播放/暂停 works wherever the focus is, as in MySpotify: on the box
@@ -807,9 +812,10 @@ func (a *app) view(c *ui.Context) {
 		}
 		if a.split.on && !a.split.detached {
 			a.splitView(c, content)
-			return
+		} else {
+			content()
 		}
-		content()
+		a.autoScrollFrame(c, root)
 	})
 	if a.split.search && !a.split.detached { // 副栏搜索 opened the side's picker
 		a.split.search = false
