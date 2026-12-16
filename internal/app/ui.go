@@ -5502,7 +5502,13 @@ func (a *app) searchPromptBar(c *ui.Context, p dy.SearchPrompt) {
 func (a *app) mixHead(c *ui.Context, sh *sheet) {
 	m, f := sh.v.Mix, sh.feed(sheetTabMix)
 	ui.Column(c).Padding(12, 16, 6, 18).Gap(4).Children(func() {
-		ui.Text(c, tl(onOff(m.Name != "", "合集 · "+m.Name, "合集"))).FontSize(15).FontWeight(700).TextColor(pal.strong).SingleLine()
+		title := onOff(m.Name != "", "合集 · "+m.Name, "合集")
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Text(c, tl(title)).FontSize(15).FontWeight(700).TextColor(pal.strong).SingleLine().Grow(1).MinWidth(0)
+			if !a.isTikTok() && a.c != nil && m.ID != "" && ui.Link(c.Key("mix-download"), tl("缓存全部"), "").FontSize(13).TextColor(commentLinkInk()).Shrink(0).Clicked() {
+				a.startDownloadBatch(title, a.c.MixVideos(m.ID))
+			}
+		})
 		if m.Updated <= 0 && f.startCursor <= 0 {
 			return
 		}

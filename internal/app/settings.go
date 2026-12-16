@@ -3307,6 +3307,9 @@ func (a *app) updateRows(c *ui.Context, row func(string, string, func())) {
 				if ui.Button(c.Key("diag-issue"), tl("一键反馈")).Clicked() {
 					a.openFeedbackIssue()
 				}
+				if ui.Button(c.Key("github-home"), tl("GitHub 主页")).Clicked() {
+					a.openInBrowser("https://github.com/margbug01/MyDouyin")
+				}
 			})
 		})
 	}
