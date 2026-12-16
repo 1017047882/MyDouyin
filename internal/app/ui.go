@@ -1721,7 +1721,7 @@ func (a *app) card(c *ui.Context, p *page, i int, s *slot, viewport ui.Element) 
 			}
 			if previewing {
 				a.mainVideo.video(c, s.vp, true, viewport, 10).Absolute().Top(0).Left(0).Right(0).Bottom(0).Fit(ui.Cover)
-				a.previewControls(c)
+				previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
 				return
 			}
 			if b.Hovered() {
@@ -1799,7 +1799,7 @@ func (a *app) bigCard(c *ui.Context, p *page, s *slot, width, height float32, vi
 			ui.Text(c, tl(v.Desc)).FontSize(13.5).TextColor(ui.RGBA(255, 255, 255, 0.85)).MaxLines(2)
 		})
 		if previewing {
-			a.previewControls(c)
+			previewControls(c, &a.pickPrev.paused, &a.pickPrev.sound, a.sync)
 		}
 	})
 	if b.Hovered() {
@@ -1873,19 +1873,18 @@ func (a *app) settlePickPreview(c *ui.Context) {
 
 // previewControls are the playing card's 暂停/播放 at its bottom left and
 // 声音 at its bottom right (#210).
-func (a *app) previewControls(c *ui.Context) {
-	pv := &a.pickPrev
+func previewControls(c *ui.Context, paused, sound *bool, changed func()) {
 	ui.Row(c.Key("preview-controls")).Absolute().Left(6).Right(6).Bottom(6).AlignItems(ui.Center).Children(func() {
-		if iconButton(c.Key("preview-play"), onOff(pv.paused, iconPlay, iconPause), 14, white, onOff(pv.paused, "播放预览", "暂停预览")).
+		if iconButton(c.Key("preview-play"), onOff(*paused, iconPlay, iconPause), 14, white, onOff(*paused, "播放预览", "暂停预览")).
 			Background(ui.RGBA(0, 0, 0, 0.45)).Clicked() {
-			pv.paused = !pv.paused
-			a.sync()
+			*paused = !*paused
+			changed()
 		}
 		ui.Box(c).Grow(1)
-		if iconButton(c.Key("preview-sound"), onOff(pv.sound, iconVolume, iconMuted), 14, white, onOff(pv.sound, "预览静音", "预览打开声音")).
+		if iconButton(c.Key("preview-sound"), onOff(*sound, iconVolume, iconMuted), 14, white, onOff(*sound, "预览静音", "预览打开声音")).
 			Background(ui.RGBA(0, 0, 0, 0.45)).Clicked() {
-			pv.sound = !pv.sound
-			a.sync()
+			*sound = !*sound
+			changed()
 		}
 	})
 }
