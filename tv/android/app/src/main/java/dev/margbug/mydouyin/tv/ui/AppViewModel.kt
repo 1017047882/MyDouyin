@@ -318,6 +318,7 @@ const val READER_TOUCH_FONT_DEFAULT = 18
 private const val PREF_HONGGUO_LIST = "hongguoList"
 private const val PREF_YOUTUBE_LIST = "youtubeList"
 private const val PREF_SHORT_COVERS_LARGE = "shortCoversLarge"
+private const val PREF_TABLET_SIDEBAR_COLLAPSED = "tabletSidebarCollapsed"
 
 /** The id of 媒体库's 稍后观看 shelf (yt.BrowseWatchLater). */
 internal const val YOUTUBE_WATCH_LATER = "VLWL"
@@ -1008,6 +1009,15 @@ class AppViewModel internal constructor(
     fun toggleHongguoLayout() {
         hongguoList = !hongguoList
         modePreferences.edit().putBoolean(PREF_HONGGUO_LIST, hongguoList).apply()
+    }
+
+    /** The tablet sidebar folded away by its 收起 button, so the content takes the whole width (#894). */
+    var tabletSidebarCollapsed by mutableStateOf(modePreferences.getBoolean(PREF_TABLET_SIDEBAR_COLLAPSED, false))
+        private set
+
+    fun toggleTabletSidebar() {
+        tabletSidebarCollapsed = !tabletSidebarCollapsed
+        modePreferences.edit().putBoolean(PREF_TABLET_SIDEBAR_COLLAPSED, tabletSidebarCollapsed).apply()
     }
 
     /** YouTube's browse grid as one column of full-width rows (#758), switched in its header or in settings. */
