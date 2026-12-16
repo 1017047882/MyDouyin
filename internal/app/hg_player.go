@@ -2446,7 +2446,22 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		AlignItems(ui.Center).Opacity(alpha).
 		Gradient(ui.RGBA(0, 0, 0, 0.56), ui.RGBA(0, 0, 0, 0), 180)
 	available := row.Bounds().W - padL - padR
-	compact := hp.feed && row.Bounds().W > 0 && available < onOff(uiEnglish.Load(), float32(940), 760)
+	var season string
+	if hp.feed && len(hp.seasons) > 1 {
+		for i, sn := range hp.seasons {
+			if sn.SeriesID == hp.series.ID || sn.Current {
+				season = fmt.Sprintf("第 %d/%d 季", i+1, len(hp.seasons))
+				break
+			}
+		}
+	}
+	// Reserve room for the season pill and its gap before choosing a single-row layout.
+	singleRow := available
+	if season != "" {
+		singleRow -= onOff(uiEnglish.Load(), float32(140), 100)
+	}
+	compact := hp.feed && row.Bounds().W > 0 && singleRow < onOff(uiEnglish.Load(), float32(940), 760)
+	stacked := season != "" && compact && singleRow < onOff(uiEnglish.Load(), float32(720), 620)
 	if compact {
 		row.Gap(5)
 	}
@@ -2456,7 +2471,7 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		row.DragWindow()
 	}
 	hovered := false
-	row.Children(func() {
+	info := func() {
 		if a.theater {
 			back := iconButton(c.Key("hg-theater-back"), iconBack, 18, white, "退出网页全屏")
 			if back.Hovered() {
@@ -2476,9 +2491,12 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 		case len(hp.episodes) > 0:
 			episode = fmt.Sprintf("第 %d 集", hp.episodeNumber(hp.epIdx))
 		}
-		if episode != "" {
+		for _, label := range []string{episode, season} {
+			if label == "" {
+				continue
+			}
 			ui.Row(c).Height(24).PaddingX(9).Radius(12).Shrink(0).AlignItems(ui.Center).Background(ui.RGBA(255, 255, 255, 0.16)).Children(func() {
-				ui.Text(c, tl(episode)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
+				ui.Text(c, tl(label)).FontSize(12).FontWeight(600).TextColor(white).SingleLine()
 			})
 		}
 		if cover := hp.coverOf(hp.epIdx); cover != "" {
@@ -2488,6 +2506,8 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 				a.downloadCover(cover, platformHongguo, hp.series.Title, hp.series.ID, h.img.fetch)
 			}
 		}
+	}
+	actions := func() {
 		if hp.feed && a.hgFeedBar(c, compact) {
 			hovered = true
 		}
@@ -2517,7 +2537,18 @@ func (a *app) hgStageTopOverlay(c *ui.Context, h *hgApp, hp *hgPlayer, alpha flo
 				hgFollowCount(c, hp.series.FollowCount, 12, ui.RGBA(255, 255, 255, 0.78))
 			}
 		}
-	})
+	}
+	if stacked {
+		row.Column().AlignItems(ui.Stretch).Children(func() {
+			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(info)
+			ui.Row(c).AlignItems(ui.Center).Gap(5).Children(actions)
+		})
+	} else {
+		row.Children(func() {
+			info()
+			actions()
+		})
+	}
 	return hovered
 }
 
