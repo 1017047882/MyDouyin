@@ -80,6 +80,7 @@ func (c *Core) routes() http.Handler {
 	h("POST /api/v1/play/progress", c.progress)
 	mode("POST /api/v1/play/interact", c.interact)
 	mode("GET /api/v1/danmaku", c.danmaku)
+	mode("GET /api/v1/seek-preview", c.seekPreview)
 	mux.HandleFunc("GET /api/v1/subtitle", c.subtitle)
 	mux.HandleFunc("GET /api/v1/danmaku/ws", c.liveDanmaku)
 	h("GET /api/v1/downloads", c.listDownloads)
@@ -704,6 +705,33 @@ func (c *Core) danmaku(r *http.Request) (any, error) {
 		items = []DanmakuItem{}
 	}
 	return map[string]any{"items": items}, nil
+}
+
+// seekPreview answers a PlaySession's SeekPreviewEndpoint; Count 0 when the
+// video has no frames.
+func (c *Core) seekPreview(r *http.Request) (any, error) {
+	q := r.URL.Query()
+	m, ok := c.parseMode(q.Get("source"))
+	if !ok {
+		return nil, errBadRequest("缺少 source")
+	}
+	a, err := c.modeLocked(m)
+	if err != nil {
+		return nil, err
+	}
+	sp, ok := a.(seekPreviewer)
+	if !ok {
+		return nil, ErrUnsupported("这个平台没有进度预览")
+	}
+	ep, _ := strconv.Atoi(q.Get("ep"))
+	p, err := sp.SeekPreview(r.Context(), q.Get("id"), ep)
+	if err != nil {
+		return nil, err
+	}
+	if p == nil {
+		p = &SeekPreview{Sheets: []string{}}
+	}
+	return p, nil
 }
 
 func (c *Core) subtitle(w http.ResponseWriter, r *http.Request) {

@@ -263,7 +263,17 @@ func contractFixtures() map[string]any {
 				ShareCount:    78,
 				CommentCount:  56,
 			},
-			NextCard: nil,
+			NextCard:            nil,
+			SeekPreviewEndpoint: "/api/v1/seek-preview?ep=0&id=BV1xx411c7mD&source=bili",
+		},
+		"seekPreview": SeekPreview{
+			Sheets:  []string{"http://127.0.0.1:43210/api/v1/image?source=bili&url=https%3A%2F%2Fi0.hdslb.com%2Fbfs%2Fvideoshot%2F1.jpg"},
+			Count:   3,
+			Cols:    10,
+			Rows:    10,
+			Width:   160,
+			Height:  90,
+			TimesMs: []int64{0, 4000, 8000},
 		},
 		"progressReport": ProgressReport{
 			SessionID:    "sess-1",
@@ -454,8 +464,8 @@ func contractFixtures() map[string]any {
 		},
 		"authStatus": map[string]any{
 			"modes": map[Mode]AuthState{
-				ModeBili: {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
-				ModeLive: {SignedIn: false, Account: "", CanQR: false, CanImport: true},
+				ModeBili:    {SignedIn: true, Account: "user1", CanQR: true, CanImport: false},
+				ModeLive:    {SignedIn: false, Account: "", CanQR: false, CanImport: true},
 				ModeYouTube: {SignedIn: true, Account: "Alice", CanQR: true, MultiAccount: true},
 			},
 		},

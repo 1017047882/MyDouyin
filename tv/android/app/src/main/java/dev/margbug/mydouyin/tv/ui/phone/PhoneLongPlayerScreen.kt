@@ -69,6 +69,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -118,6 +119,7 @@ import dev.margbug.mydouyin.tv.core.DownloadRequest
 import dev.margbug.mydouyin.tv.core.MediaCard
 import dev.margbug.mydouyin.tv.core.Mode
 import dev.margbug.mydouyin.tv.core.PlaySession
+import dev.margbug.mydouyin.tv.core.SeekPreview
 import dev.margbug.mydouyin.tv.image.downloadCover
 import dev.margbug.mydouyin.tv.player.DanmakuLayer
 import dev.margbug.mydouyin.tv.player.LiveGridMode
@@ -132,6 +134,7 @@ import dev.margbug.mydouyin.tv.player.TouchPlayerSurface
 import dev.margbug.mydouyin.tv.player.activeChapterIndex
 import dev.margbug.mydouyin.tv.player.drawChapterMarks
 import dev.margbug.mydouyin.tv.player.playerWheel
+import dev.margbug.mydouyin.tv.player.SeekPreviewThumb
 import dev.margbug.mydouyin.tv.player.seekBarInput
 import dev.margbug.mydouyin.tv.player.touchSeekPosition
 import dev.margbug.mydouyin.tv.remote.KeyInput
@@ -317,6 +320,19 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
     var hudTick by remember { mutableIntStateOf(0) }
     var scrub by remember { mutableStateOf<ScrubState?>(null) }
     var barPreviewMs by remember { mutableStateOf<Long?>(null) }
+    val seekPreview by produceState<SeekPreview?>(null, session?.seekPreviewEndpoint, vm.client) {
+        value = null
+        val endpoint = session?.seekPreviewEndpoint.orEmpty()
+        val core = vm.client
+        if (endpoint.isEmpty() || core == null) return@produceState
+        value = try {
+            core.seekPreview(endpoint).takeIf { it.count > 0 }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            null // no frames: the pill shows the time alone
+        }
+    }
     LaunchedEffect(hud, pb.isPlaying, hudTick, scrub != null, barPreviewMs != null, sheet) {
         if (hud && pb.isPlaying && scrub == null && barPreviewMs == null && sheet == null) {
             delay(4_000)
@@ -467,7 +483,7 @@ fun PhoneLongPlayerScreen(vm: AppViewModel, state: RemoteState.LongPlayer) {
                         StagePill("2.0x 倍速播放中 ▶▶", Modifier.align(Alignment.TopCenter).padding(top = if (fullscreen) 56.dp else 44.dp))
                     }
                     (scrub ?: barPreviewMs?.let { ms -> ScrubState(position.value, ms, pb.durationMs(), session?.chapters?.let { ch -> ch.getOrNull(ch.activeChapterIndex(ms))?.title }) })?.let {
-                        ScrubPill(it, Modifier.align(Alignment.Center))
+                        ScrubPill(it, seekPreview, if (fullscreen) 176.dp else 120.dp, Modifier.align(Alignment.Center))
                     }
                 }
                 HudFade(hud && !lock.locked) {
@@ -595,12 +611,14 @@ private fun StagePill(text: String, modifier: Modifier) {
 }
 
 @Composable
-private fun ScrubPill(s: ScrubState, modifier: Modifier) {
+private fun ScrubPill(s: ScrubState, preview: SeekPreview?, frameWidth: Dp, modifier: Modifier) {
     val diff = ((s.targetMs - s.startMs) / 1000.0).roundToLong()
     Column(
         modifier.background(Color(0xCC000000), RoundedCornerShape(14.dp)).padding(horizontal = 18.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
+        // B站's frame at the target, as its app shows over the scrubber (#861).
+        SeekPreviewThumb(preview, s.targetMs, Modifier.padding(bottom = 8.dp), frameWidth)
         PhoneText("${formatTime(s.targetMs / 1000)} / ${formatTime(s.durationMs / 1000)}", style = PhoneTypography.sectionTitle.copy(fontSize = 17.sp), color = Color.White)
         PhoneText((if (diff >= 0) "+" else "-") + formatTime(abs(diff)), style = PhoneTypography.meta, color = LocalAccent.current)
         s.chapter?.let { PhoneText(it, style = PhoneTypography.meta, color = Color(0xCCFFFFFF), maxLines = 1) }
